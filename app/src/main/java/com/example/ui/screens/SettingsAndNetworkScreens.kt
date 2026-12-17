@@ -332,7 +332,8 @@ private fun TelegramContactRow(
                 isGroup = false,
                 seed = profile.pubkey,
                 avatarJson = profile.avatarJson,
-                size = 46.dp
+                size = 46.dp,
+                allowExternalPhoto = profile.isContact
             )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -579,10 +580,12 @@ fun SettingsTab(
     bots: List<BotAppEntity>,
     moderationFlags: List<ModerationFlagEntity>,
     hideReportedContent: Boolean,
+    dmSpamShield: Boolean,
     darkTheme: Boolean,
     hasPasscode: Boolean,
     onToggleTheme: () -> Unit,
     onToggleHideReportedContent: (Boolean) -> Unit,
+    onToggleDmSpamShield: (Boolean) -> Unit,
     onUnhideFlag: (String) -> Unit,
     onOpenSavedMessages: () -> Unit,
     onOpenRelaysTab: () -> Unit,
@@ -796,12 +799,47 @@ fun SettingsTab(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onToggleHideReportedContent(!hideReportedContent) }
+                            .clickable { onToggleDmSpamShield(!dmSpamShield) }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TelegramSettingsIcon(
                             icon = Icons.Filled.Shield,
+                            containerColor = TgOnlineGreen
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "DM Anti-Spam & Stranger Shield",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = tg.textPrimary
+                            )
+                            Text(
+                                text = if (dmSpamShield) {
+                                    "ON • Blocks scam bots, isolates unknown DMs & hides stranger photos"
+                                } else {
+                                    "OFF • Unsolicited DMs appear directly in Chats"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tg.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = dmSpamShield,
+                            onCheckedChange = onToggleDmSpamShield,
+                            colors = SwitchDefaults.colors(checkedTrackColor = tg.accent)
+                        )
+                    }
+                    HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleHideReportedContent(!hideReportedContent) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TelegramSettingsIcon(
+                            icon = Icons.Filled.Flag,
                             containerColor = Color(0xFFE65100)
                         )
                         Spacer(Modifier.width(14.dp))

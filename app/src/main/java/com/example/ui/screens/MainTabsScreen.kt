@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -35,10 +36,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
@@ -46,13 +50,14 @@ import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MarkChatRead
-import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -148,11 +153,15 @@ fun MainTabsScreen(
     selfPubkey: String,
     selfProfile: ProfileEntity?,
     dialogs: List<DialogItem>,
+    messageRequests: List<DialogItem>,
+    blockedSpamDialogs: List<DialogItem>,
+    blockedSpamCount: Int,
     contacts: List<ProfileEntity>,
     allProfiles: List<ProfileEntity>,
     allGroups: List<GroupEntity>,
     moderationFlags: List<ModerationFlagEntity>,
     hideReportedContent: Boolean,
+    dmSpamShield: Boolean,
     stories: List<StoryEntity>,
     mapPins: List<MapPin>,
     bots: List<BotAppEntity>,
@@ -167,6 +176,9 @@ fun MainTabsScreen(
     resolveBusy: Boolean,
     resolveError: String?,
     onOpenDialog: (String) -> Unit,
+    onAcceptMessageRequest: (String, String) -> Unit,
+    onBlockSpammer: (String, String, String) -> Unit,
+    onPurgeAllSpam: (Boolean) -> Unit,
     onJoinPublicGroup: (GroupEntity) -> Unit,
     onOpenSavedMessages: () -> Unit,
     onStartSecretChat: (String) -> Unit,
@@ -199,6 +211,7 @@ fun MainTabsScreen(
     onUnhideFlag: (String) -> Unit,
     onReportTarget: (String, String, String, String, String, Boolean) -> Unit,
     onToggleHideReportedContent: (Boolean) -> Unit,
+    onToggleDmSpamShield: (Boolean) -> Unit,
     onToggleTheme: () -> Unit,
     onExportNsec: () -> String?,
     onExportNpub: () -> String?,
@@ -367,6 +380,9 @@ fun MainTabsScreen(
                                     selfPubkey = selfPubkey,
                                     selfProfile = selfProfile,
                                     dialogs = dialogs,
+                                    messageRequests = messageRequests,
+                                    blockedSpamDialogs = blockedSpamDialogs,
+                                    blockedSpamCount = blockedSpamCount,
                                     stories = stories,
                                     profilesByPubkey = profilesByPubkey,
                                     selectedFolder = selectedFolder,
@@ -376,6 +392,15 @@ fun MainTabsScreen(
                                     onSelectFolder = { selectedFolder = it },
                                     onOpenArchivedView = { showArchivedView = true },
                                     onOpenDialog = onOpenDialog,
+                                    onAcceptMessageRequest = onAcceptMessageRequest,
+                                    onBlockSpammer = { pub, name, dKey ->
+                                        onBlockSpammer(pub, name, dKey)
+                                        scope.launch { snackbarHostState.showSnackbar("Blocked & reported \"$name\"") }
+                                    },
+                                    onPurgeAllSpam = { includeRequests ->
+                                        onPurgeAllSpam(includeRequests)
+                                        scope.launch { snackbarHostState.showSnackbar("Cleaned spam & scam DMs") }
+                                    },
                                     onTogglePin = onTogglePin,
                                     onToggleArchive = onToggleArchive,
                                     onToggleMute = onToggleMute,
@@ -409,6 +434,7 @@ fun MainTabsScreen(
                                     userLocation = userLocation,
                                     pendingFocus = pendingMapFocus,
                                     hideReportedDefault = hideReportedContent,
+                                    mapSearchQuery = searchQuery,
                                     onClearFocus = onClearMapFocus,
                                     onUpdateViewportLocation = onUpdateViewportLocation,
                                     onBroadcastLocation = { lat, lon, label, tags ->
@@ -468,10 +494,12 @@ fun MainTabsScreen(
                                     bots = bots,
                                     moderationFlags = moderationFlags,
                                     hideReportedContent = hideReportedContent,
+                                    dmSpamShield = dmSpamShield,
                                     darkTheme = darkTheme,
                                     hasPasscode = hasPasscode,
                                     onToggleTheme = onToggleTheme,
                                     onToggleHideReportedContent = onToggleHideReportedContent,
+                                    onToggleDmSpamShield = onToggleDmSpamShield,
                                     onUnhideFlag = onUnhideFlag,
                                     onOpenSavedMessages = onOpenSavedMessages,
                                     onOpenRelaysTab = { selectedTab = 3 },
@@ -712,7 +740,7 @@ private fun TelegramMainTopBar(
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (searchActive && (selectedTab == 0 || selectedTab == 2)) {
+                if (searchActive && selectedTab in listOf(0, 1, 2)) {
                     IconButton(onClick = onToggleSearch) {
                         Icon(Icons.Filled.Close, contentDescription = "Close search", tint = tg.textPrimary)
                     }
@@ -735,7 +763,11 @@ private fun TelegramMainTopBar(
                         ) { innerTextField ->
                             if (searchQuery.isEmpty()) {
                                 Text(
-                                    text = "Search users, groups, channels, #tags…",
+                                    text = if (selectedTab == 1) {
+                                        "Search pins, geohashes, or #tags…"
+                                    } else {
+                                        "Search users, groups, channels, #tags…"
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = tg.textSecondary
                                 )
@@ -757,7 +789,7 @@ private fun TelegramMainTopBar(
                                 selectedTab == 0 && showArchivedView -> stringResource(R.string.archived_chats)
                                 selectedTab == 0 && connectedRelays == 0 -> "Connecting…"
                                 selectedTab == 0 -> stringResource(R.string.app_name)
-                                selectedTab == 1 -> "World Map & Nearby"
+                                selectedTab == 1 -> "World Map"
                                 selectedTab == 2 -> stringResource(R.string.nav_contacts)
                                 selectedTab == 3 -> stringResource(R.string.nav_relays)
                                 else -> stringResource(R.string.nav_settings)
@@ -771,7 +803,7 @@ private fun TelegramMainTopBar(
                     Spacer(Modifier.width(4.dp))
                     IconButton(
                         onClick = {
-                            if (selectedTab == 0 || selectedTab == 2) onToggleSearch() else onOpenResolve()
+                            if (selectedTab in listOf(0, 1, 2)) onToggleSearch() else onOpenResolve()
                         },
                         modifier = Modifier.testTag("top_resolve_button")
                     ) {
@@ -873,6 +905,9 @@ private fun ChatsTab(
     selfPubkey: String,
     selfProfile: ProfileEntity?,
     dialogs: List<DialogItem>,
+    messageRequests: List<DialogItem>,
+    blockedSpamDialogs: List<DialogItem>,
+    blockedSpamCount: Int,
     stories: List<StoryEntity>,
     profilesByPubkey: Map<String, ProfileEntity>,
     selectedFolder: ChatFolder,
@@ -882,6 +917,9 @@ private fun ChatsTab(
     onSelectFolder: (ChatFolder) -> Unit,
     onOpenArchivedView: () -> Unit,
     onOpenDialog: (String) -> Unit,
+    onAcceptMessageRequest: (String, String) -> Unit,
+    onBlockSpammer: (String, String, String) -> Unit,
+    onPurgeAllSpam: (Boolean) -> Unit,
     onTogglePin: (String) -> Unit,
     onToggleArchive: (String) -> Unit,
     onToggleMute: (String) -> Unit,
@@ -897,6 +935,7 @@ private fun ChatsTab(
     val tg = LocalTelegramColors.current
     var actionTarget by remember { mutableStateOf<DialogItem?>(null) }
     var pendingDelete by remember { mutableStateOf<DialogItem?>(null) }
+    var showRequestsSheet by remember { mutableStateOf(false) }
 
     val archivedDialogs = remember(dialogs) { dialogs.filter { it.isArchived } }
     val activeDialogs = remember(dialogs) { dialogs.filter { !it.isArchived } }
@@ -1020,6 +1059,80 @@ private fun ChatsTab(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+
+        val hasShieldItems = messageRequests.isNotEmpty() || blockedSpamDialogs.isNotEmpty() || blockedSpamCount > 0
+        if (!showArchivedView && hasShieldItems && selectedFolder == ChatFolder.ALL && searchQuery.isBlank()) {
+            Surface(
+                onClick = { showRequestsSheet = true },
+                color = tg.cardBg,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("spam_requests_banner")
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(TgOnlineGreen.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Shield,
+                                contentDescription = "Anti-Spam Shield",
+                                tint = TgOnlineGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            val titleText = buildString {
+                                if (messageRequests.isNotEmpty()) {
+                                    append("${messageRequests.size} Message Request")
+                                    if (messageRequests.size > 1) append("s")
+                                }
+                                if (blockedSpamCount > 0) {
+                                    if (isNotEmpty()) append(" • ")
+                                    append("$blockedSpamCount Spam Blocked")
+                                }
+                            }
+                            Text(
+                                text = titleText,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = tg.textPrimary
+                            )
+                            Text(
+                                text = "Strangers & scam DMs are isolated from Chats • Tap to review or purge",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tg.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            color = TgBlue.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "Review",
+                                color = TgBlue,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = tg.divider, thickness = 0.7.dp)
                 }
             }
         }
@@ -1156,7 +1269,8 @@ private fun ChatsTab(
                                 seed = item.pubkeyOrGroupId,
                                 avatarJson = item.avatarJson,
                                 size = 54.dp,
-                                isSavedMessages = item.isSavedMessages
+                                isSavedMessages = item.isSavedMessages,
+                                allowExternalPhoto = item.isTrusted
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -1339,6 +1453,18 @@ private fun ChatsTab(
                         actionTarget = null
                     }
                 )
+                if (!item.isGroup && !item.isSavedMessages) {
+                    SheetActionRow(
+                        icon = Icons.Filled.Block,
+                        iconBg = Color(0xFFD81B60),
+                        title = "Block & Report Spam (NIP-56)",
+                        subtitle = "Delete chat & permanently block this sender",
+                        onClick = {
+                            onBlockSpammer(item.pubkeyOrGroupId, item.title, item.dialogKey)
+                            actionTarget = null
+                        }
+                    )
+                }
                 SheetActionRow(
                     icon = Icons.Filled.Delete,
                     iconBg = TgRoseError,
@@ -1349,6 +1475,120 @@ private fun ChatsTab(
                         actionTarget = null
                     }
                 )
+            }
+        }
+    }
+
+    if (showRequestsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showRequestsSheet = false },
+            containerColor = tg.cardBg
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .heightIn(max = 560.dp)
+                    .padding(bottom = 16.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Stranger Requests & Spam Shield",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = tg.textPrimary
+                        )
+                        Text(
+                            text = "Non-contacts & scam lures stay out of your Chats inbox",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tg.textSecondary
+                        )
+                    }
+                    if (blockedSpamDialogs.isNotEmpty() || messageRequests.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                onPurgeAllSpam(blockedSpamDialogs.isEmpty())
+                                showRequestsSheet = false
+                            },
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp), tint = TgRoseError)
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (blockedSpamDialogs.isNotEmpty()) "Purge Spam" else "Clear All",
+                                color = TgRoseError,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = tg.divider, modifier = Modifier.padding(top = 6.dp))
+                if (messageRequests.isEmpty() && blockedSpamDialogs.isEmpty()) {
+                    Text(
+                        text = "$blockedSpamCount scam message(s) were automatically blocked before reaching your inbox.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tg.textSecondary,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                        if (messageRequests.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "UNKNOWN MESSAGE REQUESTS (${messageRequests.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = tg.accent,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                                )
+                            }
+                            items(messageRequests, key = { "req_${it.dialogKey}" }) { req ->
+                                ShieldDialogRow(
+                                    item = req,
+                                    badgeText = "Unknown Sender",
+                                    badgeColor = TgBlue,
+                                    onAccept = {
+                                        showRequestsSheet = false
+                                        onAcceptMessageRequest(req.pubkeyOrGroupId, req.dialogKey)
+                                    },
+                                    onBlock = {
+                                        onBlockSpammer(req.pubkeyOrGroupId, req.title, req.dialogKey)
+                                    }
+                                )
+                            }
+                        }
+                        if (blockedSpamDialogs.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "QUARANTINED SCAM & SPAM (${blockedSpamDialogs.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TgRoseError,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                                )
+                            }
+                            items(blockedSpamDialogs, key = { "spam_${it.dialogKey}" }) { spam ->
+                                ShieldDialogRow(
+                                    item = spam,
+                                    badgeText = spam.spamReason.ifBlank { "Suspected Scam" },
+                                    badgeColor = TgRoseError,
+                                    onAccept = {
+                                        showRequestsSheet = false
+                                        onAcceptMessageRequest(spam.pubkeyOrGroupId, spam.dialogKey)
+                                    },
+                                    onBlock = {
+                                        onBlockSpammer(spam.pubkeyOrGroupId, spam.title, spam.dialogKey)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1400,6 +1640,75 @@ private fun SheetActionRow(
             Text(text = title, style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
             Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
         }
+    }
+}
+
+@Composable
+private fun ShieldDialogRow(
+    item: DialogItem,
+    badgeText: String,
+    badgeColor: Color,
+    onAccept: () -> Unit,
+    onBlock: () -> Unit
+) {
+    val tg = LocalTelegramColors.current
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            NostrAvatar(
+                title = item.title,
+                imageUrl = null,
+                isGroup = false,
+                seed = item.pubkeyOrGroupId,
+                avatarJson = item.avatarJson,
+                size = 46.dp,
+                allowExternalPhoto = false
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tg.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = badgeColor,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = item.lastText.ifBlank { if (item.hasMedia) "Attachment" else "" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tg.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onAccept) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = "Accept chat",
+                    tint = TgOnlineGreen
+                )
+            }
+            IconButton(onClick = onBlock) {
+                Icon(
+                    imageVector = Icons.Filled.Block,
+                    contentDescription = "Block & report spam",
+                    tint = TgRoseError
+                )
+            }
+        }
+        HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 74.dp))
     }
 }
 

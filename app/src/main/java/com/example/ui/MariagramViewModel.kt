@@ -48,12 +48,22 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     val darkTheme: StateFlow<Boolean> = repo.darkTheme
     val passcode: StateFlow<String?> = repo.passcode
     val hideReportedContent: StateFlow<Boolean> = repo.hideReportedContent
+    val dmSpamShield: StateFlow<Boolean> = repo.dmSpamShield
     val userLocation: StateFlow<Pair<Double, Double>?> = repo.userLocation
     val nowSec: StateFlow<Long> = repo.nowSec
     val actionNotice: StateFlow<String?> = repo.actionNotice
 
     val dialogs: StateFlow<List<DialogItem>> = repo.dialogs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val messageRequests: StateFlow<List<DialogItem>> = repo.messageRequests
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val blockedSpamDialogs: StateFlow<List<DialogItem>> = repo.blockedSpamDialogs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val blockedSpamCount: StateFlow<Int> = repo.blockedSpamCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val mapPins: StateFlow<List<MapPin>> = repo.mapPins
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -176,6 +186,39 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     fun setHideReportedContent(enabled: Boolean) {
         viewModelScope.launch {
             repo.setHideReportedContent(enabled)
+        }
+    }
+
+    fun setDmSpamShield(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setDmSpamShield(enabled)
+        }
+    }
+
+    fun acceptMessageRequestAndOpen(pubkey: String, dialogKey: String) {
+        viewModelScope.launch {
+            repo.acceptMessageRequest(pubkey)
+            openDialog(dialogKey)
+        }
+    }
+
+    fun blockAndReportSpammer(
+        pubkey: String,
+        displayName: String,
+        dialogKey: String,
+        reason: String = "DM spam / phishing scam"
+    ) {
+        if (_activeDialogKey.value == dialogKey) {
+            _activeDialogKey.value = null
+        }
+        viewModelScope.launch {
+            repo.blockAndReportSpammer(pubkey, displayName, dialogKey, reason)
+        }
+    }
+
+    fun purgeAllSpamDialogs(includeRequests: Boolean = false) {
+        viewModelScope.launch {
+            repo.purgeAllSpamDialogs(includeRequests)
         }
     }
 

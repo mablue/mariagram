@@ -8,6 +8,7 @@ import android.location.Location
 import android.location.LocationManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -47,11 +48,15 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonPinCircle
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ShareLocation
 import androidx.compose.material.icons.filled.Tag
@@ -60,8 +65,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +78,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,8 +89,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -94,9 +101,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.avatar.AvatarConfig
 import com.example.avatar.FunnyAvatarCanvas
 import com.example.data.MapPin
@@ -111,81 +120,20 @@ import com.example.ui.theme.TgBlue
 import com.example.ui.theme.TgOnlineGreen
 import com.example.ui.theme.TgRoseError
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.ln
 import kotlin.math.roundToInt
 
-private enum class MapFilter(val label: String) {
-    ALL("All"),
-    USERS("People"),
-    GROUPS("Groups"),
-    CHANNELS("Channels")
+private enum class MapFilter(val label: String, val icon: ImageVector) {
+    ALL("All", Icons.Filled.Public),
+    USERS("People", Icons.Filled.Person),
+    GROUPS("Groups", Icons.Filled.Group),
+    CHANNELS("Channels", Icons.Filled.Campaign)
 }
 
 private const val MAX_FULL_AVATAR_PINS = 28
 private const val MAX_NEARBY_STRIP_ITEMS = 60
-
-// Simplified realistic world continent outlines as (lon, lat) lists
-private val WORLD_LANDMASSES: List<List<Pair<Double, Double>>> = listOf(
-    // North America
-    listOf(
-        -168.0 to 65.5, -158.0 to 71.0, -135.0 to 69.5, -110.0 to 72.0, -82.0 to 70.0,
-        -64.0 to 62.0, -55.0 to 52.0, -66.0 to 44.0, -75.0 to 35.0, -81.0 to 25.0,
-        -83.0 to 30.0, -97.0 to 26.0, -90.0 to 21.0, -84.0 to 10.0, -78.0 to 8.0,
-        -85.0 to 11.0, -93.0 to 15.0, -105.0 to 20.0, -112.0 to 30.0, -122.0 to 37.0,
-        -125.0 to 49.0, -138.0 to 59.0, -155.0 to 58.0, -165.0 to 60.0
-    ),
-    // Greenland
-    listOf(
-        -52.0 to 60.0, -42.0 to 60.0, -22.0 to 70.0, -18.0 to 81.0, -48.0 to 83.0,
-        -68.0 to 77.0, -54.0 to 68.0
-    ),
-    // South America
-    listOf(
-        -78.0 to 9.0, -71.0 to 12.0, -60.0 to 8.0, -50.0 to 1.0, -35.0 to -6.0,
-        -38.0 to -14.0, -41.0 to -22.0, -52.0 to -33.0, -62.0 to -40.0, -67.0 to -55.0,
-        -74.0 to -53.0, -73.0 to -42.0, -71.0 to -30.0, -70.0 to -18.0, -81.0 to -5.0,
-        -79.0 to 2.0
-    ),
-    // Europe
-    listOf(
-        -9.5 to 37.0, -9.0 to 43.0, -2.0 to 43.5, -5.0 to 48.5, 2.0 to 51.0,
-        8.5 to 54.0, 10.0 to 58.0, 5.0 to 61.0, 15.0 to 69.0, 28.0 to 71.0,
-        42.0 to 67.0, 58.0 to 69.0, 60.0 to 55.0, 46.0 to 46.0, 38.0 to 45.0,
-        29.0 to 41.0, 23.0 to 37.0, 16.0 to 38.0, 12.0 to 43.0, 5.0 to 43.5,
-        -5.0 to 36.0
-    ),
-    // UK & Ireland
-    listOf(-6.0 to 50.0, 1.5 to 51.2, 1.0 to 53.0, -2.0 to 57.5, -6.0 to 58.0, -6.5 to 54.0),
-    // Africa
-    listOf(
-        -17.0 to 15.0, -13.0 to 28.0, -5.5 to 35.8, 10.0 to 37.0, 25.0 to 31.5,
-        32.5 to 31.2, 43.0 to 12.5, 51.2 to 11.8, 45.0 to 2.0, 40.5 to -10.5,
-        35.0 to -24.0, 28.0 to -33.0, 18.4 to -34.4, 15.0 to -26.0, 12.0 to -15.0,
-        9.0 to 4.0, 2.0 to 6.0, -8.0 to 4.5, -15.0 to 10.5
-    ),
-    // Madagascar
-    listOf(44.0 to -25.0, 47.0 to -25.0, 50.0 to -15.0, 49.0 to -12.0, 44.5 to -17.0),
-    // Asia
-    listOf(
-        29.0 to 41.0, 46.0 to 46.0, 60.0 to 55.0, 60.0 to 69.0, 90.0 to 74.0,
-        135.0 to 71.0, 175.0 to 66.0, 162.0 to 55.0, 142.0 to 53.0, 132.0 to 42.5,
-        127.0 to 35.0, 121.0 to 31.0, 114.0 to 22.2, 109.0 to 13.0, 103.8 to 1.3,
-        98.0 to 8.0, 92.0 to 21.0, 80.0 to 10.0, 77.5 to 8.1, 72.8 to 19.0,
-        67.0 to 24.8, 56.0 to 26.0, 58.0 to 22.0, 44.0 to 13.0, 35.0 to 29.5,
-        35.5 to 36.8
-    ),
-    // Japan
-    listOf(130.5 to 31.5, 135.0 to 34.5, 141.0 to 38.0, 145.0 to 44.0, 140.0 to 43.0, 137.0 to 37.0, 131.0 to 34.0),
-    // Indonesia / Borneo / Sumatra
-    listOf(95.5 to 5.5, 105.5 to -6.0, 114.0 to -8.0, 118.0 to 1.0, 111.0 to 2.0, 103.5 to 1.0),
-    // Australia
-    listOf(
-        114.0 to -22.0, 122.0 to -17.0, 131.0 to -12.0, 136.5 to -12.5, 142.5 to -10.8,
-        149.0 to -20.0, 153.5 to -28.0, 150.0 to -37.5, 141.0 to -38.4, 131.0 to -31.8,
-        121.0 to -34.0, 115.0 to -34.2, 113.5 to -26.0
-    ),
-    // New Zealand
-    listOf(166.5 to -46.0, 173.0 to -41.0, 178.0 to -37.5, 174.5 to -35.0, 170.0 to -42.5)
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -195,6 +143,7 @@ fun WorldMapScreen(
     userLocation: Pair<Double, Double>?,
     pendingFocus: Pair<Double, Double>?,
     hideReportedDefault: Boolean,
+    mapSearchQuery: String = "",
     onClearFocus: () -> Unit,
     onUpdateViewportLocation: (Double, Double) -> Unit,
     onBroadcastLocation: (Double, Double, String, String) -> Unit,
@@ -205,12 +154,30 @@ fun WorldMapScreen(
     val tg = LocalTelegramColors.current
     val context = LocalContext.current
     val density = LocalDensity.current
+    val tileManager = remember(context) { MapTileManager(context) }
+    val tileTick by tileManager.tileTick.collectAsStateWithLifecycle()
+    val tileStyle = if (tg.isDark) "dark" else "light"
+    val nightBlueMatrix = remember {
+        ColorMatrix(
+            floatArrayOf(
+                0.356f, -0.361f, -0.608f, 0f, 163f,
+                0.446f, -0.452f, -0.760f, 0f, 211f,
+                0.535f, -0.542f, -0.912f, 0f, 263f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    }
+    val tileColorFilter = remember(tg.isDark) {
+        if (tg.isDark) ColorFilter.colorMatrix(nightBlueMatrix) else null
+    }
 
-    var zoom by remember { mutableFloatStateOf(1.6f) }
-    var centerLon by remember { mutableFloatStateOf(userLocation?.second?.toFloat() ?: 12f) }
-    var centerLat by remember { mutableFloatStateOf(userLocation?.first?.toFloat() ?: 26f) }
+    var zoomLevel by remember { mutableFloatStateOf(2.6f) }
+    var centerLon by remember { mutableDoubleStateOf(userLocation?.second ?: 14.0) }
+    var centerLat by remember { mutableDoubleStateOf(userLocation?.first ?: 26.0) }
     var activeFilter by remember { mutableStateOf(MapFilter.ALL) }
     var selectedTagFilter by remember { mutableStateOf<String?>(null) }
+    var showTagBar by remember { mutableStateOf(false) }
+    var nearbyExpanded by remember { mutableStateOf(true) }
     var selectedPin by remember { mutableStateOf<MapPin?>(null) }
     var selectedCluster by remember { mutableStateOf<MapCluster?>(null) }
     var reportRequest by remember { mutableStateOf<ReportRequest?>(null) }
@@ -220,19 +187,31 @@ fun WorldMapScreen(
 
     LaunchedEffect(pendingFocus) {
         if (pendingFocus != null) {
-            centerLat = pendingFocus.first.toFloat()
-            centerLon = pendingFocus.second.toFloat()
-            zoom = 6.5f
+            centerLat = pendingFocus.first.coerceIn(MapProjection.MIN_LAT, MapProjection.MAX_LAT)
+            centerLon = pendingFocus.second.coerceIn(-180.0, 180.0)
+            zoomLevel = 11.5f
             onClearFocus()
+        }
+    }
+
+    // Also support jumping directly if user types a valid geohash in map search
+    LaunchedEffect(mapSearchQuery) {
+        val clean = mapSearchQuery.trim()
+        if (clean.length in 3..8 && clean.all { it in '0'..'9' || it in 'b'..'z' }) {
+            Geohash.decode(clean)?.let { pt ->
+                centerLat = pt.lat.coerceIn(MapProjection.MIN_LAT, MapProjection.MAX_LAT)
+                centerLon = pt.lon.coerceIn(-180.0, 180.0)
+                zoomLevel = 10.5f
+            }
         }
     }
 
     fun fetchLastKnownGps() {
         val loc = readLastKnownLocation(context)
         if (loc != null) {
-            centerLat = loc.latitude.toFloat()
-            centerLon = loc.longitude.toFloat()
-            zoom = 5.5f
+            centerLat = loc.latitude.coerceIn(MapProjection.MIN_LAT, MapProjection.MAX_LAT)
+            centerLon = loc.longitude.coerceIn(-180.0, 180.0)
+            zoomLevel = 12.0f
             onUpdateViewportLocation(loc.latitude, loc.longitude)
         }
     }
@@ -269,10 +248,10 @@ fun WorldMapScreen(
                 counts[t] = (counts[t] ?: 0) + 1
             }
         }
-        counts.entries.sortedByDescending { it.value }.take(16).map { it.key to it.value }
+        counts.entries.sortedByDescending { it.value }.take(18).map { it.key to it.value }
     }
 
-    val filteredPins = remember(mapPins, activeFilter, selectedTagFilter) {
+    val filteredPins = remember(mapPins, activeFilter, selectedTagFilter, mapSearchQuery) {
         val byType = when (activeFilter) {
             MapFilter.ALL -> mapPins
             MapFilter.USERS -> mapPins.filter { !it.isGroup }
@@ -280,286 +259,258 @@ fun WorldMapScreen(
             MapFilter.CHANNELS -> mapPins.filter { it.isChannel }
         }
         val tag = selectedTagFilter
-        if (tag.isNullOrBlank()) byType
+        val byTag = if (tag.isNullOrBlank()) byType
         else byType.filter { pin -> pin.tags.any { it.equals(tag, ignoreCase = true) } }
+
+        val q = mapSearchQuery.trim().removePrefix("#")
+        if (q.isBlank()) byTag
+        else byTag.filter { pin ->
+            pin.title.contains(q, ignoreCase = true) ||
+                pin.subtitle.contains(q, ignoreCase = true) ||
+                pin.geohash.startsWith(q, ignoreCase = true) ||
+                pin.tags.any { it.contains(q, ignoreCase = true) }
+        }
     }
 
     val sortedNearby = remember(filteredPins, userLocation, centerLat, centerLon) {
-        val refLat = userLocation?.first ?: centerLat.toDouble()
-        val refLon = userLocation?.second ?: centerLon.toDouble()
+        val refLat = userLocation?.first ?: centerLat
+        val refLon = userLocation?.second ?: centerLon
         filteredPins.sortedBy { Geohash.distanceKm(refLat, refLon, it.lat, it.lon) }
     }
 
     val pulse = rememberInfiniteTransition(label = "radar")
     val radarScale by pulse.animateFloat(
-        initialValue = 0.2f,
+        initialValue = 0.25f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(tween(2200), RepeatMode.Restart),
         label = "radarScale"
     )
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(tg.groupedBg)
+            .background(if (tg.isDark) Color(0xFF0A1420) else Color(0xFFCDE6F5))
     ) {
-        // Filter Chips + Broadcast / New Local Group Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(tg.windowBg)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MapFilter.entries.forEach { f ->
-                FilterChip(
-                    selected = activeFilter == f,
-                    onClick = { activeFilter = f },
-                    label = { Text(f.label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = TgBlue,
-                        selectedLabelColor = Color.White
-                    )
-                )
-            }
-            FilterChip(
-                selected = false,
-                onClick = { showBroadcastDialog = true },
-                leadingIcon = { Icon(Icons.Filled.ShareLocation, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = { Text("Share My Pin") }
-            )
-            FilterChip(
-                selected = false,
-                onClick = { showCreateGroupDialog = true },
-                leadingIcon = { Icon(Icons.Filled.AddLocationAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = { Text("Local Group Here") }
+        val useRail = maxWidth >= 700.dp
+        val bottomNavClearance = if (useRail) 14.dp else 88.dp
+        val mapW = with(density) { maxWidth.toPx() }
+        val mapH = with(density) { maxHeight.toPx() }
+        val tileSizePx = with(density) { MapProjection.BASE_TILE_PX.dp.toPx() }
+        val worldPx = MapProjection.worldSizePx(tileSizePx, zoomLevel)
+        val baseCellPx = with(density) { 68.dp.toPx() }
+
+        val clusters = remember(filteredPins, mapW, mapH, worldPx, zoomLevel, centerLat, centerLon, baseCellPx) {
+            MapClusterEngine.computeClusters(
+                pins = filteredPins,
+                mapW = mapW,
+                mapH = mapH,
+                worldSizePx = worldPx,
+                zoomLevel = zoomLevel,
+                centerLat = centerLat,
+                centerLon = centerLon,
+                baseCellPx = baseCellPx
             )
         }
 
-        // Dynamic #Tag Filter Strip on Map
-        if (availableMapTags.isNotEmpty() || selectedTagFilter != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(tg.windowBg)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (selectedTagFilter != null) {
-                    FilterChip(
-                        selected = true,
-                        onClick = { selectedTagFilter = null },
-                        leadingIcon = { Icon(Icons.Filled.Close, contentDescription = "Clear tag", modifier = Modifier.size(14.dp)) },
-                        label = { Text("#$selectedTagFilter") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = TgBlue,
-                            selectedLabelColor = Color.White
-                        )
-                    )
-                }
-                availableMapTags.forEach { (tag, count) ->
-                    val isSelected = selectedTagFilter.equals(tag, ignoreCase = true)
-                    if (!isSelected) {
-                        FilterChip(
-                            selected = false,
-                            onClick = { selectedTagFilter = tag },
-                            leadingIcon = { Icon(Icons.Filled.Tag, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                            label = { Text("$tag ($count)") }
-                        )
-                    }
-                }
-            }
+        val oceanColors = if (tg.isDark) {
+            listOf(Color(0xFF091320), Color(0xFF0F2034))
+        } else {
+            listOf(Color(0xFFD5EAF8), Color(0xFFBBDCEE))
         }
+        val gridColor = if (tg.isDark) Color(0xFF1A2E44) else Color(0xFFA7CBE1)
 
-        if (locationDeniedHint) {
-            Surface(
-                color = tg.accent.copy(alpha = 0.14f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "GPS permission declined — pan & tap anywhere on the map to set your position.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tg.accent,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
-            }
-        }
-
-        // Interactive World Map Canvas with Big-Data Spatial Grid Clustering
-        BoxWithConstraints(
+        // Full-Bleed Real Slippy Tile Map Canvas
+        Box(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            val mapW = with(density) { maxWidth.toPx() }
-            val mapH = with(density) { maxHeight.toPx() }
-            val baseCellPx = with(density) { 68.dp.toPx() }
-
-            fun projectX(lon: Double): Float {
-                val baseW = mapW * zoom
-                val norm = ((lon + 180.0) / 360.0).toFloat()
-                val centerNorm = ((centerLon + 180.0) / 360.0).toFloat()
-                return mapW / 2f + (norm - centerNorm) * baseW
-            }
-
-            fun projectY(lat: Double): Float {
-                val baseH = mapH * zoom
-                val norm = ((90.0 - lat) / 180.0).toFloat()
-                val centerNorm = ((90.0 - centerLat) / 180.0).toFloat()
-                return mapH / 2f + (norm - centerNorm) * baseH
-            }
-
-            fun unproject(px: Float, py: Float): Pair<Double, Double> {
-                val baseW = mapW * zoom
-                val baseH = mapH * zoom
-                val centerNormX = ((centerLon + 180.0) / 360.0)
-                val centerNormY = ((90.0 - centerLat) / 180.0)
-                val normX = centerNormX + (px - mapW / 2f) / baseW
-                val normY = centerNormY + (py - mapH / 2f) / baseH
-                val lon = (normX * 360.0 - 180.0).coerceIn(-180.0, 180.0)
-                val lat = (90.0 - normY * 180.0).coerceIn(-85.0, 85.0)
-                return lat to lon
-            }
-
-            val clusters = remember(filteredPins, mapW, mapH, zoom, centerLat, centerLon, baseCellPx) {
-                MapClusterEngine.computeClusters(
-                    pins = filteredPins,
-                    mapW = mapW,
-                    mapH = mapH,
-                    zoom = zoom,
-                    centerLat = centerLat,
-                    centerLon = centerLon,
-                    baseCellPx = baseCellPx
-                )
-            }
-
-            val oceanColors = if (tg.isDark) {
-                listOf(Color(0xFF0A1626), Color(0xFF10243C))
-            } else {
-                listOf(Color(0xFFCDE6F5), Color(0xFFB5D8EF))
-            }
-            val landColor = if (tg.isDark) Color(0xFF1F3852) else Color(0xFFE7F0DA)
-            val landStroke = if (tg.isDark) Color(0xFF34597E) else Color(0xFF9AB98B)
-            val gridColor = if (tg.isDark) Color(0xFF1B3049) else Color(0xFFA2CAE3)
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(oceanColors))
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, gestureZoom, _ ->
-                            val nextZoom = (zoom * gestureZoom).coerceIn(1.0f, 22.0f)
-                            val degPerPxLon = 360.0f / (mapW * nextZoom)
-                            val degPerPxLat = 180.0f / (mapH * nextZoom)
-                            zoom = nextZoom
-                            centerLon = (centerLon - pan.x * degPerPxLon).coerceIn(-180f, 180f)
-                            centerLat = (centerLat + pan.y * degPerPxLat).coerceIn(-75f, 75f)
-                        }
+                .fillMaxSize()
+                .background(Brush.verticalGradient(oceanColors))
+                .pointerInput(tileSizePx) {
+                    detectTransformGestures { _, pan, gestureZoom, _ ->
+                        val nextZoom = (zoomLevel + (ln(gestureZoom.toDouble()) / ln(2.0)).toFloat()).coerceIn(1.2f, 17.5f)
+                        val nextWorldPx = MapProjection.worldSizePx(tileSizePx, nextZoom)
+                        val cNormX = MapProjection.lonToNormX(centerLon) - pan.x / nextWorldPx
+                        val cNormY = MapProjection.latToNormY(centerLat) - pan.y / nextWorldPx
+                        var wrappedX = cNormX
+                        while (wrappedX < 0.0) wrappedX += 1.0
+                        while (wrappedX >= 1.0) wrappedX -= 1.0
+                        zoomLevel = nextZoom
+                        centerLon = MapProjection.normXToLon(wrappedX)
+                        centerLat = MapProjection.normYToLat(cNormY.coerceIn(0.02, 0.98))
                     }
-                    .pointerInput(zoom, centerLat, centerLon) {
-                        detectTapGestures { offset ->
-                            val (tLat, tLon) = unproject(offset.x, offset.y)
+                }
+                .pointerInput(zoomLevel, centerLat, centerLon, mapW, mapH, tileSizePx) {
+                    detectTapGestures(
+                        onDoubleTap = { offset ->
+                            val curWorldPx = MapProjection.worldSizePx(tileSizePx, zoomLevel)
+                            val (tLat, tLon) = MapProjection.unproject(
+                                offset.x, offset.y, centerLat, centerLon, mapW, mapH, curWorldPx
+                            )
+                            centerLat = tLat
+                            centerLon = tLon
+                            zoomLevel = (zoomLevel + 1.5f).coerceAtMost(17.5f)
+                            onUpdateViewportLocation(tLat, tLon)
+                        },
+                        onTap = { offset ->
+                            val curWorldPx = MapProjection.worldSizePx(tileSizePx, zoomLevel)
+                            val (tLat, tLon) = MapProjection.unproject(
+                                offset.x, offset.y, centerLat, centerLon, mapW, mapH, curWorldPx
+                            )
                             onUpdateViewportLocation(tLat, tLon)
                         }
-                    }
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    // Lat/Lon Graticule
-                    val step = if (zoom >= 6f) 10 else 30
-                    for (lon in -150..150 step step) {
-                        val x = projectX(lon.toDouble())
-                        if (x in -20f..(size.width + 20f)) {
-                            drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), 1f)
-                        }
-                    }
-                    for (lat in -60..60 step step) {
-                        val y = projectY(lat.toDouble())
-                        if (y in -20f..(size.height + 20f)) {
-                            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1f)
-                        }
-                    }
+                    )
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // Touch tileTick so Compose redraws smoothly whenever a network/disk tile completes decoding
+                @Suppress("UNUSED_VARIABLE")
+                val tick = tileTick
 
-                    // Continents
-                    WORLD_LANDMASSES.forEach { poly ->
-                        val path = Path()
-                        poly.forEachIndexed { idx, (lon, lat) ->
-                            val x = projectX(lon)
-                            val y = projectY(lat)
-                            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                        }
-                        path.close()
-                        drawPath(path, color = landColor)
-                        drawPath(path, color = landStroke, style = Stroke(width = 1.5f))
-                    }
+                val intZoom = floor(zoomLevel).toInt().coerceIn(1, 17)
+                val tileCount = 1 shl intZoom
+                val singleTilePx = worldPx / tileCount
+                val cNormX = MapProjection.lonToNormX(centerLon)
+                val cNormY = MapProjection.latToNormY(centerLat)
 
-                    // Radar Pulse on User / Focus Location
-                    val activeLat = userLocation?.first ?: centerLat.toDouble()
-                    val activeLon = userLocation?.second ?: centerLon.toDouble()
-                    val ux = projectX(activeLon)
-                    val uy = projectY(activeLat)
+                // Subtle graticule lines underneath while tiles stream
+                for (lon in -150..150 step 30) {
+                    val gx = MapProjection.projectX(lon.toDouble(), centerLon, size.width, worldPx)
+                    if (gx in -10f..(size.width + 10f)) {
+                        drawLine(gridColor, Offset(gx, 0f), Offset(gx, size.height), 1f)
+                    }
+                }
+                for (lat in -60..60 step 30) {
+                    val gy = MapProjection.projectY(lat.toDouble(), centerLat, size.height, worldPx)
+                    if (gy in -10f..(size.height + 10f)) {
+                        drawLine(gridColor, Offset(0f, gy), Offset(size.width, gy), 1f)
+                    }
+                }
+
+                // Compute visible tile indices
+                val leftNorm = cNormX - (size.width / 2f) / worldPx
+                val rightNorm = cNormX + (size.width / 2f) / worldPx
+                val topNorm = cNormY - (size.height / 2f) / worldPx
+                val bottomNorm = cNormY + (size.height / 2f) / worldPx
+
+                val minTx = floor(leftNorm * tileCount).toInt()
+                val maxTx = floor(rightNorm * tileCount).toInt()
+                val minTy = floor(topNorm * tileCount).toInt().coerceIn(0, tileCount - 1)
+                val maxTy = floor(bottomNorm * tileCount).toInt().coerceIn(0, tileCount - 1)
+
+                for (ty in minTy..maxTy) {
+                    val dstY = size.height / 2f + (ty.toDouble() / tileCount - cNormY).toFloat() * worldPx
+                    val tileH = ceil(singleTilePx + 1f).toInt()
+                    for (tx in minTx..maxTx) {
+                        val dstX = size.width / 2f + (tx.toDouble() / tileCount - cNormX).toFloat() * worldPx
+                        val dstOffset = IntOffset(floor(dstX).toInt(), floor(dstY).toInt())
+                        val dstSize = IntSize(ceil(singleTilePx + 1f).toInt(), tileH)
+
+                        val bmp = tileManager.getOrRequestTile(tileStyle, intZoom, tx, ty)
+                        if (bmp != null) {
+                            drawImage(
+                                image = bmp,
+                                dstOffset = dstOffset,
+                                dstSize = dstSize,
+                                colorFilter = tileColorFilter
+                            )
+                        } else {
+                            val anc = tileManager.findCachedAncestor(tileStyle, intZoom, tx, ty)
+                            if (anc != null) {
+                                val factor = 1 shl anc.dz
+                                val wrappedX = ((tx % tileCount) + tileCount) % tileCount
+                                val subX = wrappedX % factor
+                                val subY = ty % factor
+                                val srcW = (anc.bitmap.width / factor).coerceAtLeast(1)
+                                val srcH = (anc.bitmap.height / factor).coerceAtLeast(1)
+                                drawImage(
+                                    image = anc.bitmap,
+                                    srcOffset = IntOffset(subX * srcW, subY * srcH),
+                                    srcSize = IntSize(srcW, srcH),
+                                    dstOffset = dstOffset,
+                                    dstSize = dstSize,
+                                    colorFilter = tileColorFilter
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Pulsing GPS / Viewport Radar Halo
+                val activeLat = userLocation?.first ?: centerLat
+                val activeLon = userLocation?.second ?: centerLon
+                val ux = MapProjection.projectX(activeLon, centerLon, size.width, worldPx)
+                val uy = MapProjection.projectY(activeLat, centerLat, size.height, worldPx)
+                if (ux in -80f..(size.width + 80f) && uy in -80f..(size.height + 80f)) {
                     drawCircle(
-                        color = TgBlue.copy(alpha = (1f - radarScale) * 0.45f),
-                        radius = 48.dp.toPx() * radarScale,
+                        color = TgBlue.copy(alpha = (1f - radarScale) * 0.42f),
+                        radius = 44.dp.toPx() * radarScale,
+                        center = Offset(ux, uy)
+                    )
+                    drawCircle(
+                        color = TgBlue.copy(alpha = 0.22f),
+                        radius = 16.dp.toPx(),
                         center = Offset(ux, uy)
                     )
                     drawCircle(
                         color = TgBlue,
-                        radius = 6.dp.toPx(),
+                        radius = 6.5.dp.toPx(),
                         center = Offset(ux, uy)
                     )
                     drawCircle(
                         color = Color.White,
-                        radius = 6.dp.toPx(),
+                        radius = 6.5.dp.toPx(),
                         center = Offset(ux, uy),
                         style = Stroke(width = 2.dp.toPx())
                     )
                 }
+            }
 
-                // Render Clustered & Individual Map Markers
-                var fullAvatarRendered = 0
-                clusters.forEach { cluster ->
-                    if (cluster.pins.size > 1) {
-                        val px = cluster.screenX
-                        val py = cluster.screenY
-                        val countLabel = MapClusterEngine.formatCompactCount(cluster.pins.size)
-                        val tagSummary = cluster.topTags.take(2).joinToString(" ") { "#${it.first}" }
-                        val hasSpread = cluster.pins.any {
-                            abs(it.lat - cluster.centroidLat) > 0.004 || abs(it.lon - cluster.centroidLon) > 0.004
-                        }
-                        Box(
-                            modifier = Modifier
-                                .offset {
-                                    IntOffset(
-                                        (px - with(density) { 36.dp.toPx() }).roundToInt(),
-                                        (py - with(density) { 30.dp.toPx() }).roundToInt()
-                                    )
+            // Clustered & Individual Map Markers
+            var fullAvatarRendered = 0
+            clusters.forEach { cluster ->
+                if (cluster.pins.size > 1) {
+                    val px = cluster.screenX
+                    val py = cluster.screenY
+                    val countLabel = MapClusterEngine.formatCompactCount(cluster.pins.size)
+                    val tagSummary = cluster.topTags.take(2).joinToString(" ") { "#${it.first}" }
+                    val hasSpread = cluster.pins.any {
+                        abs(it.lat - cluster.centroidLat) > 0.004 || abs(it.lon - cluster.centroidLon) > 0.004
+                    }
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    (px - with(density) { 40.dp.toPx() }).roundToInt(),
+                                    (py - with(density) { 32.dp.toPx() }).roundToInt()
+                                )
+                            }
+                            .clickable {
+                                if (zoomLevel < 13.5f && hasSpread) {
+                                    centerLat = cluster.centroidLat
+                                    centerLon = cluster.centroidLon
+                                    zoomLevel = (zoomLevel + 2.2f).coerceAtMost(17.5f)
+                                    onUpdateViewportLocation(cluster.centroidLat, cluster.centroidLon)
+                                } else {
+                                    selectedCluster = cluster
                                 }
-                                .clickable {
-                                    if (zoom < 14f && hasSpread) {
-                                        centerLat = cluster.centroidLat.toFloat()
-                                        centerLon = cluster.centroidLon.toFloat()
-                                        zoom = (zoom * 1.95f).coerceAtMost(20f)
-                                        onUpdateViewportLocation(cluster.centroidLat, cluster.centroidLon)
-                                    } else {
-                                        selectedCluster = cluster
-                                    }
-                                }
-                                .testTag("map_cluster_${cluster.id}")
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            }
+                            .testTag("map_cluster_${cluster.id}")
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(CircleShape)
+                                        .background(TgBlue.copy(alpha = 0.22f))
+                                )
                                 Surface(
                                     color = TgBlue,
                                     shape = RoundedCornerShape(999.dp),
-                                    shadowElevation = 6.dp,
-                                    modifier = Modifier
-                                        .border(2.dp, Color.White, RoundedCornerShape(999.dp))
+                                    shadowElevation = 8.dp,
+                                    modifier = Modifier.border(2.dp, Color.White, RoundedCornerShape(999.dp))
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
@@ -581,260 +532,509 @@ fun WorldMapScreen(
                                         )
                                     }
                                 }
-                                Surface(
-                                    color = tg.cardBg.copy(alpha = 0.94f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    shadowElevation = 2.dp
-                                ) {
-                                    Text(
-                                        text = if (tagSummary.isNotBlank()) {
-                                            tagSummary
-                                        } else {
-                                            buildString {
-                                                if (cluster.userCount > 0) append("${cluster.userCount}p")
-                                                if (cluster.groupCount + cluster.channelCount > 0) {
-                                                    if (isNotEmpty()) append(" • ")
-                                                    append("${cluster.groupCount + cluster.channelCount}g")
-                                                }
+                            }
+                            Surface(
+                                color = tg.glassNavBg,
+                                shape = RoundedCornerShape(8.dp),
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.border(0.7.dp, tg.glassNavBorder, RoundedCornerShape(8.dp))
+                            ) {
+                                Text(
+                                    text = if (tagSummary.isNotBlank()) {
+                                        tagSummary
+                                    } else {
+                                        buildString {
+                                            if (cluster.userCount > 0) append("${cluster.userCount}p")
+                                            if (cluster.groupCount + cluster.channelCount > 0) {
+                                                if (isNotEmpty()) append(" • ")
+                                                append("${cluster.groupCount + cluster.channelCount}g")
                                             }
-                                        },
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = tg.accent,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
+                                        }
+                                    },
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = tg.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
                             }
                         }
-                    } else {
-                        val pin = cluster.pins.first()
-                        val px = cluster.screenX
-                        val py = cluster.screenY
-                        val renderFullAvatar = !pin.isGroup && fullAvatarRendered < MAX_FULL_AVATAR_PINS
-                        if (renderFullAvatar) fullAvatarRendered++
+                    }
+                } else {
+                    val pin = cluster.pins.first()
+                    val px = cluster.screenX
+                    val py = cluster.screenY
+                    val renderFullAvatar = !pin.isGroup && fullAvatarRendered < MAX_FULL_AVATAR_PINS
+                    if (renderFullAvatar) fullAvatarRendered++
 
-                        Box(
-                            modifier = Modifier
-                                .offset {
-                                    IntOffset(
-                                        (px - with(density) { 28.dp.toPx() }).roundToInt(),
-                                        (py - with(density) { 46.dp.toPx() }).roundToInt()
-                                    )
-                                }
-                                .clickable { selectedPin = pin }
-                                .testTag("map_pin_${pin.id}")
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                when {
-                                    pin.isChannel -> {
-                                        Surface(
-                                            color = Color(0xFF8E44AD),
-                                            shape = CircleShape,
-                                            shadowElevation = 4.dp,
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .border(2.dp, Color.White, CircleShape)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(Icons.Filled.Campaign, contentDescription = pin.title, tint = Color.White, modifier = Modifier.size(20.dp))
-                                            }
-                                        }
-                                    }
-                                    pin.isGroup -> {
-                                        Surface(
-                                            color = TgBlue,
-                                            shape = CircleShape,
-                                            shadowElevation = 4.dp,
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .border(2.dp, Color.White, CircleShape)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(Icons.Filled.Group, contentDescription = pin.title, tint = Color.White, modifier = Modifier.size(20.dp))
-                                            }
-                                        }
-                                    }
-                                    renderFullAvatar -> {
-                                        val cfg = remember(pin.avatarJson, pin.pubkey) {
-                                            AvatarConfig.fromJsonString(pin.avatarJson) ?: AvatarConfig.fromSeed(pin.pubkey ?: pin.id)
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(46.dp)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(tg.cardBg.copy(alpha = 0.85f))
-                                                .border(1.5.dp, TgOnlineGreen, RoundedCornerShape(14.dp)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            FunnyAvatarCanvas(
-                                                config = cfg,
-                                                headOnly = false,
-                                                modifier = Modifier.size(42.dp)
-                                            )
-                                        }
-                                    }
-                                    else -> {
-                                        // Lightweight marker when > MAX_FULL_AVATAR_PINS unclustered avatars are simultaneously visible
-                                        Box(
-                                            modifier = Modifier
-                                                .size(30.dp)
-                                                .clip(CircleShape)
-                                                .background(TgOnlineGreen)
-                                                .border(2.dp, Color.White, CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = pin.title.take(1).uppercase(),
-                                                color = Color.White,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    (px - with(density) { 28.dp.toPx() }).roundToInt(),
+                                    (py - with(density) { 48.dp.toPx() }).roundToInt()
+                                )
+                            }
+                            .clickable { selectedPin = pin }
+                            .testTag("map_pin_${pin.id}")
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            when {
+                                pin.isChannel -> {
+                                    Surface(
+                                        color = Color(0xFF8E44AD),
+                                        shape = CircleShape,
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .border(2.dp, Color.White, CircleShape)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Filled.Campaign, contentDescription = pin.title, tint = Color.White, modifier = Modifier.size(20.dp))
                                         }
                                     }
                                 }
-                                Surface(
-                                    color = tg.cardBg.copy(alpha = 0.92f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    shadowElevation = 2.dp
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
+                                pin.isGroup -> {
+                                    Surface(
+                                        color = TgBlue,
+                                        shape = CircleShape,
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .border(2.dp, Color.White, CircleShape)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Filled.Group, contentDescription = pin.title, tint = Color.White, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                }
+                                renderFullAvatar -> {
+                                    val cfg = remember(pin.avatarJson, pin.pubkey) {
+                                        AvatarConfig.fromJsonString(pin.avatarJson) ?: AvatarConfig.fromSeed(pin.pubkey ?: pin.id)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(tg.cardBg.copy(alpha = 0.92f))
+                                            .border(1.8.dp, TgOnlineGreen, RoundedCornerShape(14.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        FunnyAvatarCanvas(
+                                            config = cfg,
+                                            headOnly = false,
+                                            modifier = Modifier.size(42.dp)
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(TgOnlineGreen)
+                                            .border(2.dp, Color.White, CircleShape),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = pin.title,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = tg.textPrimary,
+                                            text = pin.title.take(1).uppercase(),
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                            // Pointer stem triangle
+                            Canvas(modifier = Modifier.size(width = 10.dp, height = 5.dp)) {
+                                val stemColor = when {
+                                    pin.isChannel -> Color(0xFF8E44AD)
+                                    pin.isGroup -> TgBlue
+                                    else -> TgOnlineGreen
+                                }
+                                val path = Path().apply {
+                                    moveTo(0f, 0f)
+                                    lineTo(size.width, 0f)
+                                    lineTo(size.width / 2f, size.height)
+                                    close()
+                                }
+                                drawPath(path, stemColor)
+                            }
+                            Surface(
+                                color = tg.glassNavBg,
+                                shape = RoundedCornerShape(8.dp),
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.border(0.7.dp, tg.glassNavBorder, RoundedCornerShape(8.dp))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = pin.title,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = tg.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (pin.tags.isNotEmpty()) {
+                                        Text(
+                                            text = pin.tags.take(2).joinToString(" ") { "#$it" },
+                                            fontSize = 9.sp,
+                                            color = tg.accent,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (pin.tags.isNotEmpty()) {
-                                            Text(
-                                                text = pin.tags.take(2).joinToString(" ") { "#$it" },
-                                                fontSize = 9.sp,
-                                                color = tg.accent,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-
-                // Current Center Coordinates, Zoom & Visible Cluster Stats Pill
-                val currentGh = remember(centerLat, centerLon) {
-                    Geohash.encode(centerLat.toDouble(), centerLon.toDouble(), precision = 5)
-                }
-                Surface(
-                    color = tg.cardBg.copy(alpha = 0.92f),
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Filled.Explore, contentDescription = null, tint = tg.accent, modifier = Modifier.size(16.dp))
-                        Text(
-                            text = "$currentGh • ${"%.1f".format(zoom)}x • ${filteredPins.size} pins",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tg.textPrimary
-                        )
-                    }
-                }
-
-                // Zoom & GPS Controls
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        color = tg.cardBg.copy(alpha = 0.94f),
-                        shape = RoundedCornerShape(14.dp),
-                        shadowElevation = 4.dp
-                    ) {
-                        Column {
-                            IconButton(
-                                onClick = { zoom = (zoom * 1.45f).coerceAtMost(22f) },
-                                modifier = Modifier.testTag("map_zoom_in")
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = "Zoom in", tint = tg.textPrimary)
-                            }
-                            IconButton(
-                                onClick = { zoom = (zoom / 1.45f).coerceAtLeast(1f) },
-                                modifier = Modifier.testTag("map_zoom_out")
-                            ) {
-                                Icon(Icons.Filled.Remove, contentDescription = "Zoom out", tint = tg.textPrimary)
-                            }
-                        }
-                    }
-                    Surface(
-                        color = TgBlue,
-                        shape = CircleShape,
-                        shadowElevation = 4.dp
-                    ) {
-                        IconButton(onClick = { requestOrCenterGps() }) {
-                            Icon(Icons.Filled.MyLocation, contentDescription = "My GPS location", tint = Color.White)
                         }
                     }
                 }
             }
         }
 
-        // Bottom Strip: Nearby & Active Map Rooms / People (Bounded for Big Data)
-        Surface(
-            color = tg.windowBg,
-            shadowElevation = 6.dp,
+        // Top Floating Glass Filter Bar + Tag Strip + Coordinate Badge
+        Column(
             modifier = Modifier
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(bottom = 86.dp)
+                .padding(top = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.padding(vertical = 10.dp)) {
-                val stripPins = remember(sortedNearby) { sortedNearby.take(MAX_NEARBY_STRIP_ITEMS) }
-                Text(
-                    text = when {
-                        sortedNearby.isEmpty() -> "TAP MAP OR SHARE PIN TO DISCOVER NEARBY"
-                        sortedNearby.size > MAX_NEARBY_STRIP_ITEMS -> "NEARBY TOP $MAX_NEARBY_STRIP_ITEMS OF ${sortedNearby.size} PINS"
-                        else -> "NEARBY GROUPS & PEOPLE (${sortedNearby.size})"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = tg.accent,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-                )
-                if (stripPins.isEmpty()) {
-                    Text(
-                        text = "No geohash users or local groups match the current filter. Tap 'Local Group Here' or 'Share My Pin' above!",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tg.textSecondary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MapFilter.entries.forEach { f ->
+                    val selected = activeFilter == f
+                    Surface(
+                        onClick = { activeFilter = f },
+                        color = if (selected) TgBlue else tg.glassNavBg,
+                        shape = RoundedCornerShape(999.dp),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.border(
+                            width = 1.dp,
+                            color = if (selected) TgBlue else tg.glassNavBorder,
+                            shape = RoundedCornerShape(999.dp)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = f.icon,
+                                contentDescription = null,
+                                tint = if (selected) Color.White else tg.textPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = f.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color.White else tg.textPrimary
+                            )
+                        }
+                    }
+                }
+
+                val hasActiveTag = selectedTagFilter != null
+                Surface(
+                    onClick = { showTagBar = !showTagBar },
+                    color = if (hasActiveTag || showTagBar) TgBlue else tg.glassNavBg,
+                    shape = RoundedCornerShape(999.dp),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.border(
+                        width = 1.dp,
+                        color = if (hasActiveTag || showTagBar) TgBlue else tg.glassNavBorder,
+                        shape = RoundedCornerShape(999.dp)
                     )
-                } else {
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tag,
+                            contentDescription = "Filter by #tags",
+                            tint = if (hasActiveTag || showTagBar) Color.White else tg.accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = selectedTagFilter?.let { "#$it" } ?: "Tags",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (hasActiveTag || showTagBar) Color.White else tg.textPrimary
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = showTagBar && (availableMapTags.isNotEmpty() || selectedTagFilter != null)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (selectedTagFilter != null) {
+                        Surface(
+                            onClick = { selectedTagFilter = null },
+                            color = TgBlue,
+                            shape = RoundedCornerShape(999.dp),
+                            shadowElevation = 3.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear tag", tint = Color.White, modifier = Modifier.size(14.dp))
+                                Text("#$selectedTagFilter", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    availableMapTags.forEach { (tag, count) ->
+                        if (!selectedTagFilter.equals(tag, ignoreCase = true)) {
+                            Surface(
+                                onClick = { selectedTagFilter = tag },
+                                color = tg.glassNavBg,
+                                shape = RoundedCornerShape(999.dp),
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.border(0.8.dp, tg.glassNavBorder, RoundedCornerShape(999.dp))
+                            ) {
+                                Text(
+                                    text = "#$tag ($count)",
+                                    color = tg.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val currentGh = remember(centerLat, centerLon) {
+                Geohash.encode(centerLat, centerLon, precision = 5)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Surface(
+                    color = tg.glassNavBg,
+                    shape = RoundedCornerShape(999.dp),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.border(1.dp, tg.glassNavBorder, RoundedCornerShape(999.dp))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.Explore, contentDescription = null, tint = tg.accent, modifier = Modifier.size(15.dp))
+                        Text(
+                            text = "$currentGh • z${zoomLevel.roundToInt()} • ${filteredPins.size} pins",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = tg.textPrimary
+                        )
+                    }
+                }
+
+                // Right-side Floating Map Controls: Zoom, GPS, Drop Pin, Local Room
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Surface(
+                        color = tg.glassNavBg,
+                        shape = RoundedCornerShape(16.dp),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.border(1.dp, tg.glassNavBorder, RoundedCornerShape(16.dp))
+                    ) {
+                        Column {
+                            IconButton(
+                                onClick = { zoomLevel = (zoomLevel + 1.2f).coerceAtMost(17.5f) },
+                                modifier = Modifier.testTag("map_zoom_in")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "Zoom in", tint = tg.textPrimary)
+                            }
+                            HorizontalDivider(color = tg.glassNavBorder, modifier = Modifier.width(40.dp).align(Alignment.CenterHorizontally))
+                            IconButton(
+                                onClick = { zoomLevel = (zoomLevel - 1.2f).coerceAtLeast(1.2f) },
+                                modifier = Modifier.testTag("map_zoom_out")
+                            ) {
+                                Icon(Icons.Filled.Remove, contentDescription = "Zoom out", tint = tg.textPrimary)
+                            }
+                        }
+                    }
+
+                    Surface(
+                        onClick = { requestOrCenterGps() },
+                        color = TgBlue,
+                        shape = CircleShape,
+                        shadowElevation = 6.dp
+                    ) {
+                        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.MyLocation, contentDescription = "My GPS location", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+                    }
+
+                    Surface(
+                        onClick = { showBroadcastDialog = true },
+                        color = tg.glassNavBg,
+                        shape = CircleShape,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .border(1.dp, tg.glassNavBorder, CircleShape)
+                            .testTag("map_share_pin_fab")
+                    ) {
+                        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.ShareLocation, contentDescription = "Share my pin", tint = TgOnlineGreen, modifier = Modifier.size(22.dp))
+                        }
+                    }
+
+                    Surface(
+                        onClick = { showCreateGroupDialog = true },
+                        color = tg.glassNavBg,
+                        shape = CircleShape,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .border(1.dp, tg.glassNavBorder, CircleShape)
+                            .testTag("map_local_group_fab")
+                    ) {
+                        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.AddLocationAlt, contentDescription = "Create local group", tint = tg.accent, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                }
+            }
+
+            if (locationDeniedHint) {
+                Surface(
+                    color = tg.glassNavBg,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .border(1.dp, tg.accent.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                ) {
+                    Text(
+                        text = "GPS permission declined — pan & tap anywhere on the map to set your position.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tg.accent,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        // Sleek Floating Glass Bottom Nearby Card (neatly above floating bottom bar)
+        Surface(
+            color = tg.glassNavBg,
+            shape = RoundedCornerShape(22.dp),
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 12.dp, end = 12.dp, bottom = bottomNavClearance)
+                .border(1.dp, tg.glassNavBorder, RoundedCornerShape(22.dp))
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                val stripPins = remember(sortedNearby) { sortedNearby.take(MAX_NEARBY_STRIP_ITEMS) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (sortedNearby.size > MAX_NEARBY_STRIP_ITEMS) {
+                            "Nearby • Top $MAX_NEARBY_STRIP_ITEMS of ${sortedNearby.size}"
+                        } else {
+                            "Nearby • ${sortedNearby.size}"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tg.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (stripPins.isEmpty()) {
+                        Surface(
+                            onClick = { showBroadcastDialog = true },
+                            color = TgBlue.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Filled.ShareLocation, contentDescription = null, tint = TgBlue, modifier = Modifier.size(15.dp))
+                                Text("Drop Pin", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TgBlue)
+                            }
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            onClick = { showCreateGroupDialog = true },
+                            color = TgOnlineGreen.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Filled.AddLocationAlt, contentDescription = null, tint = TgOnlineGreen, modifier = Modifier.size(15.dp))
+                                Text("Local Group", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TgOnlineGreen)
+                            }
+                        }
+                    } else {
+                        IconButton(onClick = { nearbyExpanded = !nearbyExpanded }) {
+                            Icon(
+                                imageVector = if (nearbyExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                                contentDescription = if (nearbyExpanded) "Collapse nearby" else "Expand nearby",
+                                tint = tg.textSecondary
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = nearbyExpanded && stripPins.isNotEmpty()) {
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(stripPins, key = { it.id }) { pin ->
-                            val refLat = userLocation?.first ?: centerLat.toDouble()
-                            val refLon = userLocation?.second ?: centerLon.toDouble()
+                            val refLat = userLocation?.first ?: centerLat
+                            val refLon = userLocation?.second ?: centerLon
                             val dist = Geohash.formatDistance(Geohash.distanceKm(refLat, refLon, pin.lat, pin.lon))
                             Surface(
-                                onClick = { selectedPin = pin },
+                                onClick = {
+                                    centerLat = pin.lat
+                                    centerLon = pin.lon
+                                    if (zoomLevel < 9f) zoomLevel = 11.0f
+                                    selectedPin = pin
+                                },
                                 color = tg.cardBg,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
-                                    .width(205.dp)
+                                    .width(208.dp)
                                     .border(1.dp, tg.divider, RoundedCornerShape(14.dp))
                             ) {
                                 Row(
@@ -901,7 +1101,7 @@ fun WorldMapScreen(
         }
     }
 
-    // Cluster Inspector Sheet (shows all merged users/groups/tags when tapped at high zoom or co-located)
+    // Cluster Inspector Sheet
     selectedCluster?.let { cluster ->
         ModalBottomSheet(
             onDismissRequest = { selectedCluster = null },
@@ -934,9 +1134,9 @@ fun WorldMapScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            centerLat = cluster.centroidLat.toFloat()
-                            centerLon = cluster.centroidLon.toFloat()
-                            zoom = (zoom * 1.8f).coerceAtMost(22f)
+                            centerLat = cluster.centroidLat
+                            centerLon = cluster.centroidLon
+                            zoomLevel = (zoomLevel + 2.0f).coerceAtMost(17.5f)
                             selectedCluster = null
                         }
                     ) {
@@ -1020,8 +1220,8 @@ fun WorldMapScreen(
 
     // Selected Map Pin Sheet
     selectedPin?.let { pin ->
-        val refLat = userLocation?.first ?: centerLat.toDouble()
-        val refLon = userLocation?.second ?: centerLon.toDouble()
+        val refLat = userLocation?.first ?: centerLat
+        val refLon = userLocation?.second ?: centerLon
         val dist = Geohash.formatDistance(Geohash.distanceKm(refLat, refLon, pin.lat, pin.lon))
         ModalBottomSheet(
             onDismissRequest = { selectedPin = null },
@@ -1143,8 +1343,8 @@ fun WorldMapScreen(
     if (showBroadcastDialog) {
         var note by remember { mutableStateOf("") }
         var tagsInput by remember { mutableStateOf(selfProfile?.tags.orEmpty()) }
-        val lat = userLocation?.first ?: centerLat.toDouble()
-        val lon = userLocation?.second ?: centerLon.toDouble()
+        val lat = userLocation?.first ?: centerLat
+        val lon = userLocation?.second ?: centerLon
         val gh = Geohash.encode(lat, lon, 5)
         AlertDialog(
             onDismissRequest = { showBroadcastDialog = false },
@@ -1189,8 +1389,8 @@ fun WorldMapScreen(
     if (showCreateGroupDialog) {
         var title by remember { mutableStateOf("") }
         var tagsInput by remember { mutableStateOf("") }
-        val lat = userLocation?.first ?: centerLat.toDouble()
-        val lon = userLocation?.second ?: centerLon.toDouble()
+        val lat = userLocation?.first ?: centerLat
+        val lon = userLocation?.second ?: centerLon
         val gh = Geohash.encode(lat, lon, 5)
         AlertDialog(
             onDismissRequest = { showCreateGroupDialog = false },

@@ -76,7 +76,8 @@ fun NostrAvatar(
     isSavedMessages: Boolean = false,
     isChannel: Boolean = false,
     avatarJson: String? = null,
-    preferFullBody: Boolean = false
+    preferFullBody: Boolean = false,
+    allowExternalPhoto: Boolean = true
 ) {
     val palette = listOf(
         Color(0xFFFF885E) to Color(0xFFFF516A),
@@ -117,7 +118,7 @@ fun NostrAvatar(
                     modifier = Modifier.matchParentSize()
                 )
             }
-            !imageUrl.isNullOrBlank() && imageUrl.startsWith("https://") -> {
+            allowExternalPhoto && !imageUrl.isNullOrBlank() && imageUrl.startsWith("https://") -> {
                 AsyncImage(
                     model = imageUrl,
                     contentDescription = title,

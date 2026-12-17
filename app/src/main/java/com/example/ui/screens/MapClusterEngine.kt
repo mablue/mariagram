@@ -20,44 +20,38 @@ data class MapCluster(
 object MapClusterEngine {
 
     /**
-     * O(N) spatial grid clustering over visible pins.
+     * O(N) spatial grid clustering over visible Web Mercator pins.
      * - Culls off-screen pins before clustering for fast rendering on large datasets.
      * - Merges overlapping user & group tags at low zoom into rich clusters showing count & merged tags.
-     * - Automatically shrinks the merge radius as zoom increases so clusters split smoothly into individual tags.
+     * - Automatically shrinks the merge radius as zoom increases so clusters split smoothly into individual pins.
      */
     fun computeClusters(
         pins: List<MapPin>,
         mapW: Float,
         mapH: Float,
-        zoom: Float,
-        centerLat: Float,
-        centerLon: Float,
+        worldSizePx: Float,
+        zoomLevel: Float,
+        centerLat: Double,
+        centerLon: Double,
         baseCellPx: Float
     ): List<MapCluster> {
-        if (pins.isEmpty() || mapW <= 1f || mapH <= 1f) return emptyList()
+        if (pins.isEmpty() || mapW <= 1f || mapH <= 1f || worldSizePx <= 1f) return emptyList()
 
-        val baseW = mapW * zoom
-        val baseH = mapH * zoom
-        val centerNormX = (centerLon + 180.0) / 360.0
-        val centerNormY = (90.0 - centerLat) / 180.0
         val pad = baseCellPx * 1.4f
 
-        // Adaptive clustering radius: tighter at deep zoom so tags split apart naturally
+        // Adaptive clustering radius: tighter at street/city zoom so merged tags split apart smoothly
         val adaptiveCellPx = when {
-            zoom >= 18f -> (baseCellPx * 0.25f).coerceAtLeast(18f)
-            zoom >= 12f -> (baseCellPx * 0.50f).coerceAtLeast(28f)
-            zoom >= 6f -> (baseCellPx * 0.78f).coerceAtLeast(44f)
+            zoomLevel >= 15f -> (baseCellPx * 0.25f).coerceAtLeast(18f)
+            zoomLevel >= 11f -> (baseCellPx * 0.48f).coerceAtLeast(28f)
+            zoomLevel >= 6f -> (baseCellPx * 0.78f).coerceAtLeast(44f)
             else -> baseCellPx.coerceAtLeast(52f)
         }
 
-        // First pass: project + viewport cull + spatial grid bucketing
         val buckets = LinkedHashMap<Long, MutableList<ProjectedPin>>(64)
         for (pin in pins) {
-            val normX = (pin.lon + 180.0) / 360.0
-            val normY = (90.0 - pin.lat) / 180.0
-            val px = mapW / 2f + ((normX - centerNormX) * baseW).toFloat()
+            val px = MapProjection.projectX(pin.lon, centerLon, mapW, worldSizePx)
             if (px < -pad || px > mapW + pad) continue
-            val py = mapH / 2f + ((normY - centerNormY) * baseH).toFloat()
+            val py = MapProjection.projectY(pin.lat, centerLat, mapH, worldSizePx)
             if (py < -pad || py > mapH + pad) continue
 
             val gx = floor(px / adaptiveCellPx).toInt()
@@ -68,7 +62,7 @@ object MapClusterEngine {
 
         if (buckets.isEmpty()) return emptyList()
 
-        // If too many distinct clusters are still in view (> 90 on big datasets), perform a 2nd coarser merge
+        // Coarser 2nd-pass merge when > 90 visible clusters on large datasets
         val resolvedBuckets: Collection<List<ProjectedPin>> = if (buckets.size > 90) {
             val coarseCell = adaptiveCellPx * 1.75f
             val coarse = LinkedHashMap<Long, MutableList<ProjectedPin>>(64)

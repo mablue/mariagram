@@ -50,6 +50,10 @@ class MainActivity : ComponentActivity() {
             val allGroups by vm.allGroups.collectAsStateWithLifecycle()
             val moderationFlags by vm.moderationFlags.collectAsStateWithLifecycle()
             val hideReportedContent by vm.hideReportedContent.collectAsStateWithLifecycle()
+            val dmSpamShield by vm.dmSpamShield.collectAsStateWithLifecycle()
+            val messageRequests by vm.messageRequests.collectAsStateWithLifecycle()
+            val blockedSpamDialogs by vm.blockedSpamDialogs.collectAsStateWithLifecycle()
+            val blockedSpamCount by vm.blockedSpamCount.collectAsStateWithLifecycle()
             val stories by vm.stories.collectAsStateWithLifecycle()
             val mapPins by vm.mapPins.collectAsStateWithLifecycle()
             val bots by vm.bots.collectAsStateWithLifecycle()
@@ -123,11 +127,15 @@ class MainActivity : ComponentActivity() {
                                             selfPubkey = selfPubkey!!,
                                             selfProfile = selfProfile,
                                             dialogs = dialogs,
+                                            messageRequests = messageRequests,
+                                            blockedSpamDialogs = blockedSpamDialogs,
+                                            blockedSpamCount = blockedSpamCount,
                                             contacts = contacts,
                                             allProfiles = allProfiles,
                                             allGroups = allGroups,
                                             moderationFlags = moderationFlags,
                                             hideReportedContent = hideReportedContent,
+                                            dmSpamShield = dmSpamShield,
                                             stories = stories,
                                             mapPins = mapPins,
                                             bots = bots,
@@ -142,6 +150,9 @@ class MainActivity : ComponentActivity() {
                                             resolveBusy = resolveBusy,
                                             resolveError = resolveError,
                                             onOpenDialog = vm::openDialog,
+                                            onAcceptMessageRequest = vm::acceptMessageRequestAndOpen,
+                                            onBlockSpammer = vm::blockAndReportSpammer,
+                                            onPurgeAllSpam = vm::purgeAllSpamDialogs,
                                             onJoinPublicGroup = vm::joinPublicGroupAndOpen,
                                             onOpenSavedMessages = vm::openSavedMessages,
                                             onStartSecretChat = vm::startSecretChatAndOpen,
@@ -174,6 +185,7 @@ class MainActivity : ComponentActivity() {
                                             onUnhideFlag = vm::unhideOrClearFlag,
                                             onReportTarget = vm::reportTarget,
                                             onToggleHideReportedContent = vm::setHideReportedContent,
+                                            onToggleDmSpamShield = vm::setDmSpamShield,
                                             onToggleTheme = vm::toggleTheme,
                                             onExportNsec = vm::exportNsec,
                                             onExportNpub = vm::exportNpub,
@@ -266,11 +278,15 @@ class MainActivity : ComponentActivity() {
                                         selfPubkey = selfPubkey!!,
                                         selfProfile = selfProfile,
                                         dialogs = dialogs,
+                                        messageRequests = messageRequests,
+                                        blockedSpamDialogs = blockedSpamDialogs,
+                                        blockedSpamCount = blockedSpamCount,
                                         contacts = contacts,
                                         allProfiles = allProfiles,
                                         allGroups = allGroups,
                                         moderationFlags = moderationFlags,
                                         hideReportedContent = hideReportedContent,
+                                        dmSpamShield = dmSpamShield,
                                         stories = stories,
                                         mapPins = mapPins,
                                         bots = bots,
@@ -285,6 +301,9 @@ class MainActivity : ComponentActivity() {
                                         resolveBusy = resolveBusy,
                                         resolveError = resolveError,
                                         onOpenDialog = vm::openDialog,
+                                        onAcceptMessageRequest = vm::acceptMessageRequestAndOpen,
+                                        onBlockSpammer = vm::blockAndReportSpammer,
+                                        onPurgeAllSpam = vm::purgeAllSpamDialogs,
                                         onJoinPublicGroup = vm::joinPublicGroupAndOpen,
                                         onOpenSavedMessages = vm::openSavedMessages,
                                         onStartSecretChat = vm::startSecretChatAndOpen,
@@ -317,6 +336,7 @@ class MainActivity : ComponentActivity() {
                                         onUnhideFlag = vm::unhideOrClearFlag,
                                         onReportTarget = vm::reportTarget,
                                         onToggleHideReportedContent = vm::setHideReportedContent,
+                                        onToggleDmSpamShield = vm::setDmSpamShield,
                                         onToggleTheme = vm::toggleTheme,
                                         onExportNsec = vm::exportNsec,
                                         onExportNpub = vm::exportNpub,

@@ -107,6 +107,132 @@ object SpamShield {
     }
 }
 
+enum class DmSpamRisk {
+    CLEAN,
+    UNKNOWN_STRANGER,
+    SPAM_SCAM
+}
+
+data class DmSpamVerdict(
+    val risk: DmSpamRisk,
+    val reason: String = "",
+    val score: Int = 0
+)
+
+object DmSpamShield {
+    private val SCAM_PHRASES = listOf(
+        "bet you won't dare",
+        "bet you wont dare",
+        "won't dare to open",
+        "wont dare to open",
+        "dare to open it",
+        "copy it and",
+        "delete this soon",
+        "open it before i change",
+        "before i change my mind",
+        "something i want to share only with",
+        "share only with",
+        "sent you a private",
+        "check this out before",
+        "click here before",
+        "seed phrase",
+        "recovery phrase",
+        "mnemonic phrase",
+        "secret phrase",
+        "double your btc",
+        "double your bitcoin",
+        "claim your reward",
+        "claim your airdrop",
+        "crypto giveaway",
+        "guaranteed profit",
+        "passive income",
+        "investment opportunity",
+        "whatsapp me",
+        "telegram me",
+        "onlyfans.com"
+    )
+
+    private val URL_SHORTENER_OR_LINK = Regex(
+        "(?i)(https?://\\S+|www\\.\\S+|t\\.me/\\S+|telegram\\.me/\\S+|wa\\.me/\\S+|bit\\.ly/\\S+|tinyurl\\.com/\\S+|rb\\.gy/\\S+|goo\\.su/\\S+|clck\\.ru/\\S+|cutt\\.ly/\\S+|is\\.gd/\\S+|[a-z0-9-]+\\.(xyz|top|ru|cc|click|link|vip|club|icu|buzz)/\\S*)"
+    )
+
+    private val BOT_HANDLE_REGEX = Regex("^[A-Za-z]{4,14}[0-9][A-Za-z0-9]{2,6}$")
+    private val ZERO_WIDTH_REGEX = Regex("[\\u200B-\\u200D\\u2060\\uFEFF]")
+
+    fun classify(
+        text: String,
+        senderName: String? = null,
+        senderAbout: String? = null,
+        hasMedia: Boolean = false
+    ): DmSpamVerdict {
+        val raw = text.trim()
+        val normalized = raw
+            .replace('\u2019', '\'')
+            .replace('\u2018', '\'')
+            .replace(Regex("\\s+"), " ")
+            .lowercase(Locale.US)
+        val normalizedAbout = (senderAbout ?: "").lowercase(Locale.US)
+
+        var score = 0
+        val reasons = mutableListOf<String>()
+
+        val matchedScam = SCAM_PHRASES.firstOrNull { normalized.contains(it) }
+        if (matchedScam != null) {
+            score += 85
+            reasons.add("Phishing / scam lure")
+        }
+
+        val zeroWidthCount = ZERO_WIDTH_REGEX.findAll(raw).count()
+        if (zeroWidthCount >= 2) {
+            score += 75
+            reasons.add("Invisible Unicode obfuscation")
+        }
+
+        val hasLink = URL_SHORTENER_OR_LINK.containsMatchIn(normalized)
+        if (hasLink) {
+            score += 65
+            reasons.add("Unsolicited link from stranger")
+        }
+
+        val cleanName = senderName?.trim().orEmpty()
+        val looksLikeBotName = cleanName.isNotEmpty() && BOT_HANDLE_REGEX.matches(cleanName)
+        val curiosityLure = normalized.contains("open it") ||
+            normalized.contains("delete this") ||
+            normalized.contains("only with you") ||
+            normalized.contains("dare") ||
+            normalized.contains("private") ||
+            normalized.contains("crypto") ||
+            normalized.contains("wallet") ||
+            normalized.contains("airdrop")
+        if (looksLikeBotName && (curiosityLure || hasLink || hasMedia)) {
+            score += 75
+            reasons.add("Automated bot profile lure")
+        }
+
+        if (normalizedAbout.contains("onlyfans") ||
+            normalizedAbout.contains("crypto signals") ||
+            normalizedAbout.contains("dm for profit") ||
+            normalizedAbout.contains("whatsapp")
+        ) {
+            score += 70
+            reasons.add("Spam bio keywords")
+        }
+
+        return when {
+            score >= 60 -> DmSpamVerdict(
+                risk = DmSpamRisk.SPAM_SCAM,
+                reason = reasons.firstOrNull() ?: "Suspected DM spam / scam",
+                score = score
+            )
+            else -> DmSpamVerdict(
+                risk = DmSpamRisk.UNKNOWN_STRANGER,
+                reason = "Message from unknown non-contact",
+                score = score
+            )
+        }
+    }
+}
+
 object SecretChatSecurity {
     private val EMOJI_POOL = listOf(
         "🔐", "🛡️", "⚡", "🦊", "🌊", "🔥", "🌙", "💎",

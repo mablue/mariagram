@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,7 +54,16 @@ data class DialogItem(
     val isMuted: Boolean = false,
     val isSecretChat: Boolean = false,
     val draftText: String = "",
-    val pinnedAt: Long = 0L
+    val pinnedAt: Long = 0L,
+    val isTrusted: Boolean = true,
+    val spamReason: String = ""
+)
+
+data class ClassifiedDialogs(
+    val trustedDialogs: List<DialogItem> = emptyList(),
+    val messageRequests: List<DialogItem> = emptyList(),
+    val blockedSpamDialogs: List<DialogItem> = emptyList(),
+    val autoBlockedSpamCount: Int = 0
 )
 
 data class MapPin(
@@ -166,6 +176,11 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
 
     private val _hideReportedContent = MutableStateFlow(true)
     val hideReportedContent: StateFlow<Boolean> = _hideReportedContent.asStateFlow()
+
+    private val _dmSpamShield = MutableStateFlow(true)
+    val dmSpamShield: StateFlow<Boolean> = _dmSpamShield.asStateFlow()
+
+    private val _acceptedDmPubkeys = MutableStateFlow<Set<String>>(emptySet())
 
     private val _discoveredGeoGroups = MutableStateFlow<Map<String, MapPin>>(emptyMap())
     private val _userLocation = MutableStateFlow<Pair<Double, Double>?>(null)
@@ -284,22 +299,117 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         )
     }
 
-    val dialogs: Flow<List<DialogItem>> = combine(
+    private fun isDmTrusted(
+        pubkey: String,
+        selfPub: String?,
+        profile: ProfileEntity?,
+        hasOutgoing: Boolean,
+        item: DialogItem,
+        acceptedPubkeys: Set<String>
+    ): Boolean {
+        if (selfPub != null && pubkey == selfPub) return true
+        if (profile?.isContact == true) return true
+        if (hasOutgoing) return true
+        if (pubkey in acceptedPubkeys) return true
+        if (item.isPinned || item.isSecretChat || item.draftText.isNotBlank()) return true
+        return false
+    }
+
+    private data class ShieldConfig(
+        val hideReported: Boolean,
+        val spamShield: Boolean,
+        val acceptedDms: Set<String>,
+        val selfPub: String?
+    )
+
+    private val shieldConfigFlow = combine(
+        _hideReportedContent,
+        _dmSpamShield,
+        _acceptedDmPubkeys,
+        _selfPubkey
+    ) { hideReported, spamShield, acceptedDms, selfPub ->
+        ShieldConfig(hideReported, spamShield, acceptedDms, selfPub)
+    }
+
+    private val dialogClassificationFlow: Flow<ClassifiedDialogs> = combine(
         dialogBaseFlow,
         db.moderationDao().observeAll(),
-        _hideReportedContent
-    ) { items, flags, hideReported ->
-        if (!hideReported) {
-            items
-        } else {
-            val flagMap = flags.associateBy { it.targetKey }
-            items.filter { item ->
-                if (item.isSavedMessages) return@filter true
-                val key = if (item.isGroup) groupFlagKey(item.pubkeyOrGroupId) else userFlagKey(item.pubkeyOrGroupId)
-                flagMap[key]?.isReported != true
+        db.profileDao().observeAll(),
+        db.messageDao().observeDialogsWithOutgoing(),
+        shieldConfigFlow
+    ) { items, flags, profiles, outgoingDialogs, cfg ->
+        val (hideReported, spamShield, acceptedDms, selfPub) = cfg
+        val flagMap = flags.associateBy { it.targetKey }
+        val profileMap = profiles.associateBy { it.pubkey }
+        val outgoingSet = outgoingDialogs.toSet()
+
+        val trusted = mutableListOf<DialogItem>()
+        val requests = mutableListOf<DialogItem>()
+        val spamList = mutableListOf<DialogItem>()
+
+        for (item in items) {
+            if (item.isSavedMessages) {
+                trusted.add(item.copy(isTrusted = true))
+                continue
+            }
+            if (item.isGroup) {
+                val flag = flagMap[groupFlagKey(item.pubkeyOrGroupId)]
+                if (hideReported && flag?.isReported == true) continue
+                trusted.add(item.copy(isTrusted = true))
+                continue
+            }
+
+            val pub = item.pubkeyOrGroupId
+            val flag = flagMap[userFlagKey(pub)]
+            if (hideReported && flag?.isReported == true) continue
+
+            val prof = profileMap[pub]
+            val itemTrusted = isDmTrusted(
+                pubkey = pub,
+                selfPub = selfPub,
+                profile = prof,
+                hasOutgoing = item.dialogKey in outgoingSet,
+                item = item,
+                acceptedPubkeys = acceptedDms
+            )
+
+            if (!spamShield) {
+                trusted.add(item.copy(isTrusted = itemTrusted))
+            } else if (itemTrusted) {
+                trusted.add(item.copy(isTrusted = true))
+            } else {
+                val verdict = DmSpamShield.classify(
+                    text = item.lastText,
+                    senderName = prof?.name,
+                    senderAbout = prof?.about,
+                    hasMedia = item.hasMedia
+                )
+                if (flag?.targetType == "SPAM_AUTO" || verdict.risk == DmSpamRisk.SPAM_SCAM) {
+                    val reason = flag?.reportReason?.takeIf { it.isNotBlank() } ?: verdict.reason
+                    spamList.add(item.copy(isTrusted = false, spamReason = reason))
+                } else {
+                    requests.add(item.copy(isTrusted = false))
+                }
             }
         }
+
+        val spamDialogKeys = spamList.map { it.dialogKey }.toSet()
+        val droppedOnlyCount = flags.count {
+            it.targetType == "SPAM_AUTO" && dmDialogKey(it.targetKey.removePrefix("user:")) !in spamDialogKeys
+        }
+
+        ClassifiedDialogs(
+            trustedDialogs = trusted,
+            messageRequests = requests,
+            blockedSpamDialogs = spamList,
+            autoBlockedSpamCount = spamList.size + droppedOnlyCount
+        )
     }
+
+    val dialogs: Flow<List<DialogItem>> = dialogClassificationFlow.map { it.trustedDialogs }
+    val messageRequests: Flow<List<DialogItem>> = dialogClassificationFlow.map { it.messageRequests }
+    val blockedSpamDialogs: Flow<List<DialogItem>> = dialogClassificationFlow.map { it.blockedSpamDialogs }
+    val blockedSpamCount: Flow<Int> = dialogClassificationFlow.map { it.autoBlockedSpamCount }
 
     val mapPins: Flow<List<MapPin>> = combine(
         db.profileDao().observeAll(),
@@ -449,6 +559,84 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         db.kvDao().put(KvEntity("hide_reported", enabled.toString()))
     }
 
+    suspend fun setDmSpamShield(enabled: Boolean) = withContext(Dispatchers.IO) {
+        _dmSpamShield.value = enabled
+        db.kvDao().put(KvEntity("dm_spam_shield", enabled.toString()))
+    }
+
+    suspend fun acceptMessageRequest(pubkey: String) = withContext(Dispatchers.IO) {
+        val next = _acceptedDmPubkeys.value + pubkey
+        _acceptedDmPubkeys.value = next
+        persistAcceptedDms(next)
+        db.moderationDao().deleteByKey(userFlagKey(pubkey))
+        ensureProfileExists(pubkey)
+        requestProfiles(listOf(pubkey))
+        _actionNotice.value = "Accepted message request"
+    }
+
+    suspend fun blockAndReportSpammer(
+        pubkey: String,
+        displayName: String,
+        dialogKey: String,
+        reason: String = "DM spam / phishing scam"
+    ) = withContext(Dispatchers.IO) {
+        db.messageDao().deleteDialog(dialogKey)
+        db.dialogStateDao().delete(dialogKey)
+        reportTarget(
+            targetKey = userFlagKey(pubkey),
+            targetType = "USER",
+            displayName = displayName,
+            pubkeyOrEventId = pubkey,
+            reason = reason,
+            alsoHideFromSearch = true
+        )
+    }
+
+    suspend fun purgeAllSpamDialogs(includeRequests: Boolean = false) = withContext(Dispatchers.IO) {
+        val outgoing = db.messageDao().getDialogsWithOutgoing().toSet()
+        val accepted = _acceptedDmPubkeys.value
+        val selfPub = _selfPubkey.value
+        val msgDialogs = db.profileDao().getAllPubkeys().map { pub ->
+            val dKey = dmDialogKey(pub)
+            Triple(pub, dKey, db.profileDao().getByPubkey(pub))
+        }
+        var purged = 0
+        for ((pub, dKey, prof) in msgDialogs) {
+            if (pub == selfPub || prof?.isContact == true || dKey in outgoing || pub in accepted) continue
+            val flag = db.moderationDao().getByKey(userFlagKey(pub))
+            val recent = db.messageDao().getRecentBySender(dKey, pub, 0L)
+            if (recent.isEmpty()) continue
+            val last = recent.first()
+            val verdict = DmSpamShield.classify(last.text, prof?.name, prof?.about, last.mediaId != null)
+            val isSpam = flag?.targetType == "SPAM_AUTO" || verdict.risk == DmSpamRisk.SPAM_SCAM
+            if (isSpam || includeRequests) {
+                db.messageDao().deleteDialog(dKey)
+                db.dialogStateDao().delete(dKey)
+                if (isSpam && flag == null) {
+                    db.moderationDao().upsert(
+                        ModerationFlagEntity(
+                            targetKey = userFlagKey(pub),
+                            targetType = "SPAM_AUTO",
+                            displayName = prof?.name ?: Bech32.shortNpub(pub),
+                            isHidden = true,
+                            isReported = false,
+                            reportReason = verdict.reason,
+                            updatedAt = NostrEvent.unixNow()
+                        )
+                    )
+                }
+                purged++
+            }
+        }
+        _actionNotice.value = if (purged > 0) "Cleared $purged spam / unwanted DM(s)" else "Inbox is already clean"
+    }
+
+    private suspend fun persistAcceptedDms(set: Set<String>) {
+        val arr = JSONArray()
+        set.forEach { arr.put(it) }
+        db.kvDao().put(KvEntity("accepted_dms", arr.toString()))
+    }
+
     suspend fun hideSearchResult(targetKey: String, targetType: String, displayName: String) = withContext(Dispatchers.IO) {
         val existing = db.moderationDao().getByKey(targetKey)
         db.moderationDao().upsert(
@@ -530,9 +718,12 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
 
         val savedTheme = _darkTheme.value
         val savedHideReported = _hideReportedContent.value
+        val savedSpamShield = _dmSpamShield.value
         wipeDatabase()
         db.kvDao().put(KvEntity("dark_theme", savedTheme.toString()))
         db.kvDao().put(KvEntity("hide_reported", savedHideReported.toString()))
+        db.kvDao().put(KvEntity("dm_spam_shield", savedSpamShield.toString()))
+        _acceptedDmPubkeys.value = emptySet()
         synchronized(subscribedProfileAuthors) { subscribedProfileAuthors.clear() }
         secretBytes = secBytes
         relayPool.setIdentity(secBytes)
@@ -583,7 +774,10 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
         db.kvDao().put(KvEntity("dark_theme", savedTheme.toString()))
         db.kvDao().put(KvEntity("hide_reported", "true"))
+        db.kvDao().put(KvEntity("dm_spam_shield", "true"))
         _hideReportedContent.value = true
+        _dmSpamShield.value = true
+        _acceptedDmPubkeys.value = emptySet()
         synchronized(subscribedProfileAuthors) { subscribedProfileAuthors.clear() }
         _discoveredGeoGroups.value = emptyMap()
         _passcode.value = null
@@ -1757,6 +1951,48 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             val dialogPubkey = if (isOutgoing) (peerTag ?: selfPub) else rumor.pubkey
             if (!dialogPubkey.matches(Regex("[0-9a-f]{64}"))) return@launch
 
+            val dKey = dmDialogKey(dialogPubkey)
+            val existingFlag = db.moderationDao().getByKey(userFlagKey(dialogPubkey))
+            if (!isOutgoing && (existingFlag?.isReported == true || existingFlag?.targetType == "SPAM_AUTO")) {
+                return@launch
+            }
+
+            val existingProf = db.profileDao().getByPubkey(dialogPubkey)
+            val st = db.dialogStateDao().getOne(dKey)
+            val outgoingDialogs = db.messageDao().getDialogsWithOutgoing()
+            val isSenderTrusted = isOutgoing ||
+                dialogPubkey == selfPub ||
+                existingProf?.isContact == true ||
+                dKey in outgoingDialogs ||
+                dialogPubkey in _acceptedDmPubkeys.value ||
+                st?.isPinned == true ||
+                st?.isSecretChat == true ||
+                !st?.draftText.isNullOrBlank()
+
+            val previewText = if (rumor.kind == 15) rumor.firstTag("alt").orEmpty() else rumor.content
+            if (_dmSpamShield.value && !isSenderTrusted) {
+                val verdict = DmSpamShield.classify(
+                    text = previewText,
+                    senderName = existingProf?.name,
+                    senderAbout = existingProf?.about,
+                    hasMedia = rumor.kind == 15
+                )
+                if (verdict.risk == DmSpamRisk.SPAM_SCAM) {
+                    db.moderationDao().upsert(
+                        ModerationFlagEntity(
+                            targetKey = userFlagKey(dialogPubkey),
+                            targetType = "SPAM_AUTO",
+                            displayName = existingProf?.name ?: Bech32.shortNpub(dialogPubkey),
+                            isHidden = true,
+                            isReported = false,
+                            reportReason = verdict.reason,
+                            updatedAt = NostrEvent.unixNow()
+                        )
+                    )
+                    return@launch
+                }
+            }
+
             ensureProfileExists(dialogPubkey)
             ensureProfileExists(rumor.pubkey)
 
@@ -1785,8 +2021,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 db.profileDao().getByPubkey(it.senderPubkey)?.name ?: Bech32.shortNpub(it.senderPubkey)
             }
 
-            val dKey = dmDialogKey(dialogPubkey)
-            val autoDel = db.dialogStateDao().getOne(dKey)?.autoDeleteSec ?: 0L
+            val autoDel = st?.autoDeleteSec ?: 0L
             val expiresAt = if (autoDel > 0L) NostrEvent.unixNow() + autoDel else 0L
 
             val inserted = db.messageDao().insertIgnore(
@@ -1833,6 +2068,14 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         db.kvDao().get("group_relay")?.let { RelayPool.normalizeRelayUrl(it)?.let { r -> _groupRelay.value = r } }
         db.kvDao().get("dark_theme")?.let { _darkTheme.value = it != "false" }
         db.kvDao().get("hide_reported")?.let { _hideReportedContent.value = it != "false" }
+        db.kvDao().get("dm_spam_shield")?.let { _dmSpamShield.value = it != "false" }
+        db.kvDao().get("accepted_dms")?.let { json ->
+            runCatching {
+                val arr = JSONArray(json)
+                val set = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+                _acceptedDmPubkeys.value = set
+            }
+        }
         db.kvDao().get("passcode")?.let { _passcode.value = it.takeIf { p -> p.length >= 4 } }
     }
 

@@ -139,6 +139,12 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE dialogKey = :dialogKey AND senderPubkey = :senderPubkey AND dateSec >= :sinceSec ORDER BY dateSec DESC LIMIT 10")
     suspend fun getRecentBySender(dialogKey: String, senderPubkey: String, sinceSec: Long): List<MessageEntity>
 
+    @Query("SELECT DISTINCT dialogKey FROM messages WHERE isOutgoing = 1")
+    fun observeDialogsWithOutgoing(): Flow<List<String>>
+
+    @Query("SELECT DISTINCT dialogKey FROM messages WHERE isOutgoing = 1")
+    suspend fun getDialogsWithOutgoing(): List<String>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(message: MessageEntity): Long
 
