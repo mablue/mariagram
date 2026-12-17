@@ -1,0 +1,248 @@
+package com.example.data
+
+import com.example.nostr.Bech32
+import com.example.nostr.NostrCrypto
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.math.absoluteValue
+import kotlin.random.Random
+
+object GroupRoles {
+    const val OWNER = "OWNER"
+    const val ADMIN = "ADMIN"
+    const val MOD = "MOD"
+    const val MEMBER = "MEMBER"
+    const val MUTED = "MUTED"
+    const val BANNED = "BANNED"
+
+    fun isPrivileged(role: String?): Boolean =
+        role == OWNER || role == ADMIN || role == MOD
+
+    fun canModerate(actorRole: String?, targetRole: String?): Boolean {
+        val actorRank = rank(actorRole)
+        val targetRank = rank(targetRole)
+        return actorRank >= 3 && actorRank > targetRank
+    }
+
+    fun rank(role: String?): Int = when (role) {
+        OWNER -> 5
+        ADMIN -> 4
+        MOD -> 3
+        MEMBER -> 2
+        MUTED -> 1
+        BANNED -> 0
+        else -> 2
+    }
+
+    fun label(role: String?): String = when (role) {
+        OWNER -> "Owner"
+        ADMIN -> "Admin"
+        MOD -> "Moderator"
+        MUTED -> "Muted"
+        BANNED -> "Banned"
+        else -> "Member"
+    }
+}
+
+sealed class AntiSpamVerdict {
+    data object Allowed : AntiSpamVerdict()
+    data class Blocked(val reason: String, val autoMute: Boolean = false) : AntiSpamVerdict()
+}
+
+object SpamShield {
+    private val LINK_REGEX = Regex("(?i)(https?://|t\\.me/|wss?://|[a-z0-9-]+\\.(com|org|net|io|xyz|top|ru|cc)/\\S*)")
+
+    fun evaluate(
+        group: GroupEntity,
+        senderRole: String,
+        text: String,
+        recentBySender: List<MessageEntity>,
+        nowSec: Long
+    ): AntiSpamVerdict {
+        if (senderRole == GroupRoles.BANNED) {
+            return AntiSpamVerdict.Blocked("You are banned from this group.")
+        }
+        if (senderRole == GroupRoles.MUTED) {
+            return AntiSpamVerdict.Blocked("You are muted in this group.")
+        }
+        val isStaff = GroupRoles.isPrivileged(senderRole)
+        if (group.isBroadcastOnly && !isStaff) {
+            return AntiSpamVerdict.Blocked("Only owners and admins can post in this broadcast channel.")
+        }
+        if (isStaff) return AntiSpamVerdict.Allowed
+
+        if (group.slowModeSec > 0) {
+            val last = recentBySender.firstOrNull()?.dateSec ?: 0L
+            val wait = group.slowModeSec - (nowSec - last)
+            if (last > 0L && wait > 0L) {
+                return AntiSpamVerdict.Blocked("Slow mode active: wait ${wait}s before sending again.")
+            }
+        }
+
+        if (!group.canSendLinks && LINK_REGEX.containsMatchIn(text)) {
+            return AntiSpamVerdict.Blocked("Links are disabled by group anti-spam rules.")
+        }
+
+        val words = group.blockedWords.split(',').map { it.trim().lowercase(Locale.US) }.filter { it.isNotEmpty() }
+        val lower = text.lowercase(Locale.US)
+        val matchedWord = words.firstOrNull { lower.contains(it) }
+        if (matchedWord != null) {
+            return AntiSpamVerdict.Blocked("Blocked by word filter.")
+        }
+
+        if (group.antiSpamEnabled) {
+            val last10s = recentBySender.count { nowSec - it.dateSec <= 10L }
+            if (last10s >= 4) {
+                return AntiSpamVerdict.Blocked("Anti-spam flood protection triggered. Auto-muted.", autoMute = true)
+            }
+            val dupes = recentBySender.count {
+                nowSec - it.dateSec <= 25L && it.text.trim().equals(text.trim(), ignoreCase = true)
+            }
+            if (dupes >= 2 && text.isNotBlank()) {
+                return AntiSpamVerdict.Blocked("Duplicate spam message blocked.", autoMute = false)
+            }
+        }
+        return AntiSpamVerdict.Allowed
+    }
+}
+
+object SecretChatSecurity {
+    private val EMOJI_POOL = listOf(
+        "🔐", "🛡️", "⚡", "🦊", "🌊", "🔥", "🌙", "💎",
+        "🛰️", "🧭", "🐉", "🗝️", "🎯", "🌈", "🪐", "🦉"
+    )
+
+    fun fingerprintEmojis(selfPubkey: String, peerPubkey: String): String {
+        val sorted = listOf(selfPubkey, peerPubkey).sorted()
+        val digest = NostrCrypto.sha256("mariagram-secret:${sorted[0]}:${sorted[1]}")
+        return (0 until 4).joinToString(" ") { idx ->
+            val byteVal = digest[idx].toInt() and 0xFF
+            EMOJI_POOL[byteVal % EMOJI_POOL.size]
+        }
+    }
+
+    fun fingerprintHex(selfPubkey: String, peerPubkey: String): String {
+        val sorted = listOf(selfPubkey, peerPubkey).sorted()
+        val digest = NostrCrypto.sha256("mariagram-secret:${sorted[0]}:${sorted[1]}")
+        return Bech32.toHex(digest).take(16).uppercase(Locale.US).chunked(4).joinToString(" ")
+    }
+}
+
+object BotEngine {
+    fun buildCommandsJson(pairs: List<Pair<String, String>>): String {
+        val arr = JSONArray()
+        pairs.forEach { (cmd, reply) ->
+            if (cmd.isNotBlank()) {
+                arr.put(JSONObject().put("cmd", cmd.trim()).put("reply", reply.trim()))
+            }
+        }
+        return arr.toString()
+    }
+
+    fun parseCommands(commandsJson: String): List<Pair<String, String>> {
+        return runCatching {
+            val arr = JSONArray(commandsJson)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.getJSONObject(i)
+                val cmd = obj.optString("cmd")
+                val reply = obj.optString("reply")
+                if (cmd.isNotBlank()) cmd to reply else null
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun evaluateSlashCommand(bot: BotAppEntity, rawInput: String): String {
+        val clean = rawInput.trim()
+        val cmds = parseCommands(bot.commandsJson)
+        val matched = cmds.firstOrNull { (c, _) ->
+            clean.equals(c, ignoreCase = true) || clean.startsWith("$c ", ignoreCase = true)
+        }
+        if (matched != null) return matched.second
+
+        return when {
+            clean.startsWith("/start", ignoreCase = true) ->
+                "Welcome to ${bot.name} (@${bot.username})! ${bot.description}\nCommands: ${cmds.joinToString(", ") { it.first }.ifEmpty { "/help, /roll, /flip" }}"
+            clean.startsWith("/help", ignoreCase = true) ->
+                "Available commands for ${bot.name}:\n" +
+                    (cmds.map { "• ${it.first} — ${it.second.take(40)}" } +
+                        listOf("• /roll — Roll 1..100", "• /flip — Coin flip", "• /score — Best game score"))
+                        .joinToString("\n")
+            clean.startsWith("/roll", ignoreCase = true) ->
+                "🎲 ${bot.name} rolled: ${Random.nextInt(1, 101)}"
+            clean.startsWith("/flip", ignoreCase = true) ->
+                if (Random.nextBoolean()) "🪙 Heads!" else "🪙 Tails!"
+            clean.startsWith("/score", ignoreCase = true) ->
+                "🏆 Current high score in ${bot.name}: ${bot.highScore}"
+            else ->
+                "🤖 ${bot.name} received \"$clean\". Try /help or launch the Mini-App UI!"
+        }
+    }
+
+    fun createBuiltInPresets(nowSec: Long): List<BotAppEntity> {
+        fun makePair(): Pair<String, String> {
+            val secHex = NostrCrypto.generateSecretKeyHex()
+            val pubHex = NostrCrypto.derivePublicKeyHex(secHex) ?: secHex
+            return pubHex to secHex
+        }
+        val (p1, s1) = makePair()
+        val (p2, s2) = makePair()
+        val (p3, s3) = makePair()
+        return listOf(
+            BotAppEntity(
+                botId = "preset_botfather_helper",
+                name = "Mariagram Assistant Bot",
+                username = "helper_bot",
+                description = "Automated group & DM command bot with slash triggers",
+                botPubkey = p1,
+                botSecretHex = s1,
+                appType = "BOT",
+                gameKind = "CUSTOM_APP",
+                commandsJson = buildCommandsJson(
+                    listOf(
+                        "/rules" to "Be respectful, no spam links, and keep Nostr keys safe!",
+                        "/status" to "All relays operational • Anti-Spam Shield Armed",
+                        "/ping" to "Pong! ⚡ 12ms response from Mariagram Bot Engine"
+                    )
+                ),
+                highScore = 0,
+                isActive = true,
+                createdAt = nowSec
+            ),
+            BotAppEntity(
+                botId = "preset_game_tictactoe",
+                name = "Tic-Tac-Toe Arena",
+                username = "xo_arena_app",
+                description = "Play Tic-Tac-Toe vs smart bot & share challenges in chat",
+                botPubkey = p2,
+                botSecretHex = s2,
+                appType = "GAME",
+                gameKind = "TICTACTOE",
+                commandsJson = buildCommandsJson(listOf("/play" to "Tap Play Game below to challenge the AI!")),
+                highScore = 0,
+                isActive = true,
+                createdAt = nowSec - 1
+            ),
+            BotAppEntity(
+                botId = "preset_game_tapper",
+                name = "Lightning Reflex Tapper",
+                username = "lightning_tap_game",
+                description = "10-second arcade challenge — beat the group high score!",
+                botPubkey = p3,
+                botSecretHex = s3,
+                appType = "GAME",
+                gameKind = "TAPPER",
+                commandsJson = buildCommandsJson(listOf("/score" to "Tap Play Game to set a new 10s lightning record!")),
+                highScore = 0,
+                isActive = true,
+                createdAt = nowSec - 2
+            )
+        )
+    }
+
+    fun generateBotId(name: String): String {
+        val slug = name.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "").take(12).ifEmpty { "app" }
+        val suffix = (System.currentTimeMillis().hashCode().absoluteValue % 99999).toString()
+        return "bot_${slug}_$suffix"
+    }
+}

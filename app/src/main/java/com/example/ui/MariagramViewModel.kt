@@ -1,0 +1,643 @@
+package com.example.ui
+
+import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.MariagramApp
+import com.example.avatar.AvatarConfig
+import com.example.avatar.AvatarPose
+import com.example.data.BotAppEntity
+import com.example.data.DialogItem
+import com.example.data.DialogStateEntity
+import com.example.data.GroupEntity
+import com.example.data.GroupMemberEntity
+import com.example.data.MapPin
+import com.example.data.MediaEntity
+import com.example.data.MessageEntity
+import com.example.data.ModerationFlagEntity
+import com.example.data.NostrRepository
+import com.example.data.ProfileEntity
+import com.example.data.StoryEntity
+import com.example.nostr.Bech32
+import com.example.nostr.RelayStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.io.File
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MariagramViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repo: NostrRepository = (application as MariagramApp).repository
+
+    val initialized: StateFlow<Boolean> = repo.initialized
+    val selfPubkey: StateFlow<String?> = repo.selfPubkey
+    val relays: StateFlow<List<String>> = repo.relays
+    val relayStatuses: StateFlow<List<RelayStatus>> = repo.relayStatuses
+    val blossomServer: StateFlow<String> = repo.blossomServer
+    val groupRelay: StateFlow<String> = repo.groupRelay
+    val darkTheme: StateFlow<Boolean> = repo.darkTheme
+    val passcode: StateFlow<String?> = repo.passcode
+    val hideReportedContent: StateFlow<Boolean> = repo.hideReportedContent
+    val userLocation: StateFlow<Pair<Double, Double>?> = repo.userLocation
+    val nowSec: StateFlow<Long> = repo.nowSec
+    val actionNotice: StateFlow<String?> = repo.actionNotice
+
+    val dialogs: StateFlow<List<DialogItem>> = repo.dialogs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val mapPins: StateFlow<List<MapPin>> = repo.mapPins
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val stories: StateFlow<List<StoryEntity>> = repo.observeStories()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val contacts: StateFlow<List<ProfileEntity>> = repo.observeContacts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allProfiles: StateFlow<List<ProfileEntity>> = repo.observeAllProfiles()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allGroups: StateFlow<List<GroupEntity>> = repo.observeAllGroups()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val moderationFlags: StateFlow<List<ModerationFlagEntity>> = repo.observeModerationFlags()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val bots: StateFlow<List<BotAppEntity>> = repo.observeBots()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val mediaMap: StateFlow<Map<String, MediaEntity>> = repo.observeMediaMap()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val selfProfile: StateFlow<ProfileEntity?> = repo.selfPubkey
+        .flatMapLatest { pub -> if (pub == null) flowOf(null) else repo.observeProfile(pub) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _activeDialogKey = MutableStateFlow<String?>(null)
+    val activeDialogKey: StateFlow<String?> = _activeDialogKey.asStateFlow()
+
+    val activeMessages: StateFlow<List<MessageEntity>> = _activeDialogKey
+        .flatMapLatest { key -> if (key == null) flowOf(emptyList()) else repo.observeMessages(key) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeDialogState: StateFlow<DialogStateEntity?> = _activeDialogKey
+        .flatMapLatest { key -> if (key == null) flowOf(null) else repo.observeDialogState(key) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val activePeerProfile: StateFlow<ProfileEntity?> = _activeDialogKey
+        .flatMapLatest { key ->
+            val pub = key?.let { NostrRepository.extractDmPubkey(it) }
+            if (pub == null) flowOf(null) else repo.observeProfile(pub)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val activeGroup: StateFlow<GroupEntity?> = _activeDialogKey
+        .flatMapLatest { key ->
+            val chatKey = key?.let { NostrRepository.extractGroupChatKey(it) }
+            if (chatKey == null) flowOf(null) else repo.observeGroup(chatKey)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val activeGroupMembers: StateFlow<List<String>> = _activeDialogKey
+        .flatMapLatest { key ->
+            val chatKey = key?.let { NostrRepository.extractGroupChatKey(it) }
+            if (chatKey == null) flowOf(emptyList()) else repo.observeGroupMembers(chatKey)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeGroupMemberEntities: StateFlow<List<GroupMemberEntity>> = _activeDialogKey
+        .flatMapLatest { key ->
+            val chatKey = key?.let { NostrRepository.extractGroupChatKey(it) }
+            if (chatKey == null) flowOf(emptyList()) else repo.observeGroupMemberEntities(chatKey)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _loginBusy = MutableStateFlow(false)
+    val loginBusy: StateFlow<Boolean> = _loginBusy.asStateFlow()
+
+    private val _loginError = MutableStateFlow<String?>(null)
+    val loginError: StateFlow<String?> = _loginError.asStateFlow()
+
+    private val _resolveBusy = MutableStateFlow(false)
+    val resolveBusy: StateFlow<Boolean> = _resolveBusy.asStateFlow()
+
+    private val _resolveError = MutableStateFlow<String?>(null)
+    val resolveError: StateFlow<String?> = _resolveError.asStateFlow()
+
+    private val _sendingMedia = MutableStateFlow(false)
+    val sendingMedia: StateFlow<Boolean> = _sendingMedia.asStateFlow()
+
+    private val _unlocked = MutableStateFlow(false)
+    val unlocked: StateFlow<Boolean> = _unlocked.asStateFlow()
+
+    private val _pendingMapFocus = MutableStateFlow<Pair<Double, Double>?>(null)
+    val pendingMapFocus: StateFlow<Pair<Double, Double>?> = _pendingMapFocus.asStateFlow()
+
+    fun clearActionNotice() {
+        repo.clearActionNotice()
+    }
+
+    fun unlockWithPasscode(pin: String): Boolean {
+        val current = passcode.value
+        if (current == null || current == pin) {
+            _unlocked.value = true
+            return true
+        }
+        return false
+    }
+
+    fun lockApp() {
+        if (passcode.value != null) _unlocked.value = false
+    }
+
+    fun setPasscode(pin: String?) {
+        viewModelScope.launch {
+            repo.setPasscode(pin)
+            if (pin != null) _unlocked.value = true
+        }
+    }
+
+    fun toggleTheme() {
+        viewModelScope.launch {
+            repo.setDarkTheme(!darkTheme.value)
+        }
+    }
+
+    fun setHideReportedContent(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setHideReportedContent(enabled)
+        }
+    }
+
+    fun hideSearchResult(targetKey: String, targetType: String, displayName: String) {
+        viewModelScope.launch {
+            repo.hideSearchResult(targetKey, targetType, displayName)
+        }
+    }
+
+    fun unhideOrClearFlag(targetKey: String) {
+        viewModelScope.launch {
+            repo.unhideOrClearModerationFlag(targetKey)
+        }
+    }
+
+    fun reportTarget(
+        targetKey: String,
+        targetType: String,
+        displayName: String,
+        pubkeyOrEventId: String,
+        reason: String,
+        alsoHideFromSearch: Boolean = true
+    ) {
+        viewModelScope.launch {
+            repo.reportTarget(
+                targetKey = targetKey,
+                targetType = targetType,
+                displayName = displayName,
+                pubkeyOrEventId = pubkeyOrEventId,
+                reason = reason,
+                alsoHideFromSearch = alsoHideFromSearch
+            )
+        }
+    }
+
+    fun login(rawSecret: String, rawName: String) {
+        if (_loginBusy.value) return
+        val secretTrimmed = rawSecret.trim()
+        val name = rawName.trim()
+        var secretHex: String? = null
+        if (secretTrimmed.isNotEmpty()) {
+            secretHex = Bech32.parseSecretKey(secretTrimmed)
+            if (secretHex == null) {
+                _loginError.value = "That doesn't look like a valid nsec or 64-character hex key."
+                return
+            }
+        } else if (name.isEmpty()) {
+            _loginError.value = "Choose a display name for your new identity."
+            return
+        }
+        if (name.length > 64) {
+            _loginError.value = "Display names can be at most 64 characters."
+            return
+        }
+        _loginError.value = null
+        _loginBusy.value = true
+        viewModelScope.launch {
+            val ok = repo.login(secretHex, name)
+            _loginBusy.value = false
+            if (!ok) {
+                _loginError.value = "Couldn't store this key securely on the device. Try again."
+            }
+        }
+    }
+
+    fun logout() {
+        _activeDialogKey.value = null
+        viewModelScope.launch {
+            repo.logout()
+        }
+    }
+
+    fun forgetEverythingAndVanish() {
+        _activeDialogKey.value = null
+        viewModelScope.launch {
+            repo.forgetEverythingAndVanish()
+        }
+    }
+
+    fun openDialog(dialogKey: String) {
+        _activeDialogKey.value = dialogKey
+        viewModelScope.launch {
+            repo.markDialogRead(dialogKey)
+        }
+    }
+
+    fun openSavedMessages() {
+        val self = selfPubkey.value ?: return
+        openDialog(NostrRepository.dmDialogKey(self))
+    }
+
+    fun startSecretChatAndOpen(pubkey: String) {
+        viewModelScope.launch {
+            val dKey = repo.startSecretChat(pubkey)
+            openDialog(dKey)
+        }
+    }
+
+    fun toggleSecretMode(dialogKey: String) {
+        viewModelScope.launch { repo.toggleSecretMode(dialogKey) }
+    }
+
+    fun setScreenshotProtection(dialogKey: String, enabled: Boolean) {
+        viewModelScope.launch { repo.setScreenshotProtection(dialogKey, enabled) }
+    }
+
+    fun nukeChatHistory(dialogKey: String) {
+        viewModelScope.launch { repo.nukeChatHistory(dialogKey) }
+    }
+
+    fun closeDialog() {
+        _activeDialogKey.value = null
+    }
+
+    fun deleteDialog(dialogKey: String) {
+        if (_activeDialogKey.value == dialogKey) {
+            _activeDialogKey.value = null
+        }
+        viewModelScope.launch {
+            repo.deleteDialog(dialogKey)
+        }
+    }
+
+    fun togglePin(dialogKey: String) {
+        viewModelScope.launch { repo.togglePin(dialogKey) }
+    }
+
+    fun toggleArchive(dialogKey: String) {
+        viewModelScope.launch { repo.toggleArchive(dialogKey) }
+    }
+
+    fun toggleMute(dialogKey: String) {
+        viewModelScope.launch { repo.toggleMute(dialogKey) }
+    }
+
+    fun saveDraft(dialogKey: String, text: String) {
+        viewModelScope.launch { repo.saveDraft(dialogKey, text) }
+    }
+
+    fun markDialogRead(dialogKey: String) {
+        viewModelScope.launch { repo.markDialogRead(dialogKey) }
+    }
+
+    fun pinMessage(dialogKey: String, message: MessageEntity) {
+        viewModelScope.launch { repo.pinMessage(dialogKey, message) }
+    }
+
+    fun unpinMessage(dialogKey: String) {
+        viewModelScope.launch { repo.unpinMessage(dialogKey) }
+    }
+
+    fun setAutoDeleteTimer(dialogKey: String, seconds: Long) {
+        viewModelScope.launch { repo.setAutoDeleteTimer(dialogKey, seconds) }
+    }
+
+    fun updateGroupSettings(
+        chatKey: String,
+        name: String,
+        about: String,
+        isBroadcastOnly: Boolean,
+        slowModeSec: Int,
+        canSendMedia: Boolean,
+        canSendLinks: Boolean,
+        canAddMembers: Boolean,
+        antiSpamEnabled: Boolean,
+        blockedWords: String,
+        tags: String = ""
+    ) {
+        viewModelScope.launch {
+            repo.updateGroupSettings(
+                chatKey = chatKey,
+                name = name,
+                about = about,
+                isBroadcastOnly = isBroadcastOnly,
+                slowModeSec = slowModeSec,
+                canSendMedia = canSendMedia,
+                canSendLinks = canSendLinks,
+                canAddMembers = canAddMembers,
+                antiSpamEnabled = antiSpamEnabled,
+                blockedWords = blockedWords,
+                tagsRaw = tags
+            )
+        }
+    }
+
+    fun setGroupMemberRole(chatKey: String, targetPubkey: String, newRole: String) {
+        viewModelScope.launch { repo.setGroupMemberRole(chatKey, targetPubkey, newRole) }
+    }
+
+    fun removeGroupMember(chatKey: String, targetPubkey: String) {
+        viewModelScope.launch { repo.removeGroupMember(chatKey, targetPubkey) }
+    }
+
+    fun banAndDeleteSpamMessage(dialogKey: String, eventId: String, senderPubkey: String) {
+        viewModelScope.launch { repo.banAndDeleteSpamMessage(dialogKey, eventId, senderPubkey) }
+    }
+
+    fun resolveAndOpen(query: String, onSuccess: () -> Unit) {
+        if (_resolveBusy.value) return
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _resolveError.value = "Enter an npub, NIP-05 (user@domain), or group (host'id)."
+            return
+        }
+        _resolveError.value = null
+        _resolveBusy.value = true
+        viewModelScope.launch {
+            val key = repo.resolveTarget(trimmed)
+            _resolveBusy.value = false
+            if (key == null) {
+                _resolveError.value = "Could not resolve Nostr identity or group address."
+            } else {
+                openDialog(key)
+                onSuccess()
+            }
+        }
+    }
+
+    fun clearResolveError() {
+        _resolveError.value = null
+    }
+
+    fun createGroupAndOpen(
+        title: String,
+        memberPubkeys: List<String>,
+        isChannel: Boolean = false,
+        lat: Double? = null,
+        lon: Double? = null,
+        tags: String = "",
+        onSuccess: () -> Unit = {}
+    ) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val key = repo.createGroup(clean, memberPubkeys, isChannel, lat, lon, tags)
+            if (key != null) {
+                openDialog(key)
+                onSuccess()
+            }
+        }
+    }
+
+    fun joinPublicGroupAndOpen(group: GroupEntity) {
+        viewModelScope.launch {
+            val key = repo.joinPublicGroup(group)
+            openDialog(key)
+        }
+    }
+
+    fun openMapPin(pin: MapPin) {
+        viewModelScope.launch {
+            if (pin.isGroup) {
+                val key = repo.joinMapGroup(pin)
+                if (key != null) openDialog(key)
+            } else if (pin.dialogKey != null) {
+                openDialog(pin.dialogKey)
+            }
+        }
+    }
+
+    fun broadcastLocation(lat: Double, lon: Double, label: String = "", tags: String = "") {
+        viewModelScope.launch {
+            repo.broadcastLocation(lat, lon, label, tags)
+        }
+    }
+
+    fun updateViewportLocation(lat: Double, lon: Double) {
+        repo.updateLocalViewportLocation(lat, lon)
+    }
+
+    fun focusOnMap(lat: Double, lon: Double) {
+        _pendingMapFocus.value = lat to lon
+        _activeDialogKey.value = null
+    }
+
+    fun clearMapFocus() {
+        _pendingMapFocus.value = null
+    }
+
+    fun sendMessage(text: String, replyTo: MessageEntity? = null, replySenderLabel: String? = null) {
+        val key = _activeDialogKey.value ?: return
+        viewModelScope.launch {
+            repo.sendTextMessage(key, text, replyTo, replySenderLabel)
+        }
+    }
+
+    fun scheduleTextMessage(dialogKey: String, text: String, delaySec: Long) {
+        viewModelScope.launch {
+            repo.scheduleTextMessage(dialogKey, text, delaySec)
+        }
+    }
+
+    fun editMessage(eventId: String, newText: String) {
+        viewModelScope.launch { repo.editMessage(eventId, newText) }
+    }
+
+    fun sendPoll(question: String, options: List<String>) {
+        val key = _activeDialogKey.value ?: return
+        viewModelScope.launch { repo.sendPollMessage(key, question, options) }
+    }
+
+    fun votePoll(eventId: String, optionIndex: Int) {
+        viewModelScope.launch { repo.votePoll(eventId, optionIndex) }
+    }
+
+    fun sendLocationMessage(lat: Double, lon: Double, label: String) {
+        val key = _activeDialogKey.value ?: return
+        viewModelScope.launch { repo.sendLocationMessage(key, lat, lon, label) }
+    }
+
+    fun sendAvatarSticker(pose: AvatarPose) {
+        val key = _activeDialogKey.value ?: return
+        viewModelScope.launch { repo.sendAvatarSticker(key, pose) }
+    }
+
+    fun createBotOrApp(
+        name: String,
+        username: String,
+        description: String,
+        appType: String,
+        gameKind: String,
+        commands: List<Pair<String, String>>
+    ) {
+        viewModelScope.launch {
+            repo.createBotOrApp(name, username, description, appType, gameKind, commands)
+        }
+    }
+
+    fun deleteBotOrApp(botId: String) {
+        viewModelScope.launch { repo.deleteBotOrApp(botId) }
+    }
+
+    fun updateBotHighScore(botId: String, score: Int) {
+        viewModelScope.launch { repo.updateBotHighScore(botId, score) }
+    }
+
+    fun sendMiniAppCard(dialogKey: String, bot: BotAppEntity) {
+        viewModelScope.launch { repo.sendMiniAppCard(dialogKey, bot) }
+    }
+
+    fun sendVoiceFile(file: File, durationSec: Int) {
+        val key = _activeDialogKey.value ?: return
+        if (_sendingMedia.value) return
+        _sendingMedia.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (file.exists()) {
+                    val bytes = file.readBytes()
+                    if (bytes.isNotEmpty()) {
+                        repo.sendVoiceMessage(key, bytes, durationSec)
+                    }
+                    file.delete()
+                }
+            } finally {
+                _sendingMedia.value = false
+            }
+        }
+    }
+
+    fun toggleReaction(eventId: String, emoji: String) {
+        val key = _activeDialogKey.value ?: return
+        viewModelScope.launch {
+            repo.toggleReaction(key, eventId, emoji)
+        }
+    }
+
+    fun forwardMessage(targetDialogKey: String, message: MessageEntity) {
+        viewModelScope.launch {
+            repo.forwardMessage(targetDialogKey, message)
+        }
+    }
+
+    fun deleteMessage(eventId: String) {
+        viewModelScope.launch {
+            repo.deleteMessage(eventId)
+        }
+    }
+
+    fun sendUriAttachment(uri: Uri, caption: String = "") {
+        val key = _activeDialogKey.value ?: return
+        if (_sendingMedia.value) return
+        _sendingMedia.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val resolver = getApplication<Application>().contentResolver
+                val mime = resolver.getType(uri) ?: "application/octet-stream"
+                var fileName = "attachment"
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        fileName = cursor.getString(0) ?: fileName
+                    }
+                }
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                if (bytes != null && bytes.isNotEmpty()) {
+                    repo.sendMediaMessage(key, bytes, fileName, mime, caption)
+                }
+            } finally {
+                _sendingMedia.value = false
+            }
+        }
+    }
+
+    fun downloadMedia(media: MediaEntity) {
+        viewModelScope.launch {
+            repo.ensureMediaDownloaded(media)
+        }
+    }
+
+    fun toggleContact(pubkey: String) {
+        viewModelScope.launch {
+            repo.toggleContact(pubkey)
+        }
+    }
+
+    fun updateProfile(name: String, about: String, tags: String = "") {
+        viewModelScope.launch {
+            repo.updateSelfProfile(name, about, tags)
+        }
+    }
+
+    fun updateAvatar(config: AvatarConfig) {
+        viewModelScope.launch {
+            repo.updateSelfAvatar(config)
+        }
+    }
+
+    fun publishStory(text: String) {
+        viewModelScope.launch {
+            repo.publishStory(text)
+        }
+    }
+
+    fun markStoryViewed(eventId: String) {
+        viewModelScope.launch {
+            repo.markStoryViewed(eventId)
+        }
+    }
+
+    fun addRelay(url: String) {
+        val current = relays.value.toMutableList()
+        if (url.isNotBlank()) {
+            current.add(url.trim())
+            viewModelScope.launch { repo.setRelays(current) }
+        }
+    }
+
+    fun removeRelay(url: String) {
+        val current = relays.value.filterNot { it == url }
+        if (current.isNotEmpty()) {
+            viewModelScope.launch { repo.setRelays(current) }
+        }
+    }
+
+    fun updateBlossomServer(url: String) {
+        viewModelScope.launch { repo.setBlossomServer(url) }
+    }
+
+    fun updateGroupRelay(url: String) {
+        viewModelScope.launch { repo.setGroupRelay(url) }
+    }
+
+    fun exportNsec(): String? = repo.exportNsec()
+
+    fun exportNpub(): String? = selfPubkey.value?.let { Bech32.npub(it) }
+}

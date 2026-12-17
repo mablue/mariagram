@@ -1,0 +1,6 @@
+{
+  "name": "Mariagram",
+  "description": "Decentralized Nostr encrypted messenger supporting NIP-17/59 private DMs, NIP-44 encryption, NIP-29 relay groups, NIP-05 identity discovery, and Blossom encrypted media.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

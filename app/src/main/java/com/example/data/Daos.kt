@@ -1,0 +1,282 @@
+package com.example.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ProfileDao {
+    @Query("SELECT * FROM profiles")
+    fun observeAll(): Flow<List<ProfileEntity>>
+
+    @Query("SELECT * FROM profiles WHERE isContact = 1 ORDER BY COALESCE(name, pubkey) ASC")
+    fun observeContacts(): Flow<List<ProfileEntity>>
+
+    @Query("SELECT * FROM profiles WHERE pubkey = :pubkey LIMIT 1")
+    fun observeByPubkey(pubkey: String): Flow<ProfileEntity?>
+
+    @Query("SELECT * FROM profiles WHERE pubkey = :pubkey LIMIT 1")
+    suspend fun getByPubkey(pubkey: String): ProfileEntity?
+
+    @Query("SELECT pubkey FROM profiles")
+    suspend fun getAllPubkeys(): List<String>
+
+    @Query("SELECT * FROM profiles WHERE isContact = 1")
+    suspend fun getContacts(): List<ProfileEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(profile: ProfileEntity)
+
+    @Query("UPDATE profiles SET isContact = 0")
+    suspend fun clearAllContacts()
+
+    @Query("UPDATE profiles SET isContact = :contact WHERE pubkey = :pubkey")
+    suspend fun setContact(pubkey: String, contact: Boolean)
+
+    @Query("UPDATE profiles SET inboxRelaysJson = :relaysJson WHERE pubkey = :pubkey")
+    suspend fun setInboxRelays(pubkey: String, relaysJson: String)
+
+    @Query("UPDATE profiles SET geohash = :geohash, latitude = :lat, longitude = :lon WHERE pubkey = :pubkey")
+    suspend fun setLocation(pubkey: String, geohash: String, lat: Double, lon: Double)
+
+    @Query("UPDATE profiles SET tags = :tags WHERE pubkey = :pubkey")
+    suspend fun setTags(pubkey: String, tags: String)
+
+    @Query("DELETE FROM profiles")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface GroupDao {
+    @Query("SELECT * FROM groups_")
+    fun observeAll(): Flow<List<GroupEntity>>
+
+    @Query("SELECT * FROM groups_ WHERE chatKey = :chatKey LIMIT 1")
+    fun observeGroup(chatKey: String): Flow<GroupEntity?>
+
+    @Query("SELECT * FROM groups_")
+    suspend fun getAll(): List<GroupEntity>
+
+    @Query("SELECT * FROM groups_ WHERE isJoined = 1")
+    suspend fun getJoined(): List<GroupEntity>
+
+    @Query("SELECT * FROM groups_ WHERE chatKey = :chatKey LIMIT 1")
+    suspend fun getByKey(chatKey: String): GroupEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(group: GroupEntity)
+
+    @Query("SELECT pubkey FROM group_members WHERE chatKey = :chatKey AND role != 'BANNED'")
+    fun observeMembers(chatKey: String): Flow<List<String>>
+
+    @Query("SELECT * FROM group_members WHERE chatKey = :chatKey")
+    fun observeMemberEntities(chatKey: String): Flow<List<GroupMemberEntity>>
+
+    @Query("SELECT pubkey FROM group_members WHERE chatKey = :chatKey AND role != 'BANNED'")
+    suspend fun getMembers(chatKey: String): List<String>
+
+    @Query("SELECT * FROM group_members WHERE chatKey = :chatKey")
+    suspend fun getMemberEntities(chatKey: String): List<GroupMemberEntity>
+
+    @Query("SELECT * FROM group_members WHERE chatKey = :chatKey AND pubkey = :pubkey LIMIT 1")
+    suspend fun getMember(chatKey: String, pubkey: String): GroupMemberEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMember(member: GroupMemberEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMember(member: GroupMemberEntity)
+
+    @Query("DELETE FROM group_members WHERE chatKey = :chatKey AND pubkey = :pubkey")
+    suspend fun removeMember(chatKey: String, pubkey: String)
+
+    @Query("DELETE FROM group_members WHERE chatKey = :chatKey")
+    suspend fun clearMembers(chatKey: String)
+
+    @Query("UPDATE groups_ SET memberCount = :count WHERE chatKey = :chatKey")
+    suspend fun updateMemberCount(chatKey: String, count: Int)
+
+    @Query("DELETE FROM groups_")
+    suspend fun deleteAll()
+
+    @Query("DELETE FROM group_members")
+    suspend fun deleteAllMembers()
+}
+
+@Dao
+interface MessageDao {
+    @Query(
+        """
+        SELECT m.dialogKey AS dialogKey,
+               m.text AS lastText,
+               m.dateSec AS lastDateSec,
+               m.isOutgoing AS lastOutgoing,
+               m.mediaId AS lastMediaId,
+               (SELECT COUNT(*) FROM messages u WHERE u.dialogKey = m.dialogKey AND u.unread = 1 AND u.isOutgoing = 0) AS unreadCount
+        FROM messages m
+        INNER JOIN (
+            SELECT dialogKey, MAX(id) AS topId FROM messages GROUP BY dialogKey
+        ) t ON m.id = t.topId
+        ORDER BY m.dateSec DESC, m.id DESC
+        """
+    )
+    fun observeDialogSummaries(): Flow<List<DialogSummaryRow>>
+
+    @Query("SELECT * FROM messages WHERE dialogKey = :dialogKey AND (expiresAtSec = 0 OR expiresAtSec > :nowSec) ORDER BY dateSec ASC, id ASC")
+    fun observeMessages(dialogKey: String, nowSec: Long): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE eventId = :eventId LIMIT 1")
+    suspend fun getByEventId(eventId: String): MessageEntity?
+
+    @Query("SELECT eventId FROM messages WHERE senderPubkey = :selfPubkey LIMIT 200")
+    suspend fun getSelfEventIds(selfPubkey: String): List<String>
+
+    @Query("SELECT * FROM messages WHERE scheduledAtSec > 0 AND scheduledAtSec <= :nowSec")
+    suspend fun getDueScheduledMessages(nowSec: Long): List<MessageEntity>
+
+    @Query("SELECT * FROM messages WHERE dialogKey = :dialogKey AND senderPubkey = :senderPubkey AND dateSec >= :sinceSec ORDER BY dateSec DESC LIMIT 10")
+    suspend fun getRecentBySender(dialogKey: String, senderPubkey: String, sinceSec: Long): List<MessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(message: MessageEntity): Long
+
+    @Query("UPDATE messages SET eventId = :newEventId, dateSec = :dateSec, scheduledAtSec = 0 WHERE eventId = :oldEventId")
+    suspend fun markScheduledSent(oldEventId: String, newEventId: String, dateSec: Long)
+
+    @Query("UPDATE messages SET reactionsJson = :reactionsJson WHERE eventId = :eventId")
+    suspend fun updateReactions(eventId: String, reactionsJson: String?)
+
+    @Query("UPDATE messages SET text = :newText, isEdited = 1 WHERE eventId = :eventId")
+    suspend fun updateText(eventId: String, newText: String)
+
+    @Query("UPDATE messages SET extraJson = :extraJson WHERE eventId = :eventId")
+    suspend fun updateExtraJson(eventId: String, extraJson: String?)
+
+    @Query("UPDATE messages SET unread = 0 WHERE dialogKey = :dialogKey AND isOutgoing = 0")
+    suspend fun markRead(dialogKey: String)
+
+    @Query("DELETE FROM messages WHERE expiresAtSec > 0 AND expiresAtSec <= :nowSec")
+    suspend fun purgeExpired(nowSec: Long)
+
+    @Query("DELETE FROM messages WHERE eventId = :eventId")
+    suspend fun deleteByEventId(eventId: String)
+
+    @Query("DELETE FROM messages WHERE dialogKey = :dialogKey")
+    suspend fun deleteDialog(dialogKey: String)
+
+    @Query("DELETE FROM messages")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface DialogStateDao {
+    @Query("SELECT * FROM dialog_states")
+    fun observeAll(): Flow<List<DialogStateEntity>>
+
+    @Query("SELECT * FROM dialog_states WHERE dialogKey = :dialogKey LIMIT 1")
+    fun observeOne(dialogKey: String): Flow<DialogStateEntity?>
+
+    @Query("SELECT * FROM dialog_states WHERE dialogKey = :dialogKey LIMIT 1")
+    suspend fun getOne(dialogKey: String): DialogStateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(state: DialogStateEntity)
+
+    @Query("DELETE FROM dialog_states WHERE dialogKey = :dialogKey")
+    suspend fun delete(dialogKey: String)
+
+    @Query("DELETE FROM dialog_states")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface StoryDao {
+    @Query("SELECT * FROM stories WHERE createdAt >= :minSec ORDER BY createdAt DESC LIMIT 100")
+    fun observeRecent(minSec: Long): Flow<List<StoryEntity>>
+
+    @Query("SELECT eventId FROM stories WHERE pubkey = :pubkey LIMIT 50")
+    suspend fun getEventIdsByPubkey(pubkey: String): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(story: StoryEntity)
+
+    @Query("UPDATE stories SET viewed = 1 WHERE eventId = :eventId")
+    suspend fun markViewed(eventId: String)
+
+    @Query("DELETE FROM stories")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface BotAppDao {
+    @Query("SELECT * FROM bots_apps ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<BotAppEntity>>
+
+    @Query("SELECT * FROM bots_apps ORDER BY createdAt DESC")
+    suspend fun getAll(): List<BotAppEntity>
+
+    @Query("SELECT * FROM bots_apps WHERE botId = :botId LIMIT 1")
+    suspend fun getById(botId: String): BotAppEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(bot: BotAppEntity)
+
+    @Query("UPDATE bots_apps SET highScore = :score WHERE botId = :botId")
+    suspend fun updateHighScore(botId: String, score: Int)
+
+    @Query("DELETE FROM bots_apps WHERE botId = :botId")
+    suspend fun deleteById(botId: String)
+
+    @Query("DELETE FROM bots_apps")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface MediaDao {
+    @Query("SELECT * FROM media")
+    fun observeAll(): Flow<List<MediaEntity>>
+
+    @Query("SELECT * FROM media WHERE mediaId = :mediaId LIMIT 1")
+    suspend fun getById(mediaId: String): MediaEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(media: MediaEntity)
+
+    @Query("UPDATE media SET localPath = :path WHERE mediaId = :mediaId")
+    suspend fun setLocalPath(mediaId: String, path: String)
+
+    @Query("DELETE FROM media")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface ModerationDao {
+    @Query("SELECT * FROM moderation_flags ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<ModerationFlagEntity>>
+
+    @Query("SELECT * FROM moderation_flags WHERE targetKey = :targetKey LIMIT 1")
+    suspend fun getByKey(targetKey: String): ModerationFlagEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(flag: ModerationFlagEntity)
+
+    @Query("DELETE FROM moderation_flags WHERE targetKey = :targetKey")
+    suspend fun deleteByKey(targetKey: String)
+
+    @Query("DELETE FROM moderation_flags")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface KvDao {
+    @Query("SELECT v FROM kv WHERE k = :key LIMIT 1")
+    suspend fun get(key: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(kv: KvEntity)
+
+    @Query("DELETE FROM kv")
+    suspend fun deleteAll()
+}

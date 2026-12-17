@@ -1,0 +1,2412 @@
+package com.example.data
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import com.example.avatar.AvatarConfig
+import com.example.avatar.AvatarPose
+import com.example.nostr.Bech32
+import com.example.nostr.BlossomClient
+import com.example.nostr.Geohash
+import com.example.nostr.Nip59
+import com.example.nostr.NostrCrypto
+import com.example.nostr.NostrEvent
+import com.example.nostr.NostrKeyStore
+import com.example.nostr.RelayPool
+import com.example.nostr.RelayPoolListener
+import com.example.nostr.RelayStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.URLEncoder
+import java.util.Locale
+
+data class DialogItem(
+    val dialogKey: String,
+    val title: String,
+    val subtitle: String,
+    val avatarUrl: String?,
+    val avatarJson: String? = null,
+    val isGroup: Boolean,
+    val isChannel: Boolean = false,
+    val isSavedMessages: Boolean,
+    val pubkeyOrGroupId: String,
+    val lastText: String,
+    val lastDateSec: Long,
+    val lastOutgoing: Boolean,
+    val hasMedia: Boolean,
+    val unreadCount: Int,
+    val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
+    val isMuted: Boolean = false,
+    val isSecretChat: Boolean = false,
+    val draftText: String = "",
+    val pinnedAt: Long = 0L
+)
+
+data class MapPin(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val lat: Double,
+    val lon: Double,
+    val geohash: String,
+    val isGroup: Boolean,
+    val isChannel: Boolean = false,
+    val memberCount: Int = 1,
+    val pubkey: String? = null,
+    val avatarJson: String? = null,
+    val avatarUrl: String? = null,
+    val dialogKey: String? = null,
+    val groupRelay: String? = null,
+    val groupId: String? = null,
+    val tags: List<String> = emptyList()
+)
+
+class NostrRepository(private val context: Context) : RelayPoolListener {
+
+    companion object {
+        val DEFAULT_RELAYS = listOf(
+            "wss://nos.lol",
+            "wss://relay.damus.io",
+            "wss://relay.primal.net"
+        )
+        const val DEFAULT_BLOSSOM_SERVER = "https://nostr.download"
+        const val DEFAULT_GROUP_RELAY = "wss://groups.0xchat.com"
+        private const val GIFT_WRAP_BACKDATE_SECONDS = 3L * 24 * 60 * 60
+        private const val MAX_PROFILE_AUTHORS = 500
+        private const val STORY_WINDOW_SECONDS = 48L * 3600L
+
+        fun dmDialogKey(pubkey: String): String = "dm:$pubkey"
+        fun groupChatKey(relay: String, groupId: String): String = "$relay'$groupId"
+        fun groupDialogKey(chatKey: String): String = "group:$chatKey"
+        fun isGroupDialog(dialogKey: String): Boolean = dialogKey.startsWith("group:")
+        fun extractDmPubkey(dialogKey: String): String? =
+            if (dialogKey.startsWith("dm:")) dialogKey.removePrefix("dm:") else null
+        fun extractGroupChatKey(dialogKey: String): String? =
+            if (dialogKey.startsWith("group:")) dialogKey.removePrefix("group:") else null
+
+        fun userFlagKey(pubkey: String): String = "user:$pubkey"
+        fun groupFlagKey(chatKey: String): String = "group:$chatKey"
+        fun messageFlagKey(eventId: String): String = "msg:$eventId"
+
+        fun parseTagsInput(raw: String?): List<String> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return raw.split(',', ' ', '\n', ';')
+                .map { it.trim().removePrefix("#").lowercase(Locale.US).replace(Regex("[^a-z0-9_-]"), "") }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(15)
+        }
+
+        fun serializeTags(tags: List<String>): String =
+            tags.map { it.trim().removePrefix("#").lowercase(Locale.US) }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(15)
+                .joinToString(",")
+
+        fun extractTagsFromEvent(text: String?, eventTags: List<List<String>>): List<String> {
+            val fromT = eventTags
+                .filter { it.size >= 2 && it[0] == "t" }
+                .map { it[1] }
+            val fromHash = if (!text.isNullOrBlank()) {
+                Regex("#([a-zA-Z0-9_-]{2,32})").findAll(text).map { it.groupValues[1] }.toList()
+            } else {
+                emptyList()
+            }
+            return (fromT + fromHash)
+                .map { it.trim().removePrefix("#").lowercase(Locale.US) }
+                .filter { it.isNotEmpty() && it != "mariagram-map" && it != "mariagram-group" && it != "mariagram-story" }
+                .distinct()
+                .take(15)
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val db = MariagramDatabase.getInstance(context)
+    private val keyStore = NostrKeyStore(context)
+    private val okHttp = RelayPool.createDefaultHttpClient()
+    private val relayPool = RelayPool(okHttp, this)
+    private val blossom = BlossomClient(okHttp)
+    private val mediaCacheDir = File(context.cacheDir, "nostr_media").apply { mkdirs() }
+
+    private val _selfPubkey = MutableStateFlow<String?>(null)
+    val selfPubkey: StateFlow<String?> = _selfPubkey.asStateFlow()
+
+    private val _initialized = MutableStateFlow(false)
+    val initialized: StateFlow<Boolean> = _initialized.asStateFlow()
+
+    private val _relays = MutableStateFlow(DEFAULT_RELAYS)
+    val relays: StateFlow<List<String>> = _relays.asStateFlow()
+
+    private val _blossomServer = MutableStateFlow(DEFAULT_BLOSSOM_SERVER)
+    val blossomServer: StateFlow<String> = _blossomServer.asStateFlow()
+
+    private val _groupRelay = MutableStateFlow(DEFAULT_GROUP_RELAY)
+    val groupRelay: StateFlow<String> = _groupRelay.asStateFlow()
+
+    private val _darkTheme = MutableStateFlow(true)
+    val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
+
+    private val _passcode = MutableStateFlow<String?>(null)
+    val passcode: StateFlow<String?> = _passcode.asStateFlow()
+
+    private val _hideReportedContent = MutableStateFlow(true)
+    val hideReportedContent: StateFlow<Boolean> = _hideReportedContent.asStateFlow()
+
+    private val _discoveredGeoGroups = MutableStateFlow<Map<String, MapPin>>(emptyMap())
+    private val _userLocation = MutableStateFlow<Pair<Double, Double>?>(null)
+    val userLocation: StateFlow<Pair<Double, Double>?> = _userLocation.asStateFlow()
+
+    private val _nowSec = MutableStateFlow(NostrEvent.unixNow())
+    val nowSec: StateFlow<Long> = _nowSec.asStateFlow()
+
+    private val _actionNotice = MutableStateFlow<String?>(null)
+    val actionNotice: StateFlow<String?> = _actionNotice.asStateFlow()
+
+    val relayStatuses: StateFlow<List<RelayStatus>> = relayPool.relayStatuses
+
+    private val subscribedProfileAuthors = linkedSetOf<String>()
+
+    @Volatile
+    private var secretBytes: ByteArray? = null
+
+    private val dialogBaseFlow: Flow<List<DialogItem>> = combine(
+        db.messageDao().observeDialogSummaries(),
+        db.profileDao().observeAll(),
+        db.groupDao().observeAll(),
+        db.dialogStateDao().observeAll(),
+        _selfPubkey
+    ) { summaries, profiles, groups, states, selfPub ->
+        val profileMap = profiles.associateBy { it.pubkey }
+        val groupMap = groups.associateBy { it.chatKey }
+        val stateMap = states.associateBy { it.dialogKey }
+
+        val fromMessages = summaries.map { row ->
+            val st = stateMap[row.dialogKey]
+            if (isGroupDialog(row.dialogKey)) {
+                val chatKey = extractGroupChatKey(row.dialogKey).orEmpty()
+                val grp = groupMap[chatKey]
+                DialogItem(
+                    dialogKey = row.dialogKey,
+                    title = grp?.name?.takeIf { it.isNotBlank() } ?: grp?.groupId ?: chatKey,
+                    subtitle = grp?.relay?.removePrefix("wss://") ?: "Group",
+                    avatarUrl = grp?.picture,
+                    isGroup = true,
+                    isChannel = grp?.isChannel == true,
+                    isSavedMessages = false,
+                    pubkeyOrGroupId = chatKey,
+                    lastText = row.lastText,
+                    lastDateSec = row.lastDateSec,
+                    lastOutgoing = row.lastOutgoing,
+                    hasMedia = row.lastMediaId != null,
+                    unreadCount = row.unreadCount,
+                    isPinned = st?.isPinned == true,
+                    isArchived = st?.isArchived == true,
+                    isMuted = st?.isMuted == true,
+                    isSecretChat = st?.isSecretChat == true,
+                    draftText = st?.draftText.orEmpty(),
+                    pinnedAt = st?.pinnedAt ?: 0L
+                )
+            } else {
+                val pub = extractDmPubkey(row.dialogKey).orEmpty()
+                val isSaved = selfPub != null && pub == selfPub
+                val prof = profileMap[pub]
+                DialogItem(
+                    dialogKey = row.dialogKey,
+                    title = if (isSaved) "Saved Messages" else (prof?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(pub)),
+                    subtitle = if (isSaved) "Encrypted personal notes" else (prof?.nip05 ?: Bech32.shortNpub(pub)),
+                    avatarUrl = if (isSaved) null else prof?.picture,
+                    avatarJson = if (isSaved) null else prof?.avatarJson,
+                    isGroup = false,
+                    isChannel = false,
+                    isSavedMessages = isSaved,
+                    pubkeyOrGroupId = pub,
+                    lastText = row.lastText,
+                    lastDateSec = row.lastDateSec,
+                    lastOutgoing = row.lastOutgoing,
+                    hasMedia = row.lastMediaId != null,
+                    unreadCount = row.unreadCount,
+                    isPinned = st?.isPinned == true,
+                    isArchived = st?.isArchived == true,
+                    isMuted = st?.isMuted == true,
+                    isSecretChat = st?.isSecretChat == true,
+                    draftText = st?.draftText.orEmpty(),
+                    pinnedAt = st?.pinnedAt ?: 0L
+                )
+            }
+        }
+        val existingKeys = fromMessages.map { it.dialogKey }.toSet()
+        val emptyGroups = groups
+            .filter { it.isJoined && groupDialogKey(it.chatKey) !in existingKeys }
+            .map { grp ->
+                val dKey = groupDialogKey(grp.chatKey)
+                val st = stateMap[dKey]
+                DialogItem(
+                    dialogKey = dKey,
+                    title = grp.name?.takeIf { it.isNotBlank() } ?: grp.groupId,
+                    subtitle = grp.relay.removePrefix("wss://"),
+                    avatarUrl = grp.picture,
+                    isGroup = true,
+                    isChannel = grp.isChannel,
+                    isSavedMessages = false,
+                    pubkeyOrGroupId = grp.chatKey,
+                    lastText = if (grp.isChannel) "Channel created" else "Joined group",
+                    lastDateSec = 0L,
+                    lastOutgoing = false,
+                    hasMedia = false,
+                    unreadCount = 0,
+                    isPinned = st?.isPinned == true,
+                    isArchived = st?.isArchived == true,
+                    isMuted = st?.isMuted == true,
+                    isSecretChat = st?.isSecretChat == true,
+                    draftText = st?.draftText.orEmpty(),
+                    pinnedAt = st?.pinnedAt ?: 0L
+                )
+            }
+        (fromMessages + emptyGroups).sortedWith(
+            compareByDescending<DialogItem> { it.isPinned }
+                .thenByDescending { it.pinnedAt }
+                .thenByDescending { it.lastDateSec }
+        )
+    }
+
+    val dialogs: Flow<List<DialogItem>> = combine(
+        dialogBaseFlow,
+        db.moderationDao().observeAll(),
+        _hideReportedContent
+    ) { items, flags, hideReported ->
+        if (!hideReported) {
+            items
+        } else {
+            val flagMap = flags.associateBy { it.targetKey }
+            items.filter { item ->
+                if (item.isSavedMessages) return@filter true
+                val key = if (item.isGroup) groupFlagKey(item.pubkeyOrGroupId) else userFlagKey(item.pubkeyOrGroupId)
+                flagMap[key]?.isReported != true
+            }
+        }
+    }
+
+    val mapPins: Flow<List<MapPin>> = combine(
+        db.profileDao().observeAll(),
+        db.groupDao().observeAll(),
+        _discoveredGeoGroups,
+        db.moderationDao().observeAll(),
+        _hideReportedContent
+    ) { profiles, groups, geoRooms, flags, hideReported ->
+        val flagMap = flags.associateBy { it.targetKey }
+        fun isBlocked(key: String): Boolean {
+            val f = flagMap[key] ?: return false
+            return f.isHidden || (hideReported && f.isReported)
+        }
+        val userPins = profiles.mapNotNull { p ->
+            val lat = p.latitude
+            val lon = p.longitude
+            val gh = p.geohash
+            if (lat != null && lon != null && gh != null && !isBlocked(userFlagKey(p.pubkey))) {
+                MapPin(
+                    id = "user:${p.pubkey}",
+                    title = p.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(p.pubkey),
+                    subtitle = p.about?.takeIf { it.isNotBlank() } ?: p.nip05 ?: "Nearby Nostr User",
+                    lat = lat,
+                    lon = lon,
+                    geohash = gh,
+                    isGroup = false,
+                    pubkey = p.pubkey,
+                    avatarJson = p.avatarJson,
+                    avatarUrl = p.picture,
+                    dialogKey = dmDialogKey(p.pubkey),
+                    tags = parseTagsInput(p.tags)
+                )
+            } else {
+                null
+            }
+        }
+        val localGroupPins = groups.mapNotNull { g ->
+            val lat = g.latitude
+            val lon = g.longitude
+            val gh = g.geohash
+            if (lat != null && lon != null && gh != null && !isBlocked(groupFlagKey(g.chatKey))) {
+                MapPin(
+                    id = "group:${g.chatKey}",
+                    title = g.name?.takeIf { it.isNotBlank() } ?: g.groupId,
+                    subtitle = "${g.memberCount} members • ${g.relay.removePrefix("wss://")}",
+                    lat = lat,
+                    lon = lon,
+                    geohash = gh,
+                    isGroup = true,
+                    isChannel = g.isChannel,
+                    memberCount = g.memberCount,
+                    avatarUrl = g.picture,
+                    dialogKey = groupDialogKey(g.chatKey),
+                    groupRelay = g.relay,
+                    groupId = g.groupId,
+                    tags = parseTagsInput(g.tags)
+                )
+            } else {
+                null
+            }
+        }
+        val remoteGeoPins = geoRooms.values.filter { pin ->
+            val cKey = pin.groupRelay?.let { r -> pin.groupId?.let { id -> groupChatKey(r, id) } }
+            cKey == null || !isBlocked(groupFlagKey(cKey))
+        }
+        (localGroupPins + remoteGeoPins + userPins).distinctBy { it.id }
+    }
+
+    fun observeContacts(): Flow<List<ProfileEntity>> = db.profileDao().observeContacts()
+    fun observeAllProfiles(): Flow<List<ProfileEntity>> = db.profileDao().observeAll()
+    fun observeAllGroups(): Flow<List<GroupEntity>> = db.groupDao().observeAll()
+    fun observeModerationFlags(): Flow<List<ModerationFlagEntity>> = db.moderationDao().observeAll()
+    fun observeProfile(pubkey: String): Flow<ProfileEntity?> = db.profileDao().observeByPubkey(pubkey)
+    fun observeGroup(chatKey: String): Flow<GroupEntity?> = db.groupDao().observeGroup(chatKey)
+    fun observeGroupMembers(chatKey: String): Flow<List<String>> = db.groupDao().observeMembers(chatKey)
+    fun observeGroupMemberEntities(chatKey: String): Flow<List<GroupMemberEntity>> = db.groupDao().observeMemberEntities(chatKey)
+    fun observeBots(): Flow<List<BotAppEntity>> = db.botAppDao().observeAll()
+    fun observeMessages(dialogKey: String): Flow<List<MessageEntity>> = combine(
+        db.messageDao().observeMessages(dialogKey, NostrEvent.unixNow()),
+        db.moderationDao().observeAll(),
+        _hideReportedContent,
+        _selfPubkey
+    ) { msgs, flags, hideReported, selfPub ->
+        if (!hideReported) {
+            msgs
+        } else {
+            val reportedKeys = flags.filter { it.isReported }.map { it.targetKey }.toSet()
+            msgs.filter { msg ->
+                val msgKey = messageFlagKey(msg.eventId)
+                val senderKey = userFlagKey(msg.senderPubkey)
+                msgKey !in reportedKeys && (msg.senderPubkey == selfPub || senderKey !in reportedKeys)
+            }
+        }
+    }
+    fun observeDialogState(dialogKey: String): Flow<DialogStateEntity?> = db.dialogStateDao().observeOne(dialogKey)
+    fun observeStories(): Flow<List<StoryEntity>> =
+        db.storyDao().observeRecent(NostrEvent.unixNow() - STORY_WINDOW_SECONDS)
+    fun observeMediaMap(): Flow<Map<String, MediaEntity>> =
+        combine(db.mediaDao().observeAll(), _selfPubkey) { list, _ -> list.associateBy { it.mediaId } }
+
+    fun clearActionNotice() {
+        _actionNotice.value = null
+    }
+
+    fun start() {
+        scope.launch {
+            loadConfigFromDb()
+            db.messageDao().purgeExpired(NostrEvent.unixNow())
+            val savedSecret = keyStore.load()
+            if (savedSecret != null) {
+                val secBytes = Bech32.fromHex(savedSecret)
+                val pubHex = NostrCrypto.derivePublicKeyHex(savedSecret)
+                if (secBytes != null && pubHex != null) {
+                    secretBytes = secBytes
+                    relayPool.setIdentity(secBytes)
+                    relayPool.setRelays(_relays.value)
+                    _selfPubkey.value = pubHex
+                    ensureProfileExists(pubHex)
+                    ensureStarterBots()
+                    subscribeAll(pubHex)
+                }
+            }
+            _initialized.value = true
+        }
+        scope.launch {
+            while (isActive) {
+                delay(1000L)
+                val now = NostrEvent.unixNow()
+                _nowSec.value = now
+                if (_selfPubkey.value != null) {
+                    runCatching {
+                        db.messageDao().purgeExpired(now)
+                        dispatchDueScheduledMessages(now)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun setDarkTheme(dark: Boolean) = withContext(Dispatchers.IO) {
+        _darkTheme.value = dark
+        db.kvDao().put(KvEntity("dark_theme", dark.toString()))
+    }
+
+    suspend fun setHideReportedContent(enabled: Boolean) = withContext(Dispatchers.IO) {
+        _hideReportedContent.value = enabled
+        db.kvDao().put(KvEntity("hide_reported", enabled.toString()))
+    }
+
+    suspend fun hideSearchResult(targetKey: String, targetType: String, displayName: String) = withContext(Dispatchers.IO) {
+        val existing = db.moderationDao().getByKey(targetKey)
+        db.moderationDao().upsert(
+            (existing ?: ModerationFlagEntity(targetKey = targetKey, targetType = targetType)).copy(
+                displayName = displayName.ifBlank { existing?.displayName.orEmpty() },
+                isHidden = true,
+                updatedAt = NostrEvent.unixNow()
+            )
+        )
+        _actionNotice.value = "Hidden from search: $displayName"
+    }
+
+    suspend fun unhideOrClearModerationFlag(targetKey: String) = withContext(Dispatchers.IO) {
+        db.moderationDao().deleteByKey(targetKey)
+        _actionNotice.value = "Restored item to search & feeds"
+    }
+
+    suspend fun reportTarget(
+        targetKey: String,
+        targetType: String,
+        displayName: String,
+        pubkeyOrEventId: String,
+        reason: String,
+        alsoHideFromSearch: Boolean = true
+    ) = withContext(Dispatchers.IO) {
+        val existing = db.moderationDao().getByKey(targetKey)
+        val now = NostrEvent.unixNow()
+        db.moderationDao().upsert(
+            (existing ?: ModerationFlagEntity(targetKey = targetKey, targetType = targetType)).copy(
+                displayName = displayName.ifBlank { existing?.displayName.orEmpty() },
+                isHidden = (existing?.isHidden == true) || alsoHideFromSearch,
+                isReported = true,
+                reportReason = reason,
+                updatedAt = now
+            )
+        )
+        val sec = secretBytes
+        if (sec != null) {
+            val nip56Category = when {
+                reason.contains("spam", ignoreCase = true) || reason.contains("scam", ignoreCase = true) -> "spam"
+                reason.contains("harass", ignoreCase = true) || reason.contains("abuse", ignoreCase = true) -> "profanity"
+                reason.contains("inappropriate", ignoreCase = true) || reason.contains("nsfw", ignoreCase = true) -> "nudity"
+                reason.contains("impersonat", ignoreCase = true) -> "impersonation"
+                reason.contains("illegal", ignoreCase = true) -> "illegal"
+                else -> "other"
+            }
+            val tags = when (targetType) {
+                "MESSAGE" -> listOf(listOf("e", pubkeyOrEventId, nip56Category))
+                "GROUP", "CHANNEL" -> listOf(listOf("h", pubkeyOrEventId, nip56Category))
+                else -> listOf(listOf("p", pubkeyOrEventId, nip56Category))
+            }
+            val ev = NostrEvent(
+                kind = 1984,
+                createdAt = now,
+                tags = tags,
+                content = reason
+            ).sign(sec)
+            if (ev != null) relayPool.publish(ev)
+        }
+        _actionNotice.value = if (_hideReportedContent.value) {
+            "Reported & hidden: $displayName"
+        } else {
+            "Report submitted for $displayName"
+        }
+    }
+
+    suspend fun setPasscode(pin: String?) = withContext(Dispatchers.IO) {
+        val clean = pin?.trim()?.takeIf { it.length >= 4 }
+        _passcode.value = clean
+        db.kvDao().put(KvEntity("passcode", clean.orEmpty()))
+    }
+
+    suspend fun login(secretHexOrNull: String?, displayName: String): Boolean = withContext(Dispatchers.IO) {
+        val secretHex = secretHexOrNull ?: NostrCrypto.generateSecretKeyHex()
+        val secBytes = Bech32.fromHex(secretHex) ?: return@withContext false
+        if (!NostrCrypto.isValidSecretKey(secBytes)) return@withContext false
+        val pubHex = NostrCrypto.derivePublicKeyHex(secretHex) ?: return@withContext false
+        if (!keyStore.save(secretHex)) return@withContext false
+
+        val savedTheme = _darkTheme.value
+        val savedHideReported = _hideReportedContent.value
+        wipeDatabase()
+        db.kvDao().put(KvEntity("dark_theme", savedTheme.toString()))
+        db.kvDao().put(KvEntity("hide_reported", savedHideReported.toString()))
+        synchronized(subscribedProfileAuthors) { subscribedProfileAuthors.clear() }
+        secretBytes = secBytes
+        relayPool.setIdentity(secBytes)
+        _relays.value = DEFAULT_RELAYS
+        _blossomServer.value = DEFAULT_BLOSSOM_SERVER
+        _groupRelay.value = DEFAULT_GROUP_RELAY
+        _passcode.value = null
+        relayPool.setRelays(DEFAULT_RELAYS)
+        _selfPubkey.value = pubHex
+
+        val cleanName = displayName.trim()
+        val defaultAvatar = AvatarConfig.fromSeed(pubHex).toJsonString()
+        if (cleanName.isNotEmpty()) {
+            db.profileDao().upsert(
+                ProfileEntity(
+                    pubkey = pubHex,
+                    name = cleanName,
+                    avatarJson = defaultAvatar,
+                    updatedAt = NostrEvent.unixNow()
+                )
+            )
+            publishProfile(cleanName, null, defaultAvatar)
+        } else {
+            db.profileDao().upsert(ProfileEntity(pubkey = pubHex, avatarJson = defaultAvatar))
+        }
+        publishInboxRelays()
+        ensureStarterBots()
+        subscribeAll(pubHex)
+        true
+    }
+
+    suspend fun logout() = withContext(Dispatchers.IO) {
+        relayPool.unsubscribe("dm")
+        relayPool.unsubscribe("self")
+        relayPool.unsubscribe("profiles")
+        relayPool.unsubscribe("stories")
+        relayPool.unsubscribe("geo")
+        relayPool.unsubscribe("directory")
+        relayPool.shutdown()
+        relayPool.setIdentity(null)
+        secretBytes?.fill(0)
+        secretBytes = null
+        keyStore.clear()
+        val savedTheme = _darkTheme.value
+        wipeDatabase()
+        runCatching {
+            mediaCacheDir.listFiles()?.forEach { it.delete() }
+        }
+        db.kvDao().put(KvEntity("dark_theme", savedTheme.toString()))
+        db.kvDao().put(KvEntity("hide_reported", "true"))
+        _hideReportedContent.value = true
+        synchronized(subscribedProfileAuthors) { subscribedProfileAuthors.clear() }
+        _discoveredGeoGroups.value = emptyMap()
+        _passcode.value = null
+        _selfPubkey.value = null
+    }
+
+    /**
+     * One-Click Right to Be Forgotten (NIP-62 Request to Vanish + NIP-09 Event Deletion + Account Tombstone + Full Local Wipe).
+     */
+    suspend fun forgetEverythingAndVanish() = withContext(Dispatchers.IO) {
+        val sec = secretBytes
+        val selfPub = _selfPubkey.value
+        if (sec != null && selfPub != null) {
+            val now = NostrEvent.unixNow()
+            // 1. NIP-62 Request to Vanish across all relays
+            val vanishEv = NostrEvent(
+                kind = 62,
+                createdAt = now,
+                tags = listOf(listOf("relay", "ALL_RELAYS")),
+                content = "Right to be forgotten — full account erasure"
+            ).sign(sec)
+            if (vanishEv != null) relayPool.publish(vanishEv)
+
+            // 2. NIP-09 Deletion event referencing all self-authored messages & stories
+            val msgIds = db.messageDao().getSelfEventIds(selfPub)
+            val storyIds = db.storyDao().getEventIdsByPubkey(selfPub)
+            val allIds = (msgIds + storyIds).distinct().take(150)
+            if (allIds.isNotEmpty()) {
+                val delTags = allIds.map { listOf("e", it) }
+                val delEv = NostrEvent(
+                    kind = 5,
+                    createdAt = now,
+                    tags = delTags,
+                    content = "User vanished account"
+                ).sign(sec)
+                if (delEv != null) relayPool.publish(delEv)
+            }
+
+            // 3. Tombstone profile (Kind 0) & wipe contact list (Kind 3)
+            val tombMeta = JSONObject()
+                .put("name", "Deleted Account")
+                .put("display_name", "Deleted Account")
+                .put("about", "")
+                .put("deleted", true)
+            val tombEv = NostrEvent(
+                kind = 0,
+                createdAt = now,
+                tags = emptyList(),
+                content = tombMeta.toString()
+            ).sign(sec)
+            if (tombEv != null) relayPool.publish(tombEv)
+
+            val clearFollows = NostrEvent(
+                kind = 3,
+                createdAt = now,
+                tags = emptyList(),
+                content = ""
+            ).sign(sec)
+            if (clearFollows != null) relayPool.publish(clearFollows)
+
+            // 4. Leave all joined NIP-29 groups (Kind 9022)
+            val groups = db.groupDao().getJoined()
+            groups.forEach { grp ->
+                val leaveEv = NostrEvent(
+                    kind = 9022,
+                    createdAt = now,
+                    tags = listOf(listOf("h", grp.groupId)),
+                    content = ""
+                ).sign(sec)
+                if (leaveEv != null) relayPool.publish(leaveEv, listOf(grp.relay))
+            }
+            delay(450L)
+        }
+        logout()
+    }
+
+    fun exportNsec(): String? {
+        val sec = secretBytes ?: return null
+        return Bech32.nsec(Bech32.toHex(sec))
+    }
+
+    suspend fun updateSelfProfile(name: String, about: String, tagsRaw: String = "") = withContext(Dispatchers.IO) {
+        val pub = _selfPubkey.value ?: return@withContext
+        val existing = db.profileDao().getByPubkey(pub)
+        val cleanName = name.trim().take(64).ifEmpty { existing?.name }
+        val cleanAbout = about.trim().take(1024)
+        val tagList = parseTagsInput(tagsRaw)
+        val serializedTags = serializeTags(tagList)
+        db.profileDao().upsert(
+            (existing ?: ProfileEntity(pubkey = pub)).copy(
+                name = cleanName,
+                about = cleanAbout,
+                tags = serializedTags,
+                updatedAt = NostrEvent.unixNow()
+            )
+        )
+        publishProfile(cleanName, cleanAbout, existing?.avatarJson, tagList)
+    }
+
+    suspend fun updateSelfAvatar(config: AvatarConfig) = withContext(Dispatchers.IO) {
+        val pub = _selfPubkey.value ?: return@withContext
+        val existing = db.profileDao().getByPubkey(pub)
+        val jsonStr = config.toJsonString()
+        db.profileDao().upsert(
+            (existing ?: ProfileEntity(pubkey = pub)).copy(
+                avatarJson = jsonStr,
+                updatedAt = NostrEvent.unixNow()
+            )
+        )
+        publishProfile(existing?.name, existing?.about, jsonStr, parseTagsInput(existing?.tags))
+    }
+
+    suspend fun broadcastLocation(lat: Double, lon: Double, label: String = "", tagsRaw: String = "") = withContext(Dispatchers.IO) {
+        _userLocation.value = lat to lon
+        val selfPub = _selfPubkey.value ?: return@withContext
+        val gh = Geohash.encode(lat, lon, precision = 5)
+        ensureProfileExists(selfPub)
+        val existing = db.profileDao().getByPubkey(selfPub)
+        val mergedTags = (parseTagsInput(existing?.tags) + parseTagsInput(tagsRaw) + extractTagsFromEvent(label, emptyList())).distinct().take(15)
+        if (mergedTags.isNotEmpty()) {
+            db.profileDao().setTags(selfPub, serializeTags(mergedTags))
+        }
+        db.profileDao().setLocation(selfPub, gh, lat, lon)
+        subscribeGeo(gh)
+
+        val sec = secretBytes ?: return@withContext
+        val note = if (label.isNotBlank()) label else "Checked in near $gh on Mariagram"
+        val evTags = mutableListOf(listOf("g", gh), listOf("t", "mariagram-map"))
+        mergedTags.forEach { evTags.add(listOf("t", it)) }
+        val ev = NostrEvent(
+            kind = 1,
+            createdAt = NostrEvent.unixNow(),
+            tags = evTags,
+            content = note
+        ).sign(sec) ?: return@withContext
+        relayPool.publish(ev)
+    }
+
+    fun updateLocalViewportLocation(lat: Double, lon: Double) {
+        _userLocation.value = lat to lon
+        val gh = Geohash.encode(lat, lon, precision = 3)
+        subscribeGeo(gh)
+    }
+
+    suspend fun setRelays(newRelays: List<String>) = withContext(Dispatchers.IO) {
+        val clean = newRelays.mapNotNull { RelayPool.normalizeRelayUrl(it) }.distinct()
+        if (clean.isEmpty()) return@withContext
+        _relays.value = clean
+        val arr = JSONArray()
+        clean.forEach { arr.put(it) }
+        db.kvDao().put(KvEntity("relays", arr.toString()))
+        relayPool.setRelays(clean)
+        if (_selfPubkey.value != null) {
+            publishInboxRelays()
+        }
+    }
+
+    suspend fun setBlossomServer(server: String) = withContext(Dispatchers.IO) {
+        val trimmed = server.trim().trimEnd('/')
+        if (trimmed.startsWith("https://")) {
+            _blossomServer.value = trimmed
+            db.kvDao().put(KvEntity("blossom", trimmed))
+        }
+    }
+
+    suspend fun setGroupRelay(relay: String) = withContext(Dispatchers.IO) {
+        val normalized = RelayPool.normalizeRelayUrl(relay) ?: return@withContext
+        _groupRelay.value = normalized
+        db.kvDao().put(KvEntity("group_relay", normalized))
+    }
+
+    suspend fun togglePin(dialogKey: String) = withContext(Dispatchers.IO) {
+        val existing = db.dialogStateDao().getOne(dialogKey) ?: DialogStateEntity(dialogKey)
+        val nextPinned = !existing.isPinned
+        db.dialogStateDao().upsert(
+            existing.copy(
+                isPinned = nextPinned,
+                pinnedAt = if (nextPinned) System.currentTimeMillis() else 0L
+            )
+        )
+    }
+
+    suspend fun toggleArchive(dialogKey: String) = withContext(Dispatchers.IO) {
+        val existing = db.dialogStateDao().getOne(dialogKey) ?: DialogStateEntity(dialogKey)
+        db.dialogStateDao().upsert(
+            existing.copy(
+                isArchived = !existing.isArchived,
+                isPinned = if (!existing.isArchived) false else existing.isPinned
+            )
+        )
+    }
+
+    suspend fun toggleMute(dialogKey: String) = withContext(Dispatchers.IO) {
+        val existing = db.dialogStateDao().getOne(dialogKey) ?: DialogStateEntity(dialogKey)
+        db.dialogStateDao().upsert(existing.copy(isMuted = !existing.isMuted))
+    }
+
+    suspend fun saveDraft(dialogKey: String, text: String) = withContext(Dispatchers.IO) {
+        val existing = db.dialogStateDao().getOne(dialogKey) ?: DialogStateEntity(dialogKey)
+        if (existing.draftText != text) {
+            db.dialogStateDao().upsert(existing.copy(draftText = text))
+        }
+    }
+
+    suspend fun pinMessage(dialogKey: String, message: MessageEntity) = withContext(Dispatchers.IO) {
+        val existing = db.dialogStateDao().getOne(dialogKey) ?: DialogStateEntity(dialogKey)
+        db.dialogStateDao().upsert(
+            existing.copy(
+                pinnedEventId = message.eventId,
+                pinnedPreview = message.text.ifBlank { message.messageType }.take(90)
+            )
+        )
+    }
+
+    suspend fun unpinMessage(dialogKey: String) = withContext(Dispatchers.IO) {
+        val existing = db.dialogStateDao().getOne(dialogKey) ?: return@withContext
+        db.dialogStateDao().upsert(existing.copy(pinnedEventId = null, pinnedPreview = null))
+    }
+
+    suspend fun setAutoDeleteTimer(dialogKey: String, seconds: Long) = withContext(Dispatchers.IO) {
+        val existing = db.dialogStateDao().getOne(dialogKey) ?: DialogStateEntity(dialogKey)
+        db.dialogStateDao().upsert(existing.copy(autoDeleteSec = seconds))
+    }
+
+    suspend fun startSecretChat(pubkey: String): String = withContext(Dispatchers.IO) {
+        ensureProfileExists(pubkey)
+        requestProfiles(listOf(pubkey))
+        val dKey = dmDialogKey(pubkey)
+        val existing = db.dialogStateDao().getOne(dKey) ?: DialogStateEntity(dKey)
+        val timer = if (existing.autoDeleteSec > 0L) existing.autoDeleteSec else 30L
+        db.dialogStateDao().upsert(
+            existing.copy(
+                isSecretChat = true,
+                screenshotProtected = true,
+                autoDeleteSec = timer
+            )
+        )
+        val selfPub = _selfPubkey.value ?: pubkey
+        val now = NostrEvent.unixNow()
+        db.messageDao().insertIgnore(
+            MessageEntity(
+                eventId = "secret_init_${pubkey.take(10)}_$now",
+                dialogKey = dKey,
+                senderPubkey = selfPub,
+                isOutgoing = true,
+                dateSec = now,
+                text = "Secret Chat active • Screenshots blocked • Auto-delete ${timer}s",
+                messageType = "SYSTEM"
+            )
+        )
+        dKey
+    }
+
+    suspend fun toggleSecretMode(dialogKey: String) = withContext(Dispatchers.IO) {
+        val existing = db.dialogStateDao().getOne(dialogKey) ?: DialogStateEntity(dialogKey)
+        val nextSecret = !existing.isSecretChat
+        db.dialogStateDao().upsert(
+            existing.copy(
+                isSecretChat = nextSecret,
+                screenshotProtected = nextSecret,
+                autoDeleteSec = if (nextSecret && existing.autoDeleteSec == 0L) 30L else existing.autoDeleteSec
+            )
+        )
+    }
+
+    suspend fun setScreenshotProtection(dialogKey: String, enabled: Boolean) = withContext(Dispatchers.IO) {
+        val existing = db.dialogStateDao().getOne(dialogKey) ?: DialogStateEntity(dialogKey)
+        db.dialogStateDao().upsert(existing.copy(screenshotProtected = enabled))
+    }
+
+    suspend fun nukeChatHistory(dialogKey: String) = withContext(Dispatchers.IO) {
+        val sec = secretBytes
+        val selfPub = _selfPubkey.value
+        if (sec != null && selfPub != null && !isGroupDialog(dialogKey)) {
+            val peerPub = extractDmPubkey(dialogKey)
+            if (peerPub != null) {
+                val rumor = Nip59.makeRumor(
+                    senderPublicHex = selfPub,
+                    kind = 14,
+                    tags = listOf(listOf("p", peerPub), listOf("mariagram_type", "NUKE", "{}")),
+                    content = "Secret chat history self-destructed",
+                    createdAt = NostrEvent.unixNow()
+                )
+                val wrap = Nip59.wrap(sec, rumor, peerPub)
+                if (wrap != null) relayPool.publish(wrap, recipientRelays(peerPub))
+            }
+        }
+        db.messageDao().deleteDialog(dialogKey)
+        val existing = db.dialogStateDao().getOne(dialogKey)
+        if (existing != null) {
+            db.dialogStateDao().upsert(existing.copy(pinnedEventId = null, pinnedPreview = null))
+        }
+        _actionNotice.value = "Chat history permanently shredded"
+    }
+
+    suspend fun updateGroupSettings(
+        chatKey: String,
+        name: String,
+        about: String,
+        isBroadcastOnly: Boolean,
+        slowModeSec: Int,
+        canSendMedia: Boolean,
+        canSendLinks: Boolean,
+        canAddMembers: Boolean,
+        antiSpamEnabled: Boolean,
+        blockedWords: String,
+        tagsRaw: String = ""
+    ) = withContext(Dispatchers.IO) {
+        val existing = db.groupDao().getByKey(chatKey) ?: return@withContext
+        val parsedTags = if (tagsRaw.isNotBlank()) parseTagsInput(tagsRaw) else parseTagsInput(existing.tags)
+        val updated = existing.copy(
+            name = name.trim().take(128).ifEmpty { existing.name },
+            about = about.trim().take(1024),
+            isBroadcastOnly = isBroadcastOnly,
+            slowModeSec = slowModeSec.coerceAtLeast(0),
+            canSendMedia = canSendMedia,
+            canSendLinks = canSendLinks,
+            canAddMembers = canAddMembers,
+            antiSpamEnabled = antiSpamEnabled,
+            blockedWords = blockedWords.trim(),
+            tags = serializeTags(parsedTags)
+        )
+        db.groupDao().upsert(updated)
+        val sec = secretBytes ?: return@withContext
+        val tags = mutableListOf(
+            listOf("h", existing.groupId),
+            listOf("name", updated.name ?: existing.groupId),
+            listOf("about", updated.about.orEmpty()),
+            listOf("mariagram_perm", JSONObject().apply {
+                put("broadcast", isBroadcastOnly)
+                put("slow", slowModeSec)
+                put("media", canSendMedia)
+                put("links", canSendLinks)
+                put("add", canAddMembers)
+                put("antispam", antiSpamEnabled)
+            }.toString())
+        )
+        parsedTags.forEach { t -> tags.add(listOf("t", t)) }
+        if (isBroadcastOnly) tags.add(listOf("closed"))
+        val ev = NostrEvent(
+            kind = 9002,
+            createdAt = NostrEvent.unixNow(),
+            tags = tags,
+            content = ""
+        ).sign(sec)
+        if (ev != null) relayPool.publish(ev, listOf(existing.relay))
+    }
+
+    suspend fun setGroupMemberRole(chatKey: String, targetPubkey: String, newRole: String) = withContext(Dispatchers.IO) {
+        val group = db.groupDao().getByKey(chatKey) ?: return@withContext
+        if (newRole == GroupRoles.BANNED) {
+            db.groupDao().upsertMember(GroupMemberEntity(chatKey, targetPubkey, role = GroupRoles.BANNED))
+        } else {
+            db.groupDao().upsertMember(GroupMemberEntity(chatKey, targetPubkey, role = newRole))
+        }
+        val activeCount = db.groupDao().getMembers(chatKey).size.coerceAtLeast(1)
+        db.groupDao().updateMemberCount(chatKey, activeCount)
+
+        val sec = secretBytes ?: return@withContext
+        val ev = if (newRole == GroupRoles.BANNED) {
+            NostrEvent(
+                kind = 9001,
+                createdAt = NostrEvent.unixNow(),
+                tags = listOf(listOf("h", group.groupId), listOf("p", targetPubkey)),
+                content = ""
+            ).sign(sec)
+        } else {
+            NostrEvent(
+                kind = 9000,
+                createdAt = NostrEvent.unixNow(),
+                tags = listOf(listOf("h", group.groupId), listOf("p", targetPubkey), listOf("role", newRole)),
+                content = ""
+            ).sign(sec)
+        }
+        if (ev != null) relayPool.publish(ev, listOf(group.relay))
+    }
+
+    suspend fun removeGroupMember(chatKey: String, targetPubkey: String) = withContext(Dispatchers.IO) {
+        val group = db.groupDao().getByKey(chatKey) ?: return@withContext
+        db.groupDao().removeMember(chatKey, targetPubkey)
+        val activeCount = db.groupDao().getMembers(chatKey).size.coerceAtLeast(1)
+        db.groupDao().updateMemberCount(chatKey, activeCount)
+        val sec = secretBytes ?: return@withContext
+        val ev = NostrEvent(
+            kind = 9001,
+            createdAt = NostrEvent.unixNow(),
+            tags = listOf(listOf("h", group.groupId), listOf("p", targetPubkey)),
+            content = ""
+        ).sign(sec)
+        if (ev != null) relayPool.publish(ev, listOf(group.relay))
+    }
+
+    suspend fun banAndDeleteSpamMessage(dialogKey: String, eventId: String, senderPubkey: String) = withContext(Dispatchers.IO) {
+        db.messageDao().deleteByEventId(eventId)
+        val chatKey = extractGroupChatKey(dialogKey)
+        if (chatKey != null) {
+            val group = db.groupDao().getByKey(chatKey)
+            val sec = secretBytes
+            if (group != null && sec != null) {
+                val delEv = NostrEvent(
+                    kind = 9005,
+                    createdAt = NostrEvent.unixNow(),
+                    tags = listOf(listOf("h", group.groupId), listOf("e", eventId)),
+                    content = "Spam removed"
+                ).sign(sec)
+                if (delEv != null) relayPool.publish(delEv, listOf(group.relay))
+            }
+            setGroupMemberRole(chatKey, senderPubkey, GroupRoles.BANNED)
+        }
+        _actionNotice.value = "Spam deleted & user banned"
+    }
+
+    suspend fun toggleContact(pubkey: String) = withContext(Dispatchers.IO) {
+        val current = db.profileDao().getContacts().map { it.pubkey }.toMutableList()
+        val adding = !current.contains(pubkey)
+        if (adding) current.add(pubkey) else current.remove(pubkey)
+
+        ensureProfileExists(pubkey)
+        db.profileDao().clearAllContacts()
+        current.forEach { p ->
+            ensureProfileExists(p)
+            db.profileDao().setContact(p, true)
+        }
+        val sec = secretBytes ?: return@withContext
+        val tags = current.map { listOf("p", it) }
+        val event = NostrEvent(
+            kind = 3,
+            createdAt = NostrEvent.unixNow(),
+            tags = tags,
+            content = ""
+        ).sign(sec) ?: return@withContext
+        relayPool.publish(event)
+        requestProfiles(current)
+    }
+
+    suspend fun resolveTarget(query: String): String? = withContext(Dispatchers.IO) {
+        val groupAddr = parseGroupAddress(query)
+        if (groupAddr != null) {
+            val (relay, groupId) = groupAddr
+            val chatKey = joinGroup(relay, groupId)
+            return@withContext groupDialogKey(chatKey)
+        }
+        val pubkey = resolvePubkey(query) ?: return@withContext null
+        ensureProfileExists(pubkey)
+        requestProfiles(listOf(pubkey))
+        dmDialogKey(pubkey)
+    }
+
+    suspend fun joinMapGroup(pin: MapPin): String? = withContext(Dispatchers.IO) {
+        val relay = pin.groupRelay ?: _groupRelay.value
+        val gid = pin.groupId ?: return@withContext null
+        val chatKey = joinGroup(relay, gid, pin.title, pin.lat, pin.lon, pin.geohash, pin.isChannel, pin.tags)
+        groupDialogKey(chatKey)
+    }
+
+    suspend fun joinPublicGroup(group: GroupEntity): String = withContext(Dispatchers.IO) {
+        val chatKey = joinGroup(
+            relay = group.relay,
+            groupId = group.groupId,
+            title = group.name,
+            lat = group.latitude,
+            lon = group.longitude,
+            geohash = group.geohash,
+            isChannel = group.isChannel,
+            tags = parseTagsInput(group.tags)
+        )
+        groupDialogKey(chatKey)
+    }
+
+    suspend fun createGroup(
+        title: String,
+        memberPubkeys: List<String>,
+        isChannel: Boolean = false,
+        lat: Double? = null,
+        lon: Double? = null,
+        tagsRaw: String = ""
+    ): String? = withContext(Dispatchers.IO) {
+        val sec = secretBytes ?: return@withContext null
+        val selfPub = _selfPubkey.value ?: return@withContext null
+        val relay = _groupRelay.value
+        val groupId = Bech32.toHex(NostrCrypto.randomBytes(8))
+        val target = listOf(relay)
+        val gh = if (lat != null && lon != null) Geohash.encode(lat, lon, precision = 5) else null
+        val tagList = parseTagsInput(tagsRaw)
+
+        val createEvent = NostrEvent(
+            kind = 9007,
+            createdAt = NostrEvent.unixNow(),
+            tags = listOf(listOf("h", groupId)),
+            content = ""
+        ).sign(sec) ?: return@withContext null
+        relayPool.publish(createEvent, target)
+
+        val metaTags = mutableListOf(listOf("h", groupId), listOf("name", title.trim()))
+        if (gh != null) metaTags.add(listOf("g", gh))
+        if (isChannel) metaTags.add(listOf("t", "channel"))
+        tagList.forEach { t -> metaTags.add(listOf("t", t)) }
+
+        val metaEvent = NostrEvent(
+            kind = 9002,
+            createdAt = NostrEvent.unixNow(),
+            tags = metaTags,
+            content = ""
+        ).sign(sec)
+        if (metaEvent != null) relayPool.publish(metaEvent, target)
+
+        if (gh != null || tagList.isNotEmpty()) {
+            val announceTags = mutableListOf(
+                listOf("t", "mariagram-group"),
+                listOf("r", "${relay.removePrefix("wss://")}'$groupId")
+            )
+            if (gh != null) announceTags.add(listOf("g", gh))
+            if (isChannel) announceTags.add(listOf("t", "channel"))
+            tagList.forEach { t -> announceTags.add(listOf("t", t)) }
+            val announce = NostrEvent(
+                kind = 1,
+                createdAt = NostrEvent.unixNow(),
+                tags = announceTags,
+                content = "Created local group: ${title.trim()}"
+            ).sign(sec)
+            if (announce != null) relayPool.publish(announce)
+        }
+
+        val chatKey = groupChatKey(relay, groupId)
+        val members = (listOf(selfPub) + memberPubkeys).distinct()
+        db.groupDao().upsert(
+            GroupEntity(
+                chatKey = chatKey,
+                relay = relay,
+                groupId = groupId,
+                name = title.trim(),
+                memberCount = members.size,
+                isChannel = isChannel,
+                isJoined = true,
+                geohash = gh,
+                latitude = lat,
+                longitude = lon,
+                ownerPubkey = selfPub,
+                isBroadcastOnly = isChannel,
+                tags = serializeTags(tagList)
+            )
+        )
+        db.groupDao().clearMembers(chatKey)
+        members.forEach { pub ->
+            val role = if (pub == selfPub) GroupRoles.OWNER else GroupRoles.MEMBER
+            db.groupDao().upsertMember(GroupMemberEntity(chatKey, pub, role = role))
+            if (pub != selfPub) {
+                val addEv = NostrEvent(
+                    kind = 9000,
+                    createdAt = NostrEvent.unixNow(),
+                    tags = listOf(listOf("h", groupId), listOf("p", pub), listOf("role", role)),
+                    content = ""
+                ).sign(sec)
+                if (addEv != null) relayPool.publish(addEv, target)
+            }
+        }
+        subscribeGroups()
+        groupDialogKey(chatKey)
+    }
+
+    suspend fun publishStory(text: String) = withContext(Dispatchers.IO) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return@withContext
+        val sec = secretBytes ?: return@withContext
+        val selfPub = _selfPubkey.value ?: return@withContext
+        val now = NostrEvent.unixNow()
+        val ev = NostrEvent(
+            kind = 1,
+            createdAt = now,
+            tags = listOf(listOf("t", "mariagram-story")),
+            content = clean
+        ).sign(sec) ?: return@withContext
+        relayPool.publish(ev)
+        db.storyDao().insertIgnore(
+            StoryEntity(
+                eventId = ev.id,
+                pubkey = selfPub,
+                text = clean,
+                createdAt = now,
+                viewed = true
+            )
+        )
+    }
+
+    suspend fun markStoryViewed(eventId: String) = withContext(Dispatchers.IO) {
+        db.storyDao().markViewed(eventId)
+    }
+
+    suspend fun sendTextMessage(
+        dialogKey: String,
+        text: String,
+        replyTo: MessageEntity? = null,
+        replySenderLabel: String? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return@withContext false
+        sendStructuredMessage(
+            dialogKey = dialogKey,
+            text = clean,
+            messageType = "TEXT",
+            extraJson = null,
+            extraTags = emptyList(),
+            replyTo = replyTo,
+            replySenderLabel = replySenderLabel
+        )
+    }
+
+    suspend fun sendPollMessage(
+        dialogKey: String,
+        question: String,
+        options: List<String>
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanQ = question.trim()
+        val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }.take(6)
+        if (cleanQ.isEmpty() || cleanOpts.size < 2) return@withContext false
+
+        val optsArray = JSONArray()
+        cleanOpts.forEach { optsArray.put(JSONObject().put("text", it).put("votes", 0)) }
+        val payload = JSONObject()
+            .put("question", cleanQ)
+            .put("options", optsArray)
+            .put("votedIndex", -1)
+        return@withContext sendStructuredMessage(
+            dialogKey = dialogKey,
+            text = "Poll: $cleanQ",
+            messageType = "POLL",
+            extraJson = payload.toString(),
+            extraTags = listOf(listOf("t", "poll"))
+        )
+    }
+
+    suspend fun votePoll(eventId: String, optionIndex: Int) = withContext(Dispatchers.IO) {
+        val msg = db.messageDao().getByEventId(eventId) ?: return@withContext
+        val raw = msg.extraJson ?: return@withContext
+        try {
+            val obj = JSONObject(raw)
+            val arr = obj.getJSONArray("options")
+            val prevIdx = obj.optInt("votedIndex", -1)
+            if (prevIdx == optionIndex || optionIndex !in 0 until arr.length()) return@withContext
+            if (prevIdx in 0 until arr.length()) {
+                val prevOpt = arr.getJSONObject(prevIdx)
+                prevOpt.put("votes", (prevOpt.optInt("votes", 0) - 1).coerceAtLeast(0))
+            }
+            val nextOpt = arr.getJSONObject(optionIndex)
+            nextOpt.put("votes", nextOpt.optInt("votes", 0) + 1)
+            obj.put("votedIndex", optionIndex)
+            db.messageDao().updateExtraJson(eventId, obj.toString())
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun sendLocationMessage(
+        dialogKey: String,
+        lat: Double,
+        lon: Double,
+        label: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val gh = Geohash.encode(lat, lon, precision = 6)
+        val payload = JSONObject()
+            .put("lat", lat)
+            .put("lon", lon)
+            .put("geohash", gh)
+            .put("label", label.ifBlank { "Shared Location" })
+        sendStructuredMessage(
+            dialogKey = dialogKey,
+            text = "Location: ${label.ifBlank { gh }}",
+            messageType = "LOCATION",
+            extraJson = payload.toString(),
+            extraTags = listOf(listOf("g", gh))
+        )
+    }
+
+    suspend fun sendAvatarSticker(dialogKey: String, pose: AvatarPose): Boolean = withContext(Dispatchers.IO) {
+        val selfPub = _selfPubkey.value ?: return@withContext false
+        val selfProf = db.profileDao().getByPubkey(selfPub)
+        val avatarJson = selfProf?.avatarJson ?: AvatarConfig.fromSeed(selfPub).toJsonString()
+        val payload = JSONObject()
+            .put("pose", pose.name)
+            .put("avatar", avatarJson)
+        sendStructuredMessage(
+            dialogKey = dialogKey,
+            text = "[Sticker: ${pose.label}]",
+            messageType = "STICKER",
+            extraJson = payload.toString(),
+            extraTags = listOf(listOf("t", "mariagram-sticker"))
+        )
+    }
+
+    private suspend fun sendStructuredMessage(
+        dialogKey: String,
+        text: String,
+        messageType: String,
+        extraJson: String?,
+        extraTags: List<List<String>>,
+        replyTo: MessageEntity? = null,
+        replySenderLabel: String? = null
+    ): Boolean {
+        val sec = secretBytes ?: return false
+        val selfPub = _selfPubkey.value ?: return false
+        val now = NostrEvent.unixNow()
+        val autoDel = db.dialogStateDao().getOne(dialogKey)?.autoDeleteSec ?: 0L
+        val expiresAt = if (autoDel > 0L) now + autoDel else 0L
+
+        val eventId: String
+        if (!isGroupDialog(dialogKey)) {
+            val peerPub = extractDmPubkey(dialogKey) ?: return false
+            val tags = mutableListOf(listOf("p", peerPub))
+            tags.addAll(extraTags)
+            if (replyTo != null) {
+                tags.add(listOf("e", replyTo.eventId, "", "reply"))
+            }
+            if (messageType != "TEXT" && extraJson != null) {
+                tags.add(listOf("mariagram_type", messageType, extraJson))
+            }
+            val rumor = Nip59.makeRumor(
+                senderPublicHex = selfPub,
+                kind = 14,
+                tags = tags,
+                content = text,
+                createdAt = now
+            )
+            val peerWrap = Nip59.wrap(sec, rumor, peerPub) ?: return false
+            relayPool.publish(peerWrap, recipientRelays(peerPub))
+            if (peerPub != selfPub) {
+                val selfWrap = Nip59.wrap(sec, rumor, selfPub)
+                if (selfWrap != null) relayPool.publish(selfWrap, _relays.value)
+            }
+            eventId = rumor.id
+        } else {
+            val chatKey = extractGroupChatKey(dialogKey) ?: return false
+            val group = db.groupDao().getByKey(chatKey) ?: return false
+            val selfRole = db.groupDao().getMember(chatKey, selfPub)?.role
+                ?: if (group.ownerPubkey == selfPub) GroupRoles.OWNER else GroupRoles.MEMBER
+            val recent = db.messageDao().getRecentBySender(dialogKey, selfPub, now - 300L)
+            when (val verdict = SpamShield.evaluate(group, selfRole, text, recent, now)) {
+                is AntiSpamVerdict.Blocked -> {
+                    _actionNotice.value = verdict.reason
+                    if (verdict.autoMute) {
+                        db.groupDao().upsertMember(GroupMemberEntity(chatKey, selfPub, role = GroupRoles.MUTED))
+                    }
+                    return false
+                }
+                AntiSpamVerdict.Allowed -> Unit
+            }
+
+            val tags = mutableListOf(listOf("h", group.groupId))
+            tags.addAll(extraTags)
+            if (replyTo != null) {
+                tags.add(listOf("e", replyTo.eventId, group.relay, "reply"))
+            }
+            if (messageType != "TEXT" && extraJson != null) {
+                tags.add(listOf("mariagram_type", messageType, extraJson))
+            }
+            val event = NostrEvent(
+                kind = 9,
+                createdAt = now,
+                tags = tags,
+                content = text
+            ).sign(sec) ?: return false
+            relayPool.publish(event, listOf(group.relay))
+            eventId = event.id
+        }
+
+        db.messageDao().insertIgnore(
+            MessageEntity(
+                eventId = eventId,
+                dialogKey = dialogKey,
+                senderPubkey = selfPub,
+                isOutgoing = true,
+                dateSec = now,
+                text = text,
+                unread = false,
+                replyToEventId = replyTo?.eventId,
+                replyToText = replyTo?.text?.ifBlank { "Attachment" }?.take(120),
+                replyToSender = replySenderLabel,
+                expiresAtSec = expiresAt,
+                messageType = messageType,
+                extraJson = extraJson
+            )
+        )
+        saveDraft(dialogKey, "")
+        if (messageType == "TEXT" && text.startsWith("/")) {
+            evaluateChatSlashCommand(dialogKey, text)
+        }
+        return true
+    }
+
+    suspend fun scheduleTextMessage(dialogKey: String, text: String, delaySec: Long) = withContext(Dispatchers.IO) {
+        val clean = text.trim()
+        val selfPub = _selfPubkey.value ?: return@withContext
+        if (clean.isEmpty()) return@withContext
+        val now = NostrEvent.unixNow()
+        val schedAt = now + delaySec.coerceAtLeast(10L)
+        db.messageDao().insertIgnore(
+            MessageEntity(
+                eventId = "sched_${now}_${System.nanoTime()}",
+                dialogKey = dialogKey,
+                senderPubkey = selfPub,
+                isOutgoing = true,
+                dateSec = schedAt,
+                text = clean,
+                scheduledAtSec = schedAt,
+                messageType = "TEXT"
+            )
+        )
+        _actionNotice.value = "Scheduled message for ${delaySec}s"
+    }
+
+    private suspend fun dispatchDueScheduledMessages(nowSec: Long) {
+        val due = db.messageDao().getDueScheduledMessages(nowSec)
+        due.forEach { msg ->
+            db.messageDao().deleteByEventId(msg.eventId)
+            sendTextMessage(msg.dialogKey, msg.text)
+        }
+    }
+
+    // --- Bots, Mini-Apps & Games ---
+
+    suspend fun ensureStarterBots() = withContext(Dispatchers.IO) {
+        if (db.botAppDao().getAll().isEmpty()) {
+            BotEngine.createBuiltInPresets(NostrEvent.unixNow()).forEach {
+                db.botAppDao().upsert(it)
+            }
+        }
+    }
+
+    suspend fun createBotOrApp(
+        name: String,
+        username: String,
+        description: String,
+        appType: String,
+        gameKind: String,
+        commands: List<Pair<String, String>>
+    ): BotAppEntity = withContext(Dispatchers.IO) {
+        val secHex = NostrCrypto.generateSecretKeyHex()
+        val pubHex = NostrCrypto.derivePublicKeyHex(secHex) ?: secHex
+        val bot = BotAppEntity(
+            botId = BotEngine.generateBotId(name),
+            name = name.trim().take(48),
+            username = username.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9_]"), "").ifEmpty { "my_app" },
+            description = description.trim().take(240),
+            botPubkey = pubHex,
+            botSecretHex = secHex,
+            appType = appType,
+            gameKind = gameKind,
+            commandsJson = BotEngine.buildCommandsJson(commands),
+            highScore = 0,
+            isActive = true,
+            createdAt = NostrEvent.unixNow()
+        )
+        db.botAppDao().upsert(bot)
+        bot
+    }
+
+    suspend fun deleteBotOrApp(botId: String) = withContext(Dispatchers.IO) {
+        db.botAppDao().deleteById(botId)
+    }
+
+    suspend fun updateBotHighScore(botId: String, score: Int) = withContext(Dispatchers.IO) {
+        val existing = db.botAppDao().getById(botId) ?: return@withContext
+        if (score > existing.highScore) {
+            db.botAppDao().updateHighScore(botId, score)
+        }
+    }
+
+    suspend fun sendMiniAppCard(dialogKey: String, bot: BotAppEntity): Boolean = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("botId", bot.botId)
+            .put("name", bot.name)
+            .put("username", bot.username)
+            .put("description", bot.description)
+            .put("appType", bot.appType)
+            .put("gameKind", bot.gameKind)
+            .put("highScore", bot.highScore)
+            .put("botPubkey", bot.botPubkey)
+            .put("commandsJson", bot.commandsJson)
+        sendStructuredMessage(
+            dialogKey = dialogKey,
+            text = "${bot.name} (@${bot.username})",
+            messageType = "MINIAPP",
+            extraJson = payload.toString(),
+            extraTags = listOf(listOf("t", "mariagram-miniapp"))
+        )
+    }
+
+    private suspend fun evaluateChatSlashCommand(dialogKey: String, text: String) {
+        val bots = db.botAppDao().getAll().filter { it.isActive }
+        val activeBot = bots.firstOrNull { b ->
+            BotEngine.parseCommands(b.commandsJson).any { (cmd, _) -> text.startsWith(cmd, ignoreCase = true) }
+        } ?: bots.firstOrNull() ?: return
+        val reply = BotEngine.evaluateSlashCommand(activeBot, text)
+        val now = NostrEvent.unixNow()
+        db.messageDao().insertIgnore(
+            MessageEntity(
+                eventId = "botreply_${now}_${System.nanoTime()}",
+                dialogKey = dialogKey,
+                senderPubkey = activeBot.botPubkey,
+                isOutgoing = false,
+                dateSec = now,
+                text = "[@${activeBot.username}] $reply",
+                unread = false,
+                messageType = "TEXT"
+            )
+        )
+    }
+
+    suspend fun editMessage(eventId: String, newText: String) = withContext(Dispatchers.IO) {
+        val clean = newText.trim()
+        if (clean.isEmpty()) return@withContext
+        db.messageDao().updateText(eventId, clean)
+    }
+
+    suspend fun toggleReaction(dialogKey: String, eventId: String, emoji: String) = withContext(Dispatchers.IO) {
+        val msg = db.messageDao().getByEventId(eventId) ?: return@withContext
+        val obj = try {
+            if (msg.reactionsJson.isNullOrBlank()) JSONObject() else JSONObject(msg.reactionsJson)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val current = obj.optInt(emoji, 0)
+        if (current > 0) {
+            obj.remove(emoji)
+        } else {
+            obj.put(emoji, 1)
+            if (isGroupDialog(dialogKey)) {
+                val sec = secretBytes
+                val chatKey = extractGroupChatKey(dialogKey)
+                val group = chatKey?.let { db.groupDao().getByKey(it) }
+                if (sec != null && group != null) {
+                    val reactEv = NostrEvent(
+                        kind = 7,
+                        createdAt = NostrEvent.unixNow(),
+                        tags = listOf(listOf("e", eventId), listOf("p", msg.senderPubkey), listOf("h", group.groupId)),
+                        content = emoji
+                    ).sign(sec)
+                    if (reactEv != null) relayPool.publish(reactEv, listOf(group.relay))
+                }
+            }
+        }
+        val updated = if (obj.length() == 0) null else obj.toString()
+        db.messageDao().updateReactions(eventId, updated)
+    }
+
+    suspend fun forwardMessage(targetDialogKey: String, message: MessageEntity): Boolean = withContext(Dispatchers.IO) {
+        val content = message.text.ifBlank { "[Forwarded attachment]" }
+        sendTextMessage(targetDialogKey, content)
+    }
+
+    suspend fun deleteMessage(eventId: String) = withContext(Dispatchers.IO) {
+        db.messageDao().deleteByEventId(eventId)
+    }
+
+    suspend fun sendVoiceMessage(
+        dialogKey: String,
+        bytes: ByteArray,
+        durationSec: Int
+    ): Boolean = sendMediaMessage(
+        dialogKey = dialogKey,
+        bytes = bytes,
+        fileName = "voice_${durationSec}s.m4a",
+        mimeType = "audio/mp4",
+        caption = "",
+        messageType = "VOICE",
+        extraJson = JSONObject().put("durationSec", durationSec).toString()
+    )
+
+    suspend fun sendMediaMessage(
+        dialogKey: String,
+        bytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        caption: String,
+        messageType: String = "MEDIA",
+        extraJson: String? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        val sec = secretBytes ?: return@withContext false
+        val selfPub = _selfPubkey.value ?: return@withContext false
+        val isPrivate = !isGroupDialog(dialogKey)
+        if (!isPrivate) {
+            val chatKey = extractGroupChatKey(dialogKey) ?: return@withContext false
+            val group = db.groupDao().getByKey(chatKey)
+            val selfRole = db.groupDao().getMember(chatKey, selfPub)?.role
+                ?: if (group?.ownerPubkey == selfPub) GroupRoles.OWNER else GroupRoles.MEMBER
+            if (group != null && !GroupRoles.isPrivileged(selfRole)) {
+                if (group.isBroadcastOnly || selfRole == GroupRoles.MUTED || selfRole == GroupRoles.BANNED) {
+                    _actionNotice.value = "Posting is restricted in this group/channel."
+                    return@withContext false
+                }
+                if (!group.canSendMedia) {
+                    _actionNotice.value = "Media attachments are disabled for members in this group."
+                    return@withContext false
+                }
+            }
+        }
+
+        var width = 0
+        var height = 0
+        if (mimeType.startsWith("image/")) {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            width = opts.outWidth.coerceAtLeast(0)
+            height = opts.outHeight.coerceAtLeast(0)
+        }
+
+        val uploaded = blossom.uploadBytes(
+            secret = sec,
+            server = _blossomServer.value,
+            plain = bytes,
+            mimeType = mimeType,
+            encrypt = isPrivate
+        ) ?: return@withContext false
+
+        val mediaId = computeMediaId(uploaded.url, uploaded.sha256)
+        val cachedFile = File(mediaCacheDir, "media_$mediaId")
+        cachedFile.writeBytes(bytes)
+
+        val mediaEntity = MediaEntity(
+            mediaId = mediaId,
+            url = uploaded.url,
+            sha256 = uploaded.sha256,
+            keyHex = uploaded.keyHex,
+            nonceHex = uploaded.nonceHex,
+            mime = mimeType,
+            size = uploaded.size,
+            name = fileName,
+            width = width,
+            height = height,
+            localPath = cachedFile.absolutePath
+        )
+        db.mediaDao().upsert(mediaEntity)
+
+        val now = NostrEvent.unixNow()
+        val autoDel = db.dialogStateDao().getOne(dialogKey)?.autoDeleteSec ?: 0L
+        val expiresAt = if (autoDel > 0L) now + autoDel else 0L
+        val cleanCaption = caption.trim()
+        val eventId: String
+        if (isPrivate) {
+            val peerPub = extractDmPubkey(dialogKey) ?: return@withContext false
+            val tags = mutableListOf(
+                listOf("p", peerPub),
+                listOf("file-type", mimeType),
+                listOf("encryption-algorithm", "aes-gcm"),
+                listOf("decryption-key", uploaded.keyHex.orEmpty()),
+                listOf("decryption-nonce", uploaded.nonceHex.orEmpty()),
+                listOf("x", uploaded.sha256),
+                listOf("ox", uploaded.originalSha256.orEmpty()),
+                listOf("size", uploaded.size.toString()),
+                listOf("name", fileName)
+            )
+            if (width > 0 && height > 0) tags.add(listOf("dim", "${width}x$height"))
+            if (cleanCaption.isNotEmpty()) tags.add(listOf("alt", cleanCaption))
+            if (messageType == "VOICE" && extraJson != null) {
+                tags.add(listOf("mariagram_type", "VOICE", extraJson))
+            }
+
+            val rumor = Nip59.makeRumor(
+                senderPublicHex = selfPub,
+                kind = 15,
+                tags = tags,
+                content = uploaded.url,
+                createdAt = now
+            )
+            val peerWrap = Nip59.wrap(sec, rumor, peerPub) ?: return@withContext false
+            relayPool.publish(peerWrap, recipientRelays(peerPub))
+            if (peerPub != selfPub) {
+                val selfWrap = Nip59.wrap(sec, rumor, selfPub)
+                if (selfWrap != null) relayPool.publish(selfWrap, _relays.value)
+            }
+            eventId = rumor.id
+        } else {
+            val chatKey = extractGroupChatKey(dialogKey) ?: return@withContext false
+            val group = db.groupDao().getByKey(chatKey) ?: return@withContext false
+            val imeta = mutableListOf("imeta", "url ${uploaded.url}", "m $mimeType", "x ${uploaded.sha256}")
+            if (width > 0 && height > 0) imeta.add("dim ${width}x$height")
+            val tags = mutableListOf(listOf("h", group.groupId), imeta)
+            if (messageType == "VOICE" && extraJson != null) {
+                tags.add(listOf("mariagram_type", "VOICE", extraJson))
+            }
+            val content = if (cleanCaption.isEmpty()) uploaded.url else "$cleanCaption\n${uploaded.url}"
+            val event = NostrEvent(
+                kind = 9,
+                createdAt = now,
+                tags = tags,
+                content = content
+            ).sign(sec) ?: return@withContext false
+            relayPool.publish(event, listOf(group.relay))
+            eventId = event.id
+        }
+
+        db.messageDao().insertIgnore(
+            MessageEntity(
+                eventId = eventId,
+                dialogKey = dialogKey,
+                senderPubkey = selfPub,
+                isOutgoing = true,
+                dateSec = now,
+                text = cleanCaption,
+                mediaId = mediaId,
+                unread = false,
+                expiresAtSec = expiresAt,
+                messageType = messageType,
+                extraJson = extraJson
+            )
+        )
+        true
+    }
+
+    suspend fun ensureMediaDownloaded(media: MediaEntity): File? = withContext(Dispatchers.IO) {
+        if (!media.localPath.isNullOrEmpty()) {
+            val existing = File(media.localPath)
+            if (existing.exists()) return@withContext existing
+        }
+        val target = File(mediaCacheDir, "media_${media.mediaId}")
+        if (target.exists()) {
+            db.mediaDao().setLocalPath(media.mediaId, target.absolutePath)
+            return@withContext target
+        }
+        val ok = blossom.downloadToFile(
+            url = media.url,
+            expectedSha256 = media.sha256,
+            keyHex = media.keyHex,
+            nonceHex = media.nonceHex,
+            outputFile = target
+        )
+        if (ok) {
+            db.mediaDao().setLocalPath(media.mediaId, target.absolutePath)
+            target
+        } else {
+            null
+        }
+    }
+
+    suspend fun markDialogRead(dialogKey: String) = withContext(Dispatchers.IO) {
+        db.messageDao().markRead(dialogKey)
+    }
+
+    suspend fun deleteDialog(dialogKey: String) = withContext(Dispatchers.IO) {
+        db.messageDao().deleteDialog(dialogKey)
+        db.dialogStateDao().delete(dialogKey)
+    }
+
+    // --- RelayPoolListener ---
+
+    override fun onEvent(subscriptionId: String, event: NostrEvent, relay: String) {
+        scope.launch {
+            val selfPub = _selfPubkey.value
+            when {
+                event.kind == 0 -> applyProfile(event)
+                event.kind == 3 && event.pubkey == selfPub -> applyFollowList(event)
+                event.kind == 10050 -> applyInboxRelays(event)
+                event.kind == 1 && subscriptionId == "stories" -> applyStory(event)
+                event.kind == 1 -> applyGeoNote(event)
+                event.kind == 9 && subscriptionId.startsWith("groups:") ->
+                    applyGroupMessage(subscriptionId.removePrefix("groups:"), event)
+                (event.kind == 39000 || event.kind == 39002) && subscriptionId.startsWith("groups:") ->
+                    applyGroupState(subscriptionId.removePrefix("groups:"), event, defaultJoined = true)
+                event.kind == 39000 && subscriptionId.startsWith("directory:") ->
+                    applyGroupState(subscriptionId.removePrefix("directory:"), event, defaultJoined = false)
+            }
+        }
+    }
+
+    override fun onPrivateRumor(rumor: NostrEvent, wrapId: String, relay: String) {
+        scope.launch {
+            if (rumor.kind != 14 && rumor.kind != 15) return@launch
+            val selfPub = _selfPubkey.value ?: return@launch
+            val peerTag = rumor.tags.firstOrNull {
+                it.size >= 2 && it[0] == "p" && it[1] != selfPub
+            }?.get(1)
+            val isOutgoing = rumor.pubkey == selfPub
+            val dialogPubkey = if (isOutgoing) (peerTag ?: selfPub) else rumor.pubkey
+            if (!dialogPubkey.matches(Regex("[0-9a-f]{64}"))) return@launch
+
+            ensureProfileExists(dialogPubkey)
+            ensureProfileExists(rumor.pubkey)
+
+            val date = rumor.createdAt.coerceAtMost(NostrEvent.unixNow() + 60)
+            var text = rumor.content
+            var mediaId: String? = null
+            var msgType = "TEXT"
+            if (rumor.kind == 15) {
+                mediaId = storeIncomingPrivateFile(rumor.content, rumor.tags)
+                text = rumor.firstTag("alt").orEmpty()
+                msgType = if (rumor.firstTag("file-type")?.startsWith("audio/") == true) "VOICE" else "MEDIA"
+            }
+            val mariagramTypeTag = rumor.tags.firstOrNull { it.size >= 3 && it[0] == "mariagram_type" }
+            val extraJson = mariagramTypeTag?.get(2)
+            if (mariagramTypeTag != null) {
+                msgType = mariagramTypeTag[1]
+            }
+            if (msgType == "NUKE") {
+                db.messageDao().deleteDialog(dmDialogKey(dialogPubkey))
+                return@launch
+            }
+
+            val replyId = rumor.firstTag("e")
+            val replyMsg = replyId?.let { db.messageDao().getByEventId(it) }
+            val replySender = replyMsg?.let {
+                db.profileDao().getByPubkey(it.senderPubkey)?.name ?: Bech32.shortNpub(it.senderPubkey)
+            }
+
+            val dKey = dmDialogKey(dialogPubkey)
+            val autoDel = db.dialogStateDao().getOne(dKey)?.autoDeleteSec ?: 0L
+            val expiresAt = if (autoDel > 0L) NostrEvent.unixNow() + autoDel else 0L
+
+            val inserted = db.messageDao().insertIgnore(
+                MessageEntity(
+                    eventId = rumor.id,
+                    dialogKey = dKey,
+                    senderPubkey = rumor.pubkey,
+                    isOutgoing = isOutgoing,
+                    dateSec = date,
+                    text = text,
+                    mediaId = mediaId,
+                    unread = !isOutgoing,
+                    replyToEventId = replyId,
+                    replyToText = replyMsg?.text?.ifBlank { "Attachment" }?.take(120),
+                    replyToSender = replySender,
+                    expiresAtSec = expiresAt,
+                    messageType = msgType,
+                    extraJson = extraJson
+                )
+            )
+            db.kvDao().put(KvEntity("dm_since", NostrEvent.unixNow().toString()))
+            if (inserted > 0L) {
+                requestProfiles(listOf(dialogPubkey))
+            }
+        }
+    }
+
+    override fun onEose(subscriptionId: String, relay: String) {}
+    override fun onOk(eventId: String, accepted: Boolean, message: String, relay: String) {}
+    override fun onNotice(relay: String, message: String) {}
+
+    // --- Internal helpers ---
+
+    private suspend fun loadConfigFromDb() {
+        db.kvDao().get("relays")?.let { json ->
+            try {
+                val arr = JSONArray(json)
+                val list = (0 until arr.length()).mapNotNull { RelayPool.normalizeRelayUrl(arr.getString(it)) }
+                if (list.isNotEmpty()) _relays.value = list
+            } catch (_: Exception) {
+            }
+        }
+        db.kvDao().get("blossom")?.let { if (it.startsWith("https://")) _blossomServer.value = it }
+        db.kvDao().get("group_relay")?.let { RelayPool.normalizeRelayUrl(it)?.let { r -> _groupRelay.value = r } }
+        db.kvDao().get("dark_theme")?.let { _darkTheme.value = it != "false" }
+        db.kvDao().get("hide_reported")?.let { _hideReportedContent.value = it != "false" }
+        db.kvDao().get("passcode")?.let { _passcode.value = it.takeIf { p -> p.length >= 4 } }
+    }
+
+    private suspend fun wipeDatabase() {
+        db.messageDao().deleteAll()
+        db.dialogStateDao().deleteAll()
+        db.storyDao().deleteAll()
+        db.botAppDao().deleteAll()
+        db.moderationDao().deleteAll()
+        db.profileDao().deleteAll()
+        db.groupDao().deleteAll()
+        db.groupDao().deleteAllMembers()
+        db.mediaDao().deleteAll()
+        db.kvDao().deleteAll()
+    }
+
+    private suspend fun ensureProfileExists(pubkey: String) {
+        if (db.profileDao().getByPubkey(pubkey) == null) {
+            db.profileDao().upsert(ProfileEntity(pubkey = pubkey))
+        }
+    }
+
+    private suspend fun subscribeAll(selfPub: String) {
+        val since = db.kvDao().get("dm_since")?.toLongOrNull() ?: 0L
+        val dmFilter = JSONObject()
+            .put("kinds", JSONArray().put(1059))
+            .put("#p", JSONArray().put(selfPub))
+        if (since > 0L) {
+            dmFilter.put("since", (since - GIFT_WRAP_BACKDATE_SECONDS).coerceAtLeast(0L))
+        }
+        relayPool.subscribe("dm", JSONArray().put(dmFilter).toString())
+
+        val selfFilter = JSONObject()
+            .put("kinds", JSONArray().put(0).put(3).put(10050))
+            .put("authors", JSONArray().put(selfPub))
+        relayPool.subscribe("self", JSONArray().put(selfFilter).toString())
+
+        val contacts = db.profileDao().getContacts().map { it.pubkey }
+        val storyAuthors = JSONArray().apply {
+            put(selfPub)
+            contacts.take(40).forEach { put(it) }
+        }
+        val storyFilter = JSONObject()
+            .put("kinds", JSONArray().put(1))
+            .put("authors", storyAuthors)
+            .put("since", NostrEvent.unixNow() - STORY_WINDOW_SECONDS)
+            .put("limit", 40)
+        relayPool.subscribe("stories", JSONArray().put(storyFilter).toString())
+
+        // Subscribe to recent Nostr map / geohash notes & public directory
+        subscribeGeo(null)
+        subscribePublicDirectory()
+
+        requestProfiles(db.profileDao().getAllPubkeys())
+        subscribeGroups()
+    }
+
+    private fun subscribeGeo(geohashPrefix: String?) {
+        val filter = JSONObject()
+            .put("kinds", JSONArray().put(1))
+            .put("#t", JSONArray().put("mariagram-map").put("mariagram-group"))
+            .put("limit", 120)
+        val filters = JSONArray().put(filter)
+        if (!geohashPrefix.isNullOrBlank()) {
+            filters.put(
+                JSONObject()
+                    .put("kinds", JSONArray().put(1))
+                    .put("#g", JSONArray().put(geohashPrefix))
+                    .put("limit", 60)
+            )
+        }
+        relayPool.subscribe("geo", filters.toString())
+    }
+
+    private fun subscribePublicDirectory() {
+        val grpRelay = _groupRelay.value
+        val dirFilter = JSONObject()
+            .put("kinds", JSONArray().put(39000))
+            .put("limit", 80)
+        relayPool.subscribe(
+            id = "directory:$grpRelay",
+            filtersJsonArray = JSONArray().put(dirFilter).toString(),
+            targetRelays = listOf(grpRelay)
+        )
+    }
+
+    private fun requestProfiles(pubkeys: List<String>) {
+        var changed = false
+        synchronized(subscribedProfileAuthors) {
+            for (p in pubkeys) {
+                if (subscribedProfileAuthors.size >= MAX_PROFILE_AUTHORS) break
+                if (subscribedProfileAuthors.add(p)) changed = true
+            }
+            if (!changed) return
+            val authors = JSONArray()
+            subscribedProfileAuthors.forEach { authors.put(it) }
+            val filter = JSONObject()
+                .put("kinds", JSONArray().put(0).put(10050))
+                .put("authors", authors)
+            relayPool.subscribe("profiles", JSONArray().put(filter).toString())
+        }
+    }
+
+    private suspend fun subscribeGroups() {
+        val groups = db.groupDao().getJoined()
+        val byRelay = groups.groupBy { it.relay }
+        byRelay.forEach { (relay, relayGroups) ->
+            val ids = JSONArray()
+            relayGroups.forEach { ids.put(it.groupId) }
+            val messagesFilter = JSONObject()
+                .put("kinds", JSONArray().put(9))
+                .put("#h", ids)
+                .put("limit", 200)
+            val metaFilter = JSONObject()
+                .put("kinds", JSONArray().put(39000).put(39002))
+                .put("#d", ids)
+            relayPool.subscribe(
+                id = "groups:$relay",
+                filtersJsonArray = JSONArray().put(messagesFilter).put(metaFilter).toString(),
+                targetRelays = listOf(relay)
+            )
+        }
+    }
+
+    private fun publishProfile(
+        name: String?,
+        about: String?,
+        avatarJson: String?,
+        tags: List<String> = emptyList()
+    ) {
+        val sec = secretBytes ?: return
+        val meta = JSONObject()
+        if (!name.isNullOrBlank()) {
+            meta.put("name", name)
+            meta.put("display_name", name)
+        }
+        if (about != null) {
+            meta.put("about", about)
+        }
+        if (!avatarJson.isNullOrBlank()) {
+            try {
+                meta.put("mariagram_avatar", JSONObject(avatarJson))
+            } catch (_: Exception) {
+            }
+        }
+        if (tags.isNotEmpty()) {
+            meta.put("mariagram_tags", JSONArray(tags))
+        }
+        val evTags = tags.map { listOf("t", it) }
+        val ev = NostrEvent(
+            kind = 0,
+            createdAt = NostrEvent.unixNow(),
+            tags = evTags,
+            content = meta.toString()
+        ).sign(sec) ?: return
+        relayPool.publish(ev)
+    }
+
+    private fun publishInboxRelays() {
+        val sec = secretBytes ?: return
+        val tags = _relays.value.map { listOf("relay", it) }
+        val ev = NostrEvent(
+            kind = 10050,
+            createdAt = NostrEvent.unixNow(),
+            tags = tags,
+            content = ""
+        ).sign(sec) ?: return
+        relayPool.publish(ev)
+    }
+
+    private suspend fun recipientRelays(pubkey: String): List<String> {
+        val saved = db.profileDao().getByPubkey(pubkey)?.inboxRelaysJson
+        if (!saved.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(saved)
+                val list = (0 until arr.length()).mapNotNull { RelayPool.normalizeRelayUrl(arr.getString(it)) }
+                if (list.isNotEmpty()) return list
+            } catch (_: Exception) {
+            }
+        }
+        return _relays.value
+    }
+
+    private suspend fun applyProfile(event: NostrEvent) {
+        val existing = db.profileDao().getByPubkey(event.pubkey)
+        if (existing != null && existing.updatedAt >= event.createdAt) return
+        val meta = try {
+            JSONObject(event.content.ifBlank { "{}" })
+        } catch (_: Exception) {
+            return
+        }
+        val rawName = meta.optString("display_name", "").ifBlank { meta.optString("name", "") }
+        val name = rawName.take(64).ifBlank { existing?.name }
+        val about = meta.optString("about", "").take(1024).ifBlank { existing?.about }
+        val picture = meta.optString("picture", "").takeIf { it.startsWith("https://") } ?: existing?.picture
+        val nip05 = meta.optString("nip05", "").ifBlank { existing?.nip05 }
+        val avatarJson = meta.optJSONObject("mariagram_avatar")?.toString() ?: existing?.avatarJson
+        val jsonTags = meta.optJSONArray("mariagram_tags")?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+        }.orEmpty()
+        val parsedTags = (jsonTags + extractTagsFromEvent(about, event.tags)).distinct()
+        val finalTags = if (parsedTags.isNotEmpty()) serializeTags(parsedTags) else existing?.tags.orEmpty()
+        db.profileDao().upsert(
+            (existing ?: ProfileEntity(pubkey = event.pubkey)).copy(
+                name = name,
+                about = about,
+                picture = picture,
+                nip05 = nip05,
+                avatarJson = avatarJson,
+                tags = finalTags,
+                updatedAt = event.createdAt
+            )
+        )
+    }
+
+    private suspend fun applyStory(event: NostrEvent) {
+        if (event.content.isBlank()) return
+        ensureProfileExists(event.pubkey)
+        db.storyDao().insertIgnore(
+            StoryEntity(
+                eventId = event.id,
+                pubkey = event.pubkey,
+                text = event.content.take(400),
+                createdAt = event.createdAt
+            )
+        )
+    }
+
+    private suspend fun applyGeoNote(event: NostrEvent) {
+        val gh = event.firstTag("g") ?: return
+        val pt = Geohash.decode(gh) ?: return
+        val noteTags = extractTagsFromEvent(event.content, event.tags)
+        val groupRef = event.firstTag("r")
+        if (groupRef != null && groupRef.contains('\'')) {
+            val parts = groupRef.split('\'', limit = 2)
+            val relay = "wss://${parts[0]}"
+            val gid = parts[1]
+            val chatKey = groupChatKey(relay, gid)
+            val isChannel = event.tags.any { it.size >= 2 && it[0] == "t" && it[1].equals("channel", ignoreCase = true) }
+            val pin = MapPin(
+                id = "geo_group:$chatKey",
+                title = event.content.removePrefix("Created local group: ").take(48).ifBlank { gid },
+                subtitle = "Local NIP-29 ${if (isChannel) "channel" else "group"} • $gh",
+                lat = pt.lat,
+                lon = pt.lon,
+                geohash = gh,
+                isGroup = true,
+                isChannel = isChannel,
+                groupRelay = relay,
+                groupId = gid,
+                dialogKey = groupDialogKey(chatKey),
+                tags = noteTags.filter { it != "channel" }
+            )
+            _discoveredGeoGroups.value = _discoveredGeoGroups.value + (pin.id to pin)
+        } else {
+            ensureProfileExists(event.pubkey)
+            db.profileDao().setLocation(event.pubkey, gh, pt.lat, pt.lon)
+            if (noteTags.isNotEmpty()) {
+                val existing = db.profileDao().getByPubkey(event.pubkey)
+                val merged = (parseTagsInput(existing?.tags) + noteTags).distinct()
+                db.profileDao().setTags(event.pubkey, serializeTags(merged))
+            }
+            requestProfiles(listOf(event.pubkey))
+        }
+    }
+
+    private suspend fun applyFollowList(event: NostrEvent) {
+        val prevAt = db.kvDao().get("contacts_at")?.toLongOrNull() ?: 0L
+        if (event.createdAt <= prevAt) return
+        db.kvDao().put(KvEntity("contacts_at", event.createdAt.toString()))
+        val follows = event.tags
+            .filter { it.size >= 2 && it[0] == "p" && it[1].matches(Regex("[0-9a-f]{64}")) }
+            .map { it[1] }
+            .distinct()
+        db.profileDao().clearAllContacts()
+        follows.forEach { pub ->
+            ensureProfileExists(pub)
+            db.profileDao().setContact(pub, true)
+        }
+        requestProfiles(follows)
+    }
+
+    private suspend fun applyInboxRelays(event: NostrEvent) {
+        ensureProfileExists(event.pubkey)
+        val arr = JSONArray()
+        event.tags
+            .filter { it.size >= 2 && it[0] == "relay" && it[1].startsWith("wss://") }
+            .take(8)
+            .forEach { arr.put(it[1]) }
+        db.profileDao().setInboxRelays(event.pubkey, arr.toString())
+    }
+
+    private suspend fun storeIncomingPrivateFile(url: String, tags: List<List<String>>): String? {
+        if (!url.startsWith("https://")) return null
+        fun tag(name: String): String? = tags.firstOrNull { it.size >= 2 && it[0] == name }?.get(1)
+        val cleanUrl = url.trim()
+        val sha = tag("x")
+        val isGcm = tag("encryption-algorithm") == "aes-gcm"
+        val dim = tag("dim")
+        var w = 0
+        var h = 0
+        if (dim != null && dim.matches(Regex("[0-9]{1,5}x[0-9]{1,5}"))) {
+            val parts = dim.split('x')
+            w = parts[0].toIntOrNull() ?: 0
+            h = parts[1].toIntOrNull() ?: 0
+        }
+        val mediaId = computeMediaId(cleanUrl, sha.orEmpty())
+        db.mediaDao().upsert(
+            MediaEntity(
+                mediaId = mediaId,
+                url = cleanUrl,
+                sha256 = sha,
+                keyHex = if (isGcm) tag("decryption-key") else null,
+                nonceHex = if (isGcm) tag("decryption-nonce") else null,
+                mime = tag("file-type"),
+                size = tag("size")?.toLongOrNull() ?: 0L,
+                name = tag("name"),
+                width = w,
+                height = h
+            )
+        )
+        return mediaId
+    }
+
+    private suspend fun applyGroupMessage(relay: String, event: NostrEvent) {
+        val groupId = event.firstTag("h") ?: return
+        val chatKey = groupChatKey(relay, groupId)
+        if (db.groupDao().getByKey(chatKey) == null) {
+            db.groupDao().upsert(GroupEntity(chatKey = chatKey, relay = relay, groupId = groupId))
+        }
+        ensureProfileExists(event.pubkey)
+        db.groupDao().insertMember(GroupMemberEntity(chatKey, event.pubkey))
+        val count = db.groupDao().getMembers(chatKey).size.coerceAtLeast(1)
+        db.groupDao().updateMemberCount(chatKey, count)
+
+        val selfPub = _selfPubkey.value
+        val isOutgoing = event.pubkey == selfPub
+        val date = event.createdAt.coerceAtMost(NostrEvent.unixNow() + 60)
+        var content = event.content
+        var mediaId: String? = null
+        var msgType = "TEXT"
+        val imeta = event.tags.firstOrNull { it.isNotEmpty() && it[0] == "imeta" }
+        if (imeta != null) {
+            var url: String? = null
+            var mime: String? = null
+            var sha: String? = null
+            var w = 0
+            var h = 0
+            for (i in 1 until imeta.size) {
+                val entry = imeta[i]
+                when {
+                    entry.startsWith("url ") -> url = entry.substring(4).trim()
+                    entry.startsWith("m ") -> mime = entry.substring(2).trim()
+                    entry.startsWith("x ") -> sha = entry.substring(2).trim()
+                    entry.startsWith("dim ") && entry.substring(4).matches(Regex("[0-9]{1,5}x[0-9]{1,5}")) -> {
+                        val parts = entry.substring(4).split('x')
+                        w = parts[0].toIntOrNull() ?: 0
+                        h = parts[1].toIntOrNull() ?: 0
+                    }
+                }
+            }
+            if (url != null && url.startsWith("https://")) {
+                val mId = computeMediaId(url, sha.orEmpty())
+                db.mediaDao().upsert(
+                    MediaEntity(
+                        mediaId = mId,
+                        url = url,
+                        sha256 = sha,
+                        mime = mime,
+                        width = w,
+                        height = h
+                    )
+                )
+                mediaId = mId
+                msgType = if (mime?.startsWith("audio/") == true) "VOICE" else "MEDIA"
+                content = content.replace(url, "").trim()
+            }
+        }
+        val mariagramTypeTag = event.tags.firstOrNull { it.size >= 3 && it[0] == "mariagram_type" }
+        val extraJson = mariagramTypeTag?.get(2)
+        if (mariagramTypeTag != null) {
+            msgType = mariagramTypeTag[1]
+        }
+
+        val replyId = event.firstTag("e")
+        val replyMsg = replyId?.let { db.messageDao().getByEventId(it) }
+        val replySender = replyMsg?.let {
+            db.profileDao().getByPubkey(it.senderPubkey)?.name ?: Bech32.shortNpub(it.senderPubkey)
+        }
+        val dKey = groupDialogKey(chatKey)
+        val group = db.groupDao().getByKey(chatKey)
+        if (group != null && !isOutgoing) {
+            val senderRole = db.groupDao().getMember(chatKey, event.pubkey)?.role ?: GroupRoles.MEMBER
+            val recent = db.messageDao().getRecentBySender(dKey, event.pubkey, date - 60L)
+            when (val verdict = SpamShield.evaluate(group, senderRole, content, recent, date)) {
+                is AntiSpamVerdict.Blocked -> {
+                    if (verdict.autoMute) {
+                        db.groupDao().upsertMember(GroupMemberEntity(chatKey, event.pubkey, role = GroupRoles.MUTED))
+                    }
+                    return
+                }
+                AntiSpamVerdict.Allowed -> Unit
+            }
+        }
+        val autoDel = db.dialogStateDao().getOne(dKey)?.autoDeleteSec ?: 0L
+        val expiresAt = if (autoDel > 0L) NostrEvent.unixNow() + autoDel else 0L
+
+        val inserted = db.messageDao().insertIgnore(
+            MessageEntity(
+                eventId = event.id,
+                dialogKey = dKey,
+                senderPubkey = event.pubkey,
+                isOutgoing = isOutgoing,
+                dateSec = date,
+                text = content,
+                mediaId = mediaId,
+                unread = !isOutgoing,
+                replyToEventId = replyId,
+                replyToText = replyMsg?.text?.ifBlank { "Attachment" }?.take(120),
+                replyToSender = replySender,
+                expiresAtSec = expiresAt,
+                messageType = msgType,
+                extraJson = extraJson
+            )
+        )
+        if (inserted > 0L) {
+            requestProfiles(listOf(event.pubkey))
+        }
+    }
+
+    private suspend fun applyGroupState(relay: String, event: NostrEvent, defaultJoined: Boolean = true) {
+        val groupId = event.firstTag("d") ?: return
+        val chatKey = groupChatKey(relay, groupId)
+        val existing = db.groupDao().getByKey(chatKey)
+            ?: GroupEntity(chatKey = chatKey, relay = relay, groupId = groupId, isJoined = defaultJoined)
+        if (event.kind == 39000) {
+            val gh = event.firstTag("g")
+            val pt = gh?.let { Geohash.decode(it) }
+            val permTag = event.firstTag("mariagram_perm")
+            val permObj = permTag?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val aboutText = event.firstTag("about")?.take(1024) ?: existing.about
+            val isChannelTag = event.tags.any { it.size >= 2 && it[0] == "t" && it[1].equals("channel", ignoreCase = true) }
+            val parsedTags = extractTagsFromEvent(aboutText, event.tags).filter { it != "channel" }
+            val finalTags = if (parsedTags.isNotEmpty()) serializeTags(parsedTags) else existing.tags
+            db.groupDao().upsert(
+                existing.copy(
+                    name = event.firstTag("name")?.take(128) ?: existing.name,
+                    about = aboutText,
+                    picture = event.firstTag("picture") ?: existing.picture,
+                    isChannel = existing.isChannel || isChannelTag || (permObj?.optBoolean("broadcast", false) == true),
+                    geohash = gh ?: existing.geohash,
+                    latitude = pt?.lat ?: existing.latitude,
+                    longitude = pt?.lon ?: existing.longitude,
+                    isBroadcastOnly = permObj?.optBoolean("broadcast", existing.isBroadcastOnly) ?: existing.isBroadcastOnly,
+                    slowModeSec = permObj?.optInt("slow", existing.slowModeSec) ?: existing.slowModeSec,
+                    canSendMedia = permObj?.optBoolean("media", existing.canSendMedia) ?: existing.canSendMedia,
+                    canSendLinks = permObj?.optBoolean("links", existing.canSendLinks) ?: existing.canSendLinks,
+                    canAddMembers = permObj?.optBoolean("add", existing.canAddMembers) ?: existing.canAddMembers,
+                    antiSpamEnabled = permObj?.optBoolean("antispam", existing.antiSpamEnabled) ?: existing.antiSpamEnabled,
+                    tags = finalTags
+                )
+            )
+        } else if (event.kind == 39002) {
+            val prevRoles = db.groupDao().getMemberEntities(chatKey).associate { it.pubkey to it.role }
+            val members = event.tags
+                .filter { it.size >= 2 && it[0] == "p" && it[1].matches(Regex("[0-9a-f]{64}")) }
+                .map { it[1] to (it.getOrNull(2) ?: prevRoles[it[1]] ?: GroupRoles.MEMBER) }
+                .distinctBy { it.first }
+            db.groupDao().clearMembers(chatKey)
+            members.forEach { (pub, role) ->
+                ensureProfileExists(pub)
+                db.groupDao().upsertMember(GroupMemberEntity(chatKey, pub, role = role))
+            }
+            db.groupDao().upsert(existing.copy(memberCount = members.size.coerceAtLeast(1)))
+            requestProfiles(members.map { it.first })
+        }
+    }
+
+    private suspend fun joinGroup(
+        relay: String,
+        groupId: String,
+        title: String? = null,
+        lat: Double? = null,
+        lon: Double? = null,
+        geohash: String? = null,
+        isChannel: Boolean = false,
+        tags: List<String> = emptyList()
+    ): String {
+        val chatKey = groupChatKey(relay, groupId)
+        val existing = db.groupDao().getByKey(chatKey)
+        if (existing == null) {
+            db.groupDao().upsert(
+                GroupEntity(
+                    chatKey = chatKey,
+                    relay = relay,
+                    groupId = groupId,
+                    name = title,
+                    isChannel = isChannel,
+                    isJoined = true,
+                    geohash = geohash,
+                    latitude = lat,
+                    longitude = lon,
+                    tags = serializeTags(tags)
+                )
+            )
+        } else if (!existing.isJoined) {
+            db.groupDao().upsert(existing.copy(isJoined = true))
+        }
+        val sec = secretBytes
+        if (sec != null) {
+            val joinEv = NostrEvent(
+                kind = 9021,
+                createdAt = NostrEvent.unixNow(),
+                tags = listOf(listOf("h", groupId)),
+                content = ""
+            ).sign(sec)
+            if (joinEv != null) {
+                relayPool.publish(joinEv, listOf(relay))
+            }
+        }
+        subscribeGroups()
+        return chatKey
+    }
+
+    private fun parseGroupAddress(query: String): Pair<String, String>? {
+        val trimmed = query.trim()
+        val quote = trimmed.indexOf('\'')
+        if (quote <= 0 || quote == trimmed.length - 1) return null
+        val host = trimmed.substring(0, quote).replaceFirst(Regex("^wss?://"), "")
+        val id = trimmed.substring(quote + 1)
+        if (!host.matches(Regex("(?i)[a-z0-9.-]+(:[0-9]+)?")) || !id.matches(Regex("[a-zA-Z0-9_-]{1,64}"))) {
+            return null
+        }
+        return "wss://${host.lowercase(Locale.US)}" to id
+    }
+
+    private suspend fun resolvePubkey(query: String): String? {
+        val trimmed = query.trim()
+        val hex = Bech32.parsePublicKey(trimmed)
+        if (hex != null) {
+            return if (NostrCrypto.isValidPublicKeyHex(hex)) hex else null
+        }
+        if (trimmed.matches(Regex("(?i)([a-z0-9._-]+@)?[a-z0-9-]+(\\.[a-z0-9-]+)+"))) {
+            return resolveNip05(trimmed.lowercase(Locale.US))
+        }
+        return null
+    }
+
+    private suspend fun resolveNip05(identifier: String): String? {
+        val at = identifier.indexOf('@')
+        val local = if (at >= 0) identifier.substring(0, at) else "_"
+        val domain = if (at >= 0) identifier.substring(at + 1) else identifier
+        val url = "https://$domain/.well-known/nostr.json?name=${URLEncoder.encode(local, "UTF-8")}"
+        val req = Request.Builder().url(url).get().build()
+        return try {
+            okHttp.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string() ?: return null
+                val names = JSONObject(body).optJSONObject("names") ?: return null
+                val pubkey = names.optString(local, "")
+                if (!pubkey.matches(Regex("[0-9a-f]{64}")) || !NostrCrypto.isValidPublicKeyHex(pubkey)) {
+                    return null
+                }
+                val existing = db.profileDao().getByPubkey(pubkey)
+                db.profileDao().upsert(
+                    (existing ?: ProfileEntity(pubkey = pubkey)).copy(nip05 = identifier)
+                )
+                pubkey
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun computeMediaId(url: String, sha256: String): String =
+        Bech32.toHex(NostrCrypto.sha256("$url|$sha256")).take(24)
+}
