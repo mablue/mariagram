@@ -30,15 +30,19 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.PhonelinkLock
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
@@ -55,11 +59,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +87,8 @@ import com.example.avatar.AvatarConfig
 import com.example.avatar.AvatarStudioDialog
 import com.example.avatar.FunnyAvatarCanvas
 import com.example.data.BotAppEntity
+import com.example.data.CollectiveSnapshot
+import com.example.data.MessageEntity
 import com.example.data.ModerationFlagEntity
 import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
@@ -94,6 +103,7 @@ import com.example.ui.components.TagPillRow
 import com.example.ui.components.TelegramSettingsIcon
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalTelegramColors
+import com.example.ui.theme.LocaleHelper
 import com.example.ui.theme.TgAmberConnecting
 import com.example.ui.theme.TgBlue
 import com.example.ui.theme.TgBlueDeep
@@ -112,7 +122,8 @@ fun ContactsTab(
     onAddContactByAddress: () -> Unit,
     onToggleContact: (String) -> Unit,
     onHideSearchResult: (String, String, String) -> Unit,
-    onReportTarget: (String, String, String, String, String, Boolean) -> Unit
+    onReportTarget: (String, String, String, String, String, Boolean) -> Unit,
+    onToggleProfileLike: (String) -> Unit = {}
 ) {
     val tg = LocalTelegramColors.current
     var reportRequest by remember { mutableStateOf<ReportRequest?>(null) }
@@ -234,6 +245,7 @@ fun ContactsTab(
                     isReported = flag?.isReported == true,
                     onClick = { onOpenDm(profile.pubkey) },
                     onToggle = { onToggleContact(profile.pubkey) },
+                    onLike = { onToggleProfileLike(profile.pubkey) },
                     onHide = {
                         onHideSearchResult(NostrRepository.userFlagKey(profile.pubkey), "USER", displayName)
                     },
@@ -274,6 +286,7 @@ fun ContactsTab(
                         isReported = flag?.isReported == true,
                         onClick = { onOpenDm(profile.pubkey) },
                         onToggle = { onToggleContact(profile.pubkey) },
+                        onLike = { onToggleProfileLike(profile.pubkey) },
                         onHide = {
                             onHideSearchResult(NostrRepository.userFlagKey(profile.pubkey), "USER", displayName)
                         },
@@ -310,6 +323,7 @@ private fun TelegramContactRow(
     isReported: Boolean,
     onClick: () -> Unit,
     onToggle: () -> Unit,
+    onLike: () -> Unit,
     onHide: () -> Unit,
     onReport: () -> Unit
 ) {
@@ -365,6 +379,30 @@ private fun TelegramContactRow(
                 if (tags.isNotEmpty()) {
                     Spacer(Modifier.height(4.dp))
                     TagPillRow(tags = tags)
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onLike)
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    imageVector = if (profile.isLikedByMe) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = stringResource(R.string.action_like),
+                    tint = if (profile.isLikedByMe) TgRoseError else tg.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                if (profile.likeCount > 0) {
+                    Text(
+                        text = profile.likeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (profile.isLikedByMe) TgRoseError else tg.textSecondary,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
             IconButton(onClick = onToggle) {
@@ -583,9 +621,18 @@ fun SettingsTab(
     dmSpamShield: Boolean,
     darkTheme: Boolean,
     hasPasscode: Boolean,
+    appLanguage: String = LocaleHelper.LANG_SYSTEM,
+    quarantinedMessages: List<MessageEntity> = emptyList(),
+    collectiveSnapshot: CollectiveSnapshot = CollectiveSnapshot(),
+    allProfiles: Map<String, ProfileEntity> = emptyMap(),
     onToggleTheme: () -> Unit,
     onToggleHideReportedContent: (Boolean) -> Unit,
     onToggleDmSpamShield: (Boolean) -> Unit,
+    onSetAppLanguage: (String) -> Unit = {},
+    onRestoreQuarantined: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteQuarantined: (String) -> Unit = {},
+    onVoteReport: (String, String, String) -> Unit = { _, _, _ -> },
+    onVoteReporter: (String, String, String) -> Unit = { _, _, _ -> },
     onUnhideFlag: (String) -> Unit,
     onOpenSavedMessages: () -> Unit,
     onOpenRelaysTab: () -> Unit,
@@ -595,8 +642,11 @@ fun SettingsTab(
     onUpdateProfile: (String, String, String) -> Unit,
     onUpdateAvatar: (AvatarConfig) -> Unit,
     onCreateBot: (String, String, String, String, String, List<Pair<String, String>>) -> Unit,
+    onEditBot: (String, String, String, String, String, String, List<Pair<String, String>>) -> Unit = { _, _, _, _, _, _, _ -> },
+    onLikeBot: (String) -> Unit = {},
     onDeleteBot: (String) -> Unit,
     onUpdateBotHighScore: (String, Int) -> Unit,
+    onReportTarget: (String, String, String, String, String, Boolean) -> Unit = { _, _, _, _, _, _ -> },
     onSetPasscode: (String?) -> Unit,
     onLogout: () -> Unit,
     onForgetEverythingAndVanish: () -> Unit
@@ -612,6 +662,9 @@ fun SettingsTab(
     var showBotStudio by remember { mutableStateOf(false) }
     var showPasscodeDialog by remember { mutableStateOf(false) }
     var showModerationManager by remember { mutableStateOf(false) }
+    var showCollectiveSafety by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
+    var botReportRequest by remember { mutableStateOf<ReportRequest?>(null) }
     var revealedNsec by remember { mutableStateOf<String?>(null) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
@@ -865,6 +918,28 @@ fun SettingsTab(
                             colors = SwitchDefaults.colors(checkedTrackColor = tg.accent)
                         )
                     }
+                    HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
+                    val langLabel = when (appLanguage) {
+                        LocaleHelper.LANG_ENGLISH -> stringResource(R.string.language_english)
+                        LocaleHelper.LANG_PERSIAN -> stringResource(R.string.language_persian)
+                        LocaleHelper.LANG_ARABIC -> stringResource(R.string.language_arabic)
+                        else -> stringResource(R.string.language_system)
+                    }
+                    TelegramSettingsRow(
+                        icon = Icons.Filled.Language,
+                        iconBg = Color(0xFF00ACC1),
+                        title = stringResource(R.string.language_title),
+                        subtitle = langLabel,
+                        onClick = { showLanguageDialog = true }
+                    )
+                    HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
+                    TelegramSettingsRow(
+                        icon = Icons.Filled.Security,
+                        iconBg = TgOnlineGreen,
+                        title = stringResource(R.string.collective_safety_title),
+                        subtitle = "${quarantinedMessages.size} quarantined • ${collectiveSnapshot.rankedTargets.size} peer reports • ${collectiveSnapshot.rankedReporters.size} reporters",
+                        onClick = { showCollectiveSafety = true }
+                    )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
                         icon = Icons.Filled.VisibilityOff,
@@ -1140,9 +1215,91 @@ fun SettingsTab(
             canShareToActiveChat = false,
             onDismiss = { showBotStudio = false },
             onCreateBot = onCreateBot,
+            onEditBot = onEditBot,
+            onLikeBot = onLikeBot,
+            onReportBot = { bot ->
+                botReportRequest = ReportRequest(
+                    targetKey = NostrRepository.botFlagKey(bot.botId),
+                    targetType = "BOT",
+                    displayName = bot.name,
+                    pubkeyOrEventId = bot.botPubkey.ifBlank { bot.botId }
+                )
+            },
             onDeleteBot = onDeleteBot,
             onUpdateHighScore = onUpdateBotHighScore,
             onShareToChat = null
+        )
+    }
+
+    botReportRequest?.let { req ->
+        ReportContentDialog(
+            request = req,
+            hideReportedDefault = hideReportedContent,
+            onDismiss = { botReportRequest = null },
+            onSubmitReport = { reason, alsoHide ->
+                onReportTarget(req.targetKey, req.targetType, req.displayName, req.pubkeyOrEventId, reason, alsoHide)
+                botReportRequest = null
+            }
+        )
+    }
+
+    if (showCollectiveSafety) {
+        CollectiveSafetySheet(
+            quarantinedMessages = quarantinedMessages,
+            collectiveSnapshot = collectiveSnapshot,
+            allProfiles = allProfiles,
+            filterDialogKey = null,
+            initialTab = if (quarantinedMessages.isNotEmpty()) 0 else 1,
+            onDismiss = { showCollectiveSafety = false },
+            onRestoreMessage = onRestoreQuarantined,
+            onDeleteQuarantined = onDeleteQuarantined,
+            onVoteReport = onVoteReport,
+            onVoteReporter = onVoteReporter
+        )
+    }
+
+    if (showLanguageDialog) {
+        val options = listOf(
+            LocaleHelper.LANG_SYSTEM to stringResource(R.string.language_system),
+            LocaleHelper.LANG_ENGLISH to stringResource(R.string.language_english),
+            LocaleHelper.LANG_PERSIAN to stringResource(R.string.language_persian),
+            LocaleHelper.LANG_ARABIC to stringResource(R.string.language_arabic)
+        )
+        AlertDialog(
+            onDismissRequest = { showLanguageDialog = false },
+            title = { Text(stringResource(R.string.language_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    options.forEach { (code, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onSetAppLanguage(code)
+                                    showLanguageDialog = false
+                                }
+                                .padding(vertical = 6.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = appLanguage == code,
+                                onClick = {
+                                    onSetAppLanguage(code)
+                                    showLanguageDialog = false
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(label, style = MaterialTheme.typography.bodyLarge, color = tg.textPrimary)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguageDialog = false }) {
+                    Text(stringResource(R.string.action_close))
+                }
+            }
         )
     }
 

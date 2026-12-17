@@ -25,11 +25,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.EnhancedEncryption
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -129,6 +132,9 @@ fun ChatInfoSheet(
     onOpenGroupGovernance: () -> Unit,
     onOpenSearch: () -> Unit,
     onToggleContact: (String) -> Unit,
+    onToggleLike: () -> Unit = {},
+    onLeaveGroup: () -> Unit = {},
+    onDeleteGroup: () -> Unit = {},
     onCopyAddress: (String) -> Unit,
     onReportTarget: (String, String, String, String, String, Boolean) -> Unit
 ) {
@@ -263,6 +269,16 @@ fun ChatInfoSheet(
                             },
                             modifier = Modifier.weight(1f)
                         )
+                        if (!isSavedMessages) {
+                            val liked = if (isGroup) group?.isLikedByMe == true else peerProfile?.isLikedByMe == true
+                            val likeCnt = if (isGroup) (group?.likeCount ?: 0) else (peerProfile?.likeCount ?: 0)
+                            InfoQuickTile(
+                                icon = if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                label = if (likeCnt > 0) "❤️ $likeCnt" else "Like",
+                                onClick = onToggleLike,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         if (!isGroup && !isSavedMessages && peerPubkey != null) {
                             val isContact = peerProfile?.isContact == true
                             InfoQuickTile(
@@ -436,6 +452,38 @@ fun ChatInfoSheet(
                                 }
                             )
                         }
+                        if (isGroup && group != null) {
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    onDismiss()
+                                    onLeaveGroup()
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TgRoseError),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (group.isChannel) "Leave Channel" else "Leave Group")
+                            }
+                            if (group.ownerPubkey == selfPubkey) {
+                                Spacer(Modifier.height(6.dp))
+                                Button(
+                                    onClick = {
+                                        onDismiss()
+                                        onDeleteGroup()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = TgRoseError, contentColor = Color.White),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (group.isChannel) "Delete Channel" else "Delete Group")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -475,8 +523,9 @@ fun ChatInfoSheet(
                             ) {
                                 items(groupMembers, key = { it }) { pub ->
                                     val prof = allProfiles[pub]
+                                    val memberEntity = groupMemberEntities.firstOrNull { it.pubkey == pub }
                                     val memberName = prof?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(pub)
-                                    val role = roleByPubkey[pub] ?: if (group?.ownerPubkey == pub) GroupRoles.OWNER else GroupRoles.MEMBER
+                                    val role = memberEntity?.role ?: if (group?.ownerPubkey == pub) GroupRoles.OWNER else GroupRoles.MEMBER
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -497,8 +546,13 @@ fun ChatInfoSheet(
                                                 Text(memberName, style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
                                                 RoleBadge(role = role)
                                             }
+                                            val sub = buildString {
+                                                val titleBadge = memberEntity?.customTitle.orEmpty()
+                                                if (titleBadge.isNotBlank()) append("$titleBadge • ")
+                                                append(prof?.nip05 ?: Bech32.shortNpub(pub))
+                                            }
                                             Text(
-                                                prof?.nip05 ?: Bech32.shortNpub(pub),
+                                                sub,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = tg.textSecondary
                                             )

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,15 +21,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -36,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -43,6 +48,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,10 +60,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.GroupEntity
 import com.example.data.GroupMemberEntity
 import com.example.data.GroupRoles
@@ -89,20 +97,36 @@ fun GroupGovernanceSheet(
         canAddMembers: Boolean,
         antiSpamEnabled: Boolean,
         blockedWords: String,
-        tags: String
+        tags: String,
+        isChannel: Boolean
     ) -> Unit,
-    onSetMemberRole: (pubkey: String, role: String) -> Unit,
-    onRemoveMember: (pubkey: String) -> Unit
+    onUpdateMemberPermissionsAndRole: (
+        pubkey: String,
+        role: String,
+        customTitle: String,
+        permissionsJson: String,
+        mutedUntilSec: Long
+    ) -> Unit,
+    onInviteMember: (queryOrPubkey: String, role: String) -> Unit,
+    onTransferOwnership: (pubkey: String) -> Unit,
+    onRemoveMember: (pubkey: String) -> Unit,
+    onLeaveGroup: () -> Unit,
+    onDeleteGroup: () -> Unit
 ) {
     val tg = LocalTelegramColors.current
     val selfMember = memberEntities.firstOrNull { it.pubkey == selfPubkey }
     val selfRole = selfMember?.role ?: if (group.ownerPubkey == selfPubkey) GroupRoles.OWNER else GroupRoles.MEMBER
+    val isOwner = selfRole == GroupRoles.OWNER
+    val canChangeInfo = isOwner || GroupRoles.hasAdminPermission(selfMember) { it.canChangeInfo }
+    val canInvite = isOwner || GroupRoles.hasAdminPermission(selfMember) { it.canInviteUsers } || group.canAddMembers
+    val canPromoteAdmins = isOwner || GroupRoles.hasAdminPermission(selfMember) { it.canPromoteAdmins }
     val isStaff = GroupRoles.isPrivileged(selfRole)
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var name by remember(group.chatKey, group.name) { mutableStateOf(group.name.orEmpty()) }
     var about by remember(group.chatKey, group.about) { mutableStateOf(group.about.orEmpty()) }
     var tags by remember(group.chatKey, group.tags) { mutableStateOf(group.tags) }
+    var isChannel by remember(group.chatKey, group.isChannel) { mutableStateOf(group.isChannel) }
     var isBroadcastOnly by remember(group.chatKey, group.isBroadcastOnly) { mutableStateOf(group.isBroadcastOnly) }
     var slowModeSec by remember(group.chatKey, group.slowModeSec) { mutableIntStateOf(group.slowModeSec) }
     var canSendMedia by remember(group.chatKey, group.canSendMedia) { mutableStateOf(group.canSendMedia) }
@@ -110,6 +134,11 @@ fun GroupGovernanceSheet(
     var canAddMembers by remember(group.chatKey, group.canAddMembers) { mutableStateOf(group.canAddMembers) }
     var antiSpamEnabled by remember(group.chatKey, group.antiSpamEnabled) { mutableStateOf(group.antiSpamEnabled) }
     var blockedWords by remember(group.chatKey, group.blockedWords) { mutableStateOf(group.blockedWords) }
+
+    var editingMember by remember { mutableStateOf<GroupMemberEntity?>(null) }
+    var showInviteDialog by remember { mutableStateOf(false) }
+    var confirmLeave by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     val sortedMembers = remember(memberEntities) {
         memberEntities.sortedWith(
@@ -130,7 +159,7 @@ fun GroupGovernanceSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .heightIn(max = 660.dp)
+                .heightIn(max = 680.dp)
         ) {
             Surface(color = tg.windowBg, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
@@ -147,13 +176,14 @@ fun GroupGovernanceSheet(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (group.isChannel) "Channel Management" else "Group Permissions & Anti-Spam",
+                                text = if (group.isChannel) stringResource(R.string.channel_management_title) else stringResource(R.string.group_management_title),
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = tg.textPrimary
                             )
                             Text(
-                                text = "Your role: ${GroupRoles.label(selfRole)}",
+                                text = "Role: ${GroupRoles.label(selfRole)}" +
+                                    (selfMember?.customTitle?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = tg.accent
                             )
@@ -211,28 +241,38 @@ fun GroupGovernanceSheet(
                                 Text("IDENTITY", style = MaterialTheme.typography.labelMedium, color = tg.accent, fontWeight = FontWeight.SemiBold)
                                 OutlinedTextField(
                                     value = name,
-                                    onValueChange = { if (isStaff) name = it },
-                                    enabled = isStaff,
-                                    label = { Text(if (group.isChannel) "Channel name" else "Group name") },
+                                    onValueChange = { if (canChangeInfo) name = it },
+                                    enabled = canChangeInfo,
+                                    label = { Text(if (isChannel) "Channel name" else "Group name") },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
                                     value = about,
-                                    onValueChange = { if (isStaff) about = it },
-                                    enabled = isStaff,
+                                    onValueChange = { if (canChangeInfo) about = it },
+                                    enabled = canChangeInfo,
                                     label = { Text("Description / Rules") },
                                     maxLines = 3,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
                                     value = tags,
-                                    onValueChange = { if (isStaff) tags = it },
-                                    enabled = isStaff,
+                                    onValueChange = { if (canChangeInfo) tags = it },
+                                    enabled = canChangeInfo,
                                     label = { Text("Discovery #tags") },
                                     placeholder = { Text("#nostr, #community, #tech") },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
+                                )
+                                PermissionToggleRow(
+                                    title = stringResource(R.string.channel_mode_toggle),
+                                    subtitle = stringResource(R.string.channel_mode_subtitle),
+                                    checked = isChannel,
+                                    enabled = canChangeInfo,
+                                    onCheckedChange = {
+                                        isChannel = it
+                                        if (it) isBroadcastOnly = true
+                                    }
                                 )
                             }
                         }
@@ -249,7 +289,7 @@ fun GroupGovernanceSheet(
                                     title = "Broadcast-Only Mode",
                                     subtitle = "Only Owners, Admins & Mods can post",
                                     checked = isBroadcastOnly,
-                                    enabled = isStaff,
+                                    enabled = canChangeInfo,
                                     onCheckedChange = { isBroadcastOnly = it }
                                 )
                                 HorizontalDivider(color = tg.divider)
@@ -257,7 +297,7 @@ fun GroupGovernanceSheet(
                                     title = "Allow Media Attachments",
                                     subtitle = "Photos, files & voice notes",
                                     checked = canSendMedia,
-                                    enabled = isStaff,
+                                    enabled = canChangeInfo,
                                     onCheckedChange = { canSendMedia = it }
                                 )
                                 HorizontalDivider(color = tg.divider)
@@ -265,7 +305,7 @@ fun GroupGovernanceSheet(
                                     title = "Allow Links & URLs",
                                     subtitle = "Block external links when off",
                                     checked = canSendLinks,
-                                    enabled = isStaff,
+                                    enabled = canChangeInfo,
                                     onCheckedChange = { canSendLinks = it }
                                 )
                                 HorizontalDivider(color = tg.divider)
@@ -273,7 +313,7 @@ fun GroupGovernanceSheet(
                                     title = "Allow Inviting Members",
                                     subtitle = "Regular members can share & add peers",
                                     checked = canAddMembers,
-                                    enabled = isStaff,
+                                    enabled = canChangeInfo,
                                     onCheckedChange = { canAddMembers = it }
                                 )
                             }
@@ -295,8 +335,8 @@ fun GroupGovernanceSheet(
                                     listOf(0 to "Off", 10 to "10s", 30 to "30s", 60 to "1m", 300 to "5m").forEach { (sec, label) ->
                                         FilterChip(
                                             selected = slowModeSec == sec,
-                                            onClick = { if (isStaff) slowModeSec = sec },
-                                            enabled = isStaff,
+                                            onClick = { if (canChangeInfo) slowModeSec = sec },
+                                            enabled = canChangeInfo,
                                             label = { Text(label) }
                                         )
                                     }
@@ -306,13 +346,13 @@ fun GroupGovernanceSheet(
                                     title = "Auto Flood & Duplicate Shield",
                                     subtitle = "Auto-mute burst spammers & duplicate messages",
                                     checked = antiSpamEnabled,
-                                    enabled = isStaff,
+                                    enabled = canChangeInfo,
                                     onCheckedChange = { antiSpamEnabled = it }
                                 )
                                 OutlinedTextField(
                                     value = blockedWords,
-                                    onValueChange = { if (isStaff) blockedWords = it },
-                                    enabled = isStaff,
+                                    onValueChange = { if (canChangeInfo) blockedWords = it },
+                                    enabled = canChangeInfo,
                                     label = { Text("Blocked keywords (comma-separated)") },
                                     placeholder = { Text("airdrop, scam, promo") },
                                     singleLine = true,
@@ -322,21 +362,14 @@ fun GroupGovernanceSheet(
                         }
                     }
 
-                    if (isStaff) {
+                    if (canChangeInfo) {
                         item {
                             Button(
                                 onClick = {
                                     onSaveSettings(
-                                        name,
-                                        about,
-                                        isBroadcastOnly,
-                                        slowModeSec,
-                                        canSendMedia,
-                                        canSendLinks,
-                                        canAddMembers,
-                                        antiSpamEnabled,
-                                        blockedWords,
-                                        tags
+                                        name, about, isBroadcastOnly, slowModeSec,
+                                        canSendMedia, canSendLinks, canAddMembers,
+                                        antiSpamEnabled, blockedWords, tags, isChannel
                                     )
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
@@ -350,21 +383,69 @@ fun GroupGovernanceSheet(
                             }
                         }
                     }
+
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { confirmLeave = true },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TgRoseError),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (group.isChannel) stringResource(R.string.leave_channel) else stringResource(R.string.leave_group))
+                            }
+                            if (isOwner) {
+                                Button(
+                                    onClick = { confirmDelete = true },
+                                    colors = ButtonDefaults.buttonColors(containerColor = TgRoseError, contentColor = Color.White),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Filled.DeleteForever, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (group.isChannel) stringResource(R.string.delete_channel) else stringResource(R.string.delete_group))
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 8.dp)
                 ) {
+                    if (canInvite) {
+                        item(key = "invite_member_row") {
+                            Button(
+                                onClick = { showInviteDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("invite_member_button")
+                            ) {
+                                Icon(Icons.Filled.PersonAdd, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(stringResource(R.string.invite_member), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
                     items(sortedMembers, key = { it.pubkey }) { member ->
                         val prof = allProfiles[member.pubkey]
                         val displayName = prof?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(member.pubkey)
                         val canMod = member.pubkey != selfPubkey && GroupRoles.canModerate(selfRole, member.role)
-                        var menuOpen by remember { mutableStateOf(false) }
+                        val nowSec = System.currentTimeMillis() / 1000L
 
                         Surface(
                             color = tg.cardBg,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = canMod) { editingMember = member }
                         ) {
                             Column {
                                 Row(
@@ -394,66 +475,25 @@ fun GroupGovernanceSheet(
                                             )
                                             RoleBadge(role = member.role)
                                         }
+                                        val sub = buildString {
+                                            if (member.customTitle.isNotBlank()) append("${member.customTitle} • ")
+                                            if (member.role == GroupRoles.MUTED && member.mutedUntilSec > nowSec) {
+                                                val mins = ((member.mutedUntilSec - nowSec) / 60L).coerceAtLeast(1L)
+                                                append("Muted ${mins}m • ")
+                                            }
+                                            append(prof?.nip05 ?: Bech32.shortNpub(member.pubkey))
+                                        }
                                         Text(
-                                            text = prof?.nip05 ?: Bech32.shortNpub(member.pubkey),
+                                            text = sub,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = tg.textSecondary
+                                            color = tg.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     if (canMod) {
-                                        Box {
-                                            IconButton(onClick = { menuOpen = true }) {
-                                                Icon(Icons.Filled.MoreVert, contentDescription = "Manage member role", tint = tg.textSecondary)
-                                            }
-                                            DropdownMenu(
-                                                expanded = menuOpen,
-                                                onDismissRequest = { menuOpen = false }
-                                            ) {
-                                                if (selfRole == GroupRoles.OWNER) {
-                                                    DropdownMenuItem(
-                                                        text = { Text("Promote to Admin") },
-                                                        onClick = {
-                                                            menuOpen = false
-                                                            onSetMemberRole(member.pubkey, GroupRoles.ADMIN)
-                                                        }
-                                                    )
-                                                }
-                                                DropdownMenuItem(
-                                                    text = { Text("Set as Moderator") },
-                                                    onClick = {
-                                                        menuOpen = false
-                                                        onSetMemberRole(member.pubkey, GroupRoles.MOD)
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("Set as Member") },
-                                                    onClick = {
-                                                        menuOpen = false
-                                                        onSetMemberRole(member.pubkey, GroupRoles.MEMBER)
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("Mute Member", color = TgAmberConnecting) },
-                                                    onClick = {
-                                                        menuOpen = false
-                                                        onSetMemberRole(member.pubkey, GroupRoles.MUTED)
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("Ban Member", color = TgRoseError) },
-                                                    onClick = {
-                                                        menuOpen = false
-                                                        onSetMemberRole(member.pubkey, GroupRoles.BANNED)
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("Kick / Remove", color = TgRoseError) },
-                                                    onClick = {
-                                                        menuOpen = false
-                                                        onRemoveMember(member.pubkey)
-                                                    }
-                                                )
-                                            }
+                                        IconButton(onClick = { editingMember = member }) {
+                                            Icon(Icons.Filled.Tune, contentDescription = "Configure member permissions", tint = tg.accent)
                                         }
                                     }
                                 }
@@ -464,6 +504,85 @@ fun GroupGovernanceSheet(
                 }
             }
         }
+    }
+
+    editingMember?.let { target ->
+        val prof = allProfiles[target.pubkey]
+        val displayName = prof?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(target.pubkey)
+        MemberPermissionsDialog(
+            member = target,
+            displayName = displayName,
+            selfRole = selfRole,
+            canPromoteAdmins = canPromoteAdmins,
+            onDismiss = { editingMember = null },
+            onSavePermissions = { role, customTitle, permsJson, mutedUntil ->
+                onUpdateMemberPermissionsAndRole(target.pubkey, role, customTitle, permsJson, mutedUntil)
+                editingMember = null
+            },
+            onTransferOwnership = {
+                onTransferOwnership(target.pubkey)
+                editingMember = null
+            },
+            onRemoveMember = {
+                onRemoveMember(target.pubkey)
+                editingMember = null
+            }
+        )
+    }
+
+    if (showInviteDialog) {
+        InviteMemberDialog(
+            contacts = allProfiles.values.filter { it.isContact && it.pubkey != selfPubkey },
+            existingMemberPubkeys = memberEntities.map { it.pubkey }.toSet(),
+            canAssignStaffRoles = isOwner || isStaff,
+            onDismiss = { showInviteDialog = false },
+            onInvite = { q, r ->
+                onInviteMember(q, r)
+                showInviteDialog = false
+            }
+        )
+    }
+
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text(if (group.isChannel) stringResource(R.string.leave_channel) else stringResource(R.string.leave_group)) },
+            text = { Text("Leave \"${group.name ?: group.groupId}\" and remove it from your active list?") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TgRoseError, contentColor = Color.White),
+                    onClick = {
+                        confirmLeave = false
+                        onLeaveGroup()
+                        onDismiss()
+                    }
+                ) {
+                    Text("Leave")
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text(stringResource(R.string.action_cancel)) } }
+        )
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(if (group.isChannel) stringResource(R.string.delete_channel) else stringResource(R.string.delete_group)) },
+            text = { Text("Permanently delete \"${group.name ?: group.groupId}\" for all members on the relay (NIP-29 kind 9008)?") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TgRoseError, contentColor = Color.White),
+                    onClick = {
+                        confirmDelete = false
+                        onDeleteGroup()
+                        onDismiss()
+                    }
+                ) {
+                    Text(stringResource(R.string.action_delete))
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.action_cancel)) } }
+        )
     }
 }
 

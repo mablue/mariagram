@@ -82,7 +82,11 @@ fun TelegramStoriesRow(
     stories: List<StoryEntity>,
     profilesByPubkey: Map<String, ProfileEntity>,
     onPublishStory: (String) -> Unit,
-    onMarkViewed: (String) -> Unit
+    onMarkViewed: (String) -> Unit,
+    onEditStory: (String, String) -> Unit = { _, _ -> },
+    onDeleteStory: (String) -> Unit = {},
+    onLikeStory: (String) -> Unit = {},
+    onReportStory: (StoryEntity) -> Unit = {}
 ) {
     val tg = LocalTelegramColors.current
     var showAddStory by remember { mutableStateOf(false) }
@@ -231,6 +235,13 @@ fun TelegramStoriesRow(
                 pubkey = pub,
                 isSelf = pub == selfPubkey,
                 onMarkViewed = onMarkViewed,
+                onEditStory = onEditStory,
+                onDeleteStory = onDeleteStory,
+                onLikeStory = onLikeStory,
+                onReportStory = { st ->
+                    viewingGroupPubkey = null
+                    onReportStory(st)
+                },
                 onAddAnother = {
                     viewingGroupPubkey = null
                     showAddStory = true
@@ -245,16 +256,18 @@ fun TelegramStoriesRow(
 
 @Composable
 fun AddStoryDialog(
+    initialText: String = "",
+    isEdit: Boolean = false,
     onDismiss: () -> Unit,
     onPublish: (String) -> Unit
 ) {
-    var storyText by remember { mutableStateOf("") }
+    var storyText by remember(initialText) { mutableStateOf(initialText) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = TgBlue)
-                Text("Post Telegram Story")
+                Text(if (isEdit) "Edit Story" else "Post Telegram Story")
             }
         },
         text = {
@@ -278,7 +291,7 @@ fun AddStoryDialog(
                 onClick = { onPublish(storyText) },
                 enabled = storyText.isNotBlank()
             ) {
-                Text("Publish Story")
+                Text(if (isEdit) "Save" else "Publish Story")
             }
         },
         dismissButton = {
@@ -294,11 +307,17 @@ private fun StoryViewerDialog(
     pubkey: String,
     isSelf: Boolean,
     onMarkViewed: (String) -> Unit,
+    onEditStory: (String, String) -> Unit,
+    onDeleteStory: (String) -> Unit,
+    onLikeStory: (String) -> Unit,
+    onReportStory: (StoryEntity) -> Unit,
     onAddAnother: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var index by remember(pubkey) { mutableIntStateOf(0) }
-    val current = stories.getOrNull(index.coerceIn(0, (stories.size - 1).coerceAtLeast(0)))
+    val safeIndex = index.coerceIn(0, (stories.size - 1).coerceAtLeast(0))
+    val current = stories.getOrNull(safeIndex)
+    var editingStory by remember { mutableStateOf<StoryEntity?>(null) }
 
     LaunchedEffect(current?.eventId) {
         current?.let { onMarkViewed(it.eventId) }
@@ -318,7 +337,7 @@ private fun StoryViewerDialog(
                 .fillMaxSize()
                 .background(Brush.verticalGradient(gradColors))
                 .clickable {
-                    if (index + 1 < stories.size) index++ else onDismiss()
+                    if (safeIndex + 1 < stories.size) index = safeIndex + 1 else onDismiss()
                 }
         ) {
             Column(
@@ -334,7 +353,7 @@ private fun StoryViewerDialog(
                 ) {
                     stories.forEachIndexed { idx, _ ->
                         LinearProgressIndicator(
-                            progress = { if (idx <= index) 1f else 0f },
+                            progress = { if (idx <= safeIndex) 1f else 0f },
                             color = Color.White,
                             trackColor = Color.White.copy(alpha = 0.28f),
                             modifier = Modifier
@@ -369,7 +388,7 @@ private fun StoryViewerDialog(
                             val timeText = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
                                 .format(Date(it.createdAt * 1000L))
                             Text(
-                                text = timeText,
+                                text = if (it.isEdited) "$timeText • edited" else timeText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.78f)
                             )
@@ -406,8 +425,58 @@ private fun StoryViewerDialog(
                     }
                 }
 
+                current?.let { st ->
+                    Surface(
+                        onClick = {},
+                        color = Color.Black.copy(alpha = 0.35f),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = { onLikeStory(st.eventId) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    text = if (st.isLikedByMe) "❤️ ${st.likeCount}" else "🤍 ${st.likeCount}",
+                                    color = if (st.isLikedByMe) Color(0xFFFF6B8B) else Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (isSelf) {
+                                TextButton(
+                                    onClick = { editingStory = st },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("✏️ Edit", color = Color.White)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        onDeleteStory(st.eventId)
+                                        if (stories.size <= 1) onDismiss() else index = 0
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("🗑️ Delete", color = Color(0xFFFF8A80))
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = { onReportStory(st) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("🚩 Report", color = Color(0xFFFF8A80))
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Text(
-                    text = if (index + 1 < stories.size) "Tap anywhere for next (${index + 1}/${stories.size})" else "Tap anywhere to close",
+                    text = if (safeIndex + 1 < stories.size) "Tap anywhere for next (${safeIndex + 1}/${stories.size})" else "Tap anywhere to close",
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White.copy(alpha = 0.72f),
                     textAlign = TextAlign.Center,
@@ -415,6 +484,18 @@ private fun StoryViewerDialog(
                 )
             }
         }
+    }
+
+    editingStory?.let { target ->
+        AddStoryDialog(
+            initialText = target.text,
+            isEdit = true,
+            onDismiss = { editingStory = null },
+            onPublish = { updated ->
+                onEditStory(target.eventId, updated)
+                editingStory = null
+            }
+        )
     }
 }
 

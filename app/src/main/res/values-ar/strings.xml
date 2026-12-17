@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">مارياغرام</string>
+    <string name="login_title">مارياغرام</string>
+    <string name="login_subtitle">تطبيق مراسلة لامركزي مشفر يعتمد على Nostr مع محادثات خاصة وخريطة عالمية وصور رمزية.</string>
+    <string name="login_secret_label">المفتاح السري</string>
+    <string name="login_secret_hint">nsec1… أو 64 حرفاً</string>
+    <string name="login_name_label">الاسم المعروض</string>
+    <string name="login_name_hint">كيف يراك الآخرون</string>
+    <string name="login_continue">بدء المراسلة</string>
+    <string name="login_error_invalid_key">المفتاح غير صالح.</string>
+    <string name="login_error_missing_name">اختر اسماً لهويتك الجديدة.</string>
+    <string name="login_error_long_name">الحد الأقصى للاسم 64 حرفاً.</string>
+    <string name="login_error_keystore">تعذر حفظ المفتاح بأمان. حاول مرة أخرى.</string>
+
+    <string name="nav_chats">المحادثات</string>
+    <string name="nav_map">الخريطة</string>
+    <string name="nav_contacts">جهات الاتصال</string>
+    <string name="nav_relays">المرحلات</string>
+    <string name="nav_settings">الإعدادات</string>
+
+    <string name="folder_all">الكل</string>
+    <string name="folder_unread">غير مقروء</string>
+    <string name="folder_personal">شخصي</string>
+    <string name="folder_groups">المجموعات</string>
+    <string name="folder_channels">القنوات</string>
+
+    <string name="chats_empty_title">لا توجد محادثات بعد</string>
+    <string name="chats_empty_subtitle">ابدأ محادثة مشفرة أو استكشف الخريطة العالمية أو أنشئ مجموعة.</string>
+    <string name="new_chat">رسالة جديدة</string>
+    <string name="new_group">مجموعة جديدة</string>
+    <string name="new_channel">قناة جديدة</string>
+    <string name="saved_messages">الرسائل المحفوظة</string>
+    <string name="archived_chats">المحادثات المؤرشفة</string>
+    <string name="search_hint">ابحث عن محادثة أو npub1… أو user@domain</string>
+    <string name="relays_connected_fmt">%1$d / %2$d مرحلات متصلة</string>
+    <string name="type_message_hint">رسالة</string>
+    <string name="send">إرسال</string>
+    <string name="attach_photo">المعرض</string>
+    <string name="attach_file">ملف</string>
+    <string name="add_contact">إضافة جهة اتصال</string>
+    <string name="remove_contact">إزالة جهة الاتصال</string>
+    <string name="copy_npub">نسخ npub</string>
+    <string name="export_nsec">المفتاح السري (nsec)</string>
+    <string name="log_out">تسجيل الخروج</string>
+
+    <!-- Language & Localization -->
+    <string name="language_title">اللغة</string>
+    <string name="language_system">لغة النظام الافتراضية</string>
+    <string name="language_english">English</string>
+    <string name="language_persian">فارسی</string>
+    <string name="language_arabic">العربية</string>
+
+    <!-- Collective Intelligence & Quarantine -->
+    <string name="collective_safety_title">الذكاء الجمعي والحجر الصحي</string>
+    <string name="collective_safety_subtitle">فحص الرسائل المشتبه بها واستعادتها ومراجعة المبلّغين</string>
+    <string name="tab_quarantine">الحجر (%1$d)</string>
+    <string name="tab_collective_shield">الدرع الجمعي (%1$d)</string>
+    <string name="tab_reporter_audit">تدقيق المبلّغين (%1$d)</string>
+    <string name="quarantine_empty">لا توجد رسائل احتيالية أو مزعجة في الحجر الصحي.</string>
+    <string name="collective_empty">لا توجد بلاغات شبكة حتى الآن.</string>
+    <string name="reporters_empty">لا يوجد نشاط مبلّغين مسجل حتى الآن.</string>
+    <string name="btn_not_spam_restore">ليست سبام / استعادة</string>
+    <string name="btn_restore_trust">استعادة والوثوق بالمرسل</string>
+    <string name="btn_delete">حذف</string>
+    <string name="btn_confirm_report">تأكيد السبام</string>
+    <string name="btn_dispute_safe">آمن / اعتراض</string>
+    <string name="btn_trust_reporter">الوثوق بالمبلّغ</string>
+    <string name="btn_flag_abusive">الإبلاغ عن إساءة</string>
+    <string name="brigade_warning">تخفيف الهجوم الجماعي المنسق نشط</string>
+    <string name="filter_this_chat">هذه المحادثة</string>
+    <string name="filter_all_chats">كل المحادثات</string>
+    <string name="quarantine_chat_banner_fmt">تم حجر %1$d رسالة سبام/احتيال — اضغط للفحص والاستعادة</string>
+
+    <!-- Permissions & Governance -->
+    <string name="group_management_title">إدارة المجموعة والصلاحيات</string>
+    <string name="channel_management_title">إدارة القناة والصلاحيات</string>
+    <string name="invite_member">دعوة / إضافة عضو</string>
+    <string name="transfer_ownership">نقل الملكية</string>
+    <string name="leave_group">مغادرة المجموعة</string>
+    <string name="leave_channel">مغادرة القناة</string>
+    <string name="delete_group">حذف المجموعة</string>
+    <string name="delete_channel">حذف القناة</string>
+    <string name="member_permissions_title">دور العضو والصلاحيات الدقيقة</string>
+    <string name="custom_badge_label">لقب مخصص</string>
+    <string name="mute_duration_label">مدة الكتم المؤقت</string>
+    <string name="save_permissions">حفظ الصلاحيات</string>
+    <string name="channel_mode_toggle">وضع القناة الإخبارية</string>
+    <string name="channel_mode_subtitle">يمكن للمالك والمشرفين فقط النشر</string>
+
+    <!-- Universal Actions -->
+    <string name="action_like">إعجاب</string>
+    <string name="action_edit">تعديل</string>
+    <string name="action_delete">حذف</string>
+    <string name="action_report">إبلاغ</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_close">إغلاق</string>
+</resources>

@@ -59,6 +59,8 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -71,6 +73,7 @@ import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -90,6 +93,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -125,6 +129,7 @@ import com.example.avatar.AvatarConfig
 import com.example.avatar.AvatarPose
 import com.example.avatar.FunnyAvatarCanvas
 import com.example.data.BotAppEntity
+import com.example.data.CollectiveSnapshot
 import com.example.data.DialogItem
 import com.example.data.DialogStateEntity
 import com.example.data.GroupEntity
@@ -184,6 +189,13 @@ fun ChatScreen(
     sendingMedia: Boolean,
     showBackButton: Boolean,
     hideReportedDefault: Boolean,
+    quarantinedMessages: List<MessageEntity> = emptyList(),
+    activeQuarantinedCount: Int = 0,
+    collectiveSnapshot: CollectiveSnapshot = CollectiveSnapshot(),
+    onRestoreQuarantined: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteQuarantined: (String) -> Unit = {},
+    onVoteReport: (String, String, String) -> Unit = { _, _, _ -> },
+    onVoteReporter: (String, String, String) -> Unit = { _, _, _ -> },
     onBack: () -> Unit,
     onSendMessage: (String, MessageEntity?, String?) -> Unit,
     onScheduleMessage: (String, String, Long) -> Unit,
@@ -194,8 +206,12 @@ fun ChatScreen(
     onToggleSecretMode: (String) -> Unit,
     onSetScreenshotProtected: (String, Boolean) -> Unit,
     onNukeChat: (String) -> Unit,
-    onUpdateGroupSettings: (String, String, String, Boolean, Int, Boolean, Boolean, Boolean, Boolean, String, String) -> Unit,
-    onSetGroupMemberRole: (String, String, String) -> Unit,
+    onUpdateGroupSettings: (String, String, String, Boolean, Int, Boolean, Boolean, Boolean, Boolean, String, String, Boolean) -> Unit,
+    onUpdateMemberPermissionsAndRole: (String, String, String, String, String, Long) -> Unit = { _, _, _, _, _, _ -> },
+    onInviteMember: (String, String, String) -> Unit = { _, _, _ -> },
+    onTransferOwnership: (String, String) -> Unit = { _, _ -> },
+    onLeaveGroup: (String) -> Unit = {},
+    onDeleteGroup: (String) -> Unit = {},
     onRemoveGroupMember: (String, String) -> Unit,
     onBanSpamMessage: (String, String, String) -> Unit,
     onSendVoiceFile: (File, Int) -> Unit,
@@ -206,6 +222,8 @@ fun ChatScreen(
     onSendAvatarSticker: (AvatarPose) -> Unit,
     onSendMiniAppCard: (String, BotAppEntity) -> Unit,
     onCreateBot: (String, String, String, String, String, List<Pair<String, String>>) -> Unit,
+    onEditBot: (String, String, String, String, String, String, List<Pair<String, String>>) -> Unit = { _, _, _, _, _, _, _ -> },
+    onLikeBot: (String) -> Unit = {},
     onDeleteBot: (String) -> Unit,
     onUpdateBotHighScore: (String, Int) -> Unit,
     onSendAttachment: (Uri) -> Unit,
@@ -214,6 +232,8 @@ fun ChatScreen(
     onForwardMessage: (String, MessageEntity) -> Unit,
     onDeleteMessage: (String) -> Unit,
     onToggleContact: (String) -> Unit,
+    onToggleProfileLike: (String) -> Unit = {},
+    onToggleGroupLike: (String) -> Unit = {},
     onToggleMute: (String) -> Unit,
     onSaveDraft: (String, String) -> Unit,
     onDeleteDialog: (String) -> Unit,
@@ -233,11 +253,18 @@ fun ChatScreen(
     val screenshotProtected = dialogState?.screenshotProtected == true
     val autoDeleteSec = dialogState?.autoDeleteSec ?: 0L
 
-    val selfGroupRole = remember(groupMemberEntities, group, selfPubkey) {
-        groupMemberEntities.firstOrNull { it.pubkey == selfPubkey }?.role
+    val selfMember = remember(groupMemberEntities, selfPubkey) {
+        groupMemberEntities.firstOrNull { it.pubkey == selfPubkey }
+    }
+    val selfGroupRole = remember(selfMember, group, selfPubkey) {
+        selfMember?.role
             ?: if (group?.ownerPubkey == selfPubkey) GroupRoles.OWNER else GroupRoles.MEMBER
     }
     val isStaff = GroupRoles.isPrivileged(selfGroupRole)
+    val canEditAnyMsg = isGroup && (selfGroupRole == GroupRoles.OWNER || GroupRoles.hasAdminPermission(selfMember) { it.canEditMessages })
+    val canDeleteAnyMsg = isGroup && (selfGroupRole == GroupRoles.OWNER || GroupRoles.hasAdminPermission(selfMember) { it.canDeleteMessages })
+    val canBanAnyUser = isGroup && (selfGroupRole == GroupRoles.OWNER || GroupRoles.hasAdminPermission(selfMember) { it.canBanUsers })
+    val canPinAnyMsg = !isGroup || selfGroupRole == GroupRoles.OWNER || GroupRoles.hasAdminPermission(selfMember) { it.canPinMessages }
     val isBroadcastLocked = isGroup && group?.isBroadcastOnly == true && !isStaff
     val isMutedOrBanned = isGroup && (selfGroupRole == GroupRoles.MUTED || selfGroupRole == GroupRoles.BANNED)
 
@@ -287,6 +314,7 @@ fun ChatScreen(
     var searchMatchIdx by remember { mutableIntStateOf(0) }
     var fullscreenImageFile by remember { mutableStateOf<File?>(null) }
     var reportRequest by remember { mutableStateOf<ReportRequest?>(null) }
+    var showCollectiveSafety by remember { mutableStateOf(false) }
 
     var voiceSession by remember { mutableStateOf<VoiceRecorderSession?>(null) }
     var recordingElapsedSec by remember { mutableIntStateOf(0) }
@@ -518,7 +546,15 @@ fun ChatScreen(
                                     )
                                     if (isGroup && group != null) {
                                         DropdownMenuItem(
-                                            text = { Text("Roles, Rules & Anti-Spam") },
+                                            text = {
+                                                Text(
+                                                    if (group.isChannel) {
+                                                        stringResource(R.string.channel_management_title)
+                                                    } else {
+                                                        stringResource(R.string.group_management_title)
+                                                    }
+                                                )
+                                            },
                                             onClick = {
                                                 showOverflowMenu = false
                                                 showGroupGovernance = true
@@ -533,6 +569,21 @@ fun ChatScreen(
                                             }
                                         )
                                     }
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (activeQuarantinedCount > 0) {
+                                                    "${stringResource(R.string.collective_safety_title)} ($activeQuarantinedCount)"
+                                                } else {
+                                                    stringResource(R.string.collective_safety_title)
+                                                }
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showCollectiveSafety = true
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text("Mini-Apps & Games") },
                                         onClick = {
@@ -696,6 +747,31 @@ fun ChatScreen(
                         }
                         HorizontalDivider(color = tg.divider, thickness = 0.6.dp)
                     }
+
+                    if (activeQuarantinedCount > 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(TgRoseError.copy(alpha = 0.12f))
+                                .clickable { showCollectiveSafety = true }
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                                .testTag("chat_quarantine_banner"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.Security, contentDescription = null, tint = TgRoseError, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = stringResource(R.string.quarantine_chat_banner_fmt, activeQuarantinedCount),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TgRoseError,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        HorizontalDivider(color = tg.divider, thickness = 0.6.dp)
+                    }
                 }
             }
         },
@@ -712,6 +788,11 @@ fun ChatScreen(
                     // Edit Banner above input
                     AnimatedVisibility(visible = editTarget != null) {
                         editTarget?.let { ed ->
+                            val edPreview = if (ed.messageType == "POLL" && !ed.extraJson.isNullOrBlank()) {
+                                runCatching { JSONObject(ed.extraJson).optString("question", ed.text) }.getOrDefault(ed.text)
+                            } else {
+                                ed.text
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -729,7 +810,7 @@ fun ChatScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Edit Message", style = MaterialTheme.typography.labelMedium, color = tg.accent, fontWeight = FontWeight.SemiBold)
-                                    Text(ed.text, style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(edPreview, style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 IconButton(onClick = {
                                     editTarget = null
@@ -1322,18 +1403,26 @@ fun ChatScreen(
                     replyTarget = msg
                     contextTarget = null
                 }
-                if (msg.isOutgoing && msg.messageType == "TEXT") {
-                    MessageActionItem(Icons.Filled.Edit, "Edit") {
+                val canEditMsg = (msg.isOutgoing || canEditAnyMsg) &&
+                    (msg.messageType == "TEXT" || msg.messageType == "MEDIA" || msg.messageType == "POLL")
+                if (canEditMsg) {
+                    MessageActionItem(Icons.Filled.Edit, stringResource(R.string.action_edit)) {
                         replyTarget = null
                         editTarget = msg
-                        input = msg.text
+                        input = if (msg.messageType == "POLL" && !msg.extraJson.isNullOrBlank()) {
+                            runCatching { JSONObject(msg.extraJson).optString("question", msg.text) }.getOrDefault(msg.text)
+                        } else {
+                            msg.text
+                        }
                         contextTarget = null
                     }
                 }
-                MessageActionItem(Icons.Filled.PushPin, "Pin message") {
-                    onPinMessage(dialogKey, msg)
-                    contextTarget = null
-                    scope.launch { snackbarHostState.showSnackbar("Message pinned") }
+                if (canPinAnyMsg) {
+                    MessageActionItem(Icons.Filled.PushPin, "Pin message") {
+                        onPinMessage(dialogKey, msg)
+                        contextTarget = null
+                        scope.launch { snackbarHostState.showSnackbar("Message pinned") }
+                    }
                 }
                 if (msg.text.isNotBlank()) {
                     MessageActionItem(Icons.Filled.ContentCopy, "Copy text") {
@@ -1357,15 +1446,17 @@ fun ChatScreen(
                         contextTarget = null
                     }
                 }
-                if (isGroup && isStaff && !msg.isOutgoing) {
+                if (isGroup && !msg.isOutgoing && (isStaff || canBanAnyUser)) {
                     MessageActionItem(Icons.Filled.Block, "Ban Spam & Delete", tint = TgRoseError) {
                         onBanSpamMessage(dialogKey, msg.eventId, msg.senderPubkey)
                         contextTarget = null
                     }
                 }
-                MessageActionItem(Icons.Filled.Delete, "Delete message", tint = TgRoseError) {
-                    onDeleteMessage(msg.eventId)
-                    contextTarget = null
+                if (msg.isOutgoing || !isGroup || isStaff || canDeleteAnyMsg) {
+                    MessageActionItem(Icons.Filled.Delete, stringResource(R.string.action_delete), tint = TgRoseError) {
+                        onDeleteMessage(msg.eventId)
+                        contextTarget = null
+                    }
                 }
             }
         }
@@ -1476,6 +1567,22 @@ fun ChatScreen(
             onOpenGroupGovernance = { showGroupGovernance = true },
             onOpenSearch = { showInChatSearch = true },
             onToggleContact = onToggleContact,
+            onToggleLike = {
+                if (isGroup && group != null) onToggleGroupLike(group.chatKey)
+                else if (peerPubkey != null) onToggleProfileLike(peerPubkey)
+            },
+            onLeaveGroup = {
+                if (group != null) {
+                    showInfoSheet = false
+                    onLeaveGroup(group.chatKey)
+                }
+            },
+            onDeleteGroup = {
+                if (group != null) {
+                    showInfoSheet = false
+                    onDeleteGroup(group.chatKey)
+                }
+            },
             onCopyAddress = { text ->
                 clipboard.setText(AnnotatedString(text))
                 scope.launch { snackbarHostState.showSnackbar("Copied to clipboard") }
@@ -1498,13 +1605,44 @@ fun ChatScreen(
                 clipboard.setText(AnnotatedString(inv))
                 scope.launch { snackbarHostState.showSnackbar("Copied invite link") }
             },
-            onSaveSettings = { n, a, bcast, slow, mediaOk, linksOk, addOk, spamOk, words, tagsInput ->
-                onUpdateGroupSettings(group.chatKey, n, a, bcast, slow, mediaOk, linksOk, addOk, spamOk, words, tagsInput)
+            onSaveSettings = { n, a, bcast, slow, mediaOk, linksOk, addOk, spamOk, words, tagsInput, isChannel ->
+                onUpdateGroupSettings(group.chatKey, n, a, bcast, slow, mediaOk, linksOk, addOk, spamOk, words, tagsInput, isChannel)
                 showGroupGovernance = false
-                scope.launch { snackbarHostState.showSnackbar("Group rules published to relay") }
+                scope.launch { snackbarHostState.showSnackbar("Rules published to relay") }
             },
-            onSetMemberRole = { pub, role -> onSetGroupMemberRole(group.chatKey, pub, role) },
-            onRemoveMember = { pub -> onRemoveGroupMember(group.chatKey, pub) }
+            onUpdateMemberPermissionsAndRole = { pub, role, badge, permsJson, mutedUntilSec ->
+                onUpdateMemberPermissionsAndRole(group.chatKey, pub, role, badge, permsJson, mutedUntilSec)
+            },
+            onInviteMember = { query, role ->
+                onInviteMember(group.chatKey, query, role)
+            },
+            onTransferOwnership = { newOwnerPub ->
+                onTransferOwnership(group.chatKey, newOwnerPub)
+            },
+            onRemoveMember = { pub -> onRemoveGroupMember(group.chatKey, pub) },
+            onLeaveGroup = {
+                showGroupGovernance = false
+                onLeaveGroup(group.chatKey)
+            },
+            onDeleteGroup = {
+                showGroupGovernance = false
+                onDeleteGroup(group.chatKey)
+            }
+        )
+    }
+
+    if (showCollectiveSafety) {
+        CollectiveSafetySheet(
+            quarantinedMessages = quarantinedMessages,
+            collectiveSnapshot = collectiveSnapshot,
+            allProfiles = allProfiles,
+            filterDialogKey = dialogKey,
+            initialTab = if (activeQuarantinedCount > 0) 0 else 1,
+            onDismiss = { showCollectiveSafety = false },
+            onRestoreMessage = onRestoreQuarantined,
+            onDeleteQuarantined = onDeleteQuarantined,
+            onVoteReport = onVoteReport,
+            onVoteReporter = onVoteReporter
         )
     }
 
@@ -1527,6 +1665,16 @@ fun ChatScreen(
             canShareToActiveChat = true,
             onDismiss = { showBotStudio = false },
             onCreateBot = onCreateBot,
+            onEditBot = onEditBot,
+            onLikeBot = onLikeBot,
+            onReportBot = { bot ->
+                reportRequest = ReportRequest(
+                    targetKey = NostrRepository.botFlagKey(bot.botId),
+                    targetType = "BOT",
+                    displayName = bot.name,
+                    pubkeyOrEventId = bot.botPubkey.ifBlank { bot.botId }
+                )
+            },
             onDeleteBot = onDeleteBot,
             onUpdateHighScore = onUpdateBotHighScore,
             onShareToChat = { bot -> onSendMiniAppCard(dialogKey, bot) }
@@ -1966,23 +2114,44 @@ private fun TelegramMessageBubble(
             }
             }
 
-            if (reactions.isNotEmpty()) {
-                Spacer(Modifier.height(3.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    reactions.forEach { (emoji, count) ->
-                        Surface(
-                            onClick = { onToggleReaction(emoji) },
-                            shape = RoundedCornerShape(999.dp),
-                            color = tg.accent.copy(alpha = 0.22f)
+            Spacer(Modifier.height(2.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                reactions.forEach { (emoji, count) ->
+                    Surface(
+                        onClick = { onToggleReaction(emoji) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = tg.accent.copy(alpha = 0.22f),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(
+                            text = "$emoji $count",
+                            fontSize = 12.sp,
+                            color = tg.textPrimary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                if (reactions.none { it.first == "❤️" }) {
+                    Surface(
+                        onClick = { onToggleReaction("❤️") },
+                        shape = RoundedCornerShape(999.dp),
+                        color = tg.composerFieldBg.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("msg_like_${message.eventId}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                         ) {
-                            Text(
-                                text = "$emoji $count",
-                                fontSize = 12.sp,
-                                color = tg.textPrimary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            Icon(
+                                imageVector = Icons.Filled.FavoriteBorder,
+                                contentDescription = stringResource(R.string.action_like),
+                                tint = tg.textSecondary,
+                                modifier = Modifier.size(13.dp)
                             )
                         }
                     }

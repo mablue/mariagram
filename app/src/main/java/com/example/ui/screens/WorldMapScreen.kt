@@ -48,9 +48,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.MyLocation
@@ -139,6 +143,7 @@ private const val MAX_NEARBY_STRIP_ITEMS = 60
 @Composable
 fun WorldMapScreen(
     selfProfile: ProfileEntity?,
+    selfPubkey: String = selfProfile?.pubkey.orEmpty(),
     mapPins: List<MapPin>,
     userLocation: Pair<Double, Double>?,
     pendingFocus: Pair<Double, Double>?,
@@ -149,6 +154,10 @@ fun WorldMapScreen(
     onBroadcastLocation: (Double, Double, String, String) -> Unit,
     onCreateLocalGroup: (String, Double, Double, String) -> Unit,
     onOpenMapPin: (MapPin) -> Unit,
+    onToggleProfileLike: (String) -> Unit = {},
+    onToggleGroupLike: (String) -> Unit = {},
+    onClearOwnPin: () -> Unit = {},
+    onDeleteGroup: (String) -> Unit = {},
     onReportTarget: (String, String, String, String, String, Boolean) -> Unit
 ) {
     val tg = LocalTelegramColors.current
@@ -1278,7 +1287,44 @@ fun WorldMapScreen(
                         }
                     )
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
+                val canLike = pin.isGroup || !pin.pubkey.isNullOrBlank()
+                val isOwnPin = (!pin.isGroup && pin.pubkey == selfPubkey && selfPubkey.isNotBlank()) ||
+                    (pin.isGroup && pin.ownerPubkey == selfPubkey && selfPubkey.isNotBlank())
+                if (canLike) {
+                    OutlinedButton(
+                        onClick = {
+                            if (pin.isGroup) {
+                                val relay = pin.groupRelay ?: NostrRepository.DEFAULT_GROUP_RELAY
+                                val gid = pin.groupId ?: pin.id
+                                onToggleGroupLike(NostrRepository.groupChatKey(relay, gid))
+                            } else {
+                                pin.pubkey?.let(onToggleProfileLike)
+                            }
+                            selectedPin = pin.copy(
+                                isLikedByMe = !pin.isLikedByMe,
+                                likeCount = if (pin.isLikedByMe) (pin.likeCount - 1).coerceAtLeast(0) else pin.likeCount + 1
+                            )
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = if (pin.isLikedByMe) TgRoseError else tg.textPrimary
+                        ),
+                        modifier = Modifier.testTag("map_pin_like_button")
+                    ) {
+                        Icon(
+                            imageVector = if (pin.isLikedByMe) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = "Like pin",
+                            tint = if (pin.isLikedByMe) TgRoseError else tg.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (pin.likeCount > 0) "Like (${pin.likeCount})" else "Like")
+                    }
+                    Spacer(Modifier.height(10.dp))
+                } else {
+                    Spacer(Modifier.height(6.dp))
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1321,6 +1367,57 @@ fun WorldMapScreen(
                         Icon(Icons.Filled.Flag, contentDescription = "Report", modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Report")
+                    }
+                }
+                if (isOwnPin) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!pin.isGroup) {
+                            OutlinedButton(
+                                onClick = {
+                                    selectedPin = null
+                                    showBroadcastDialog = true
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Update Pin")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onClearOwnPin()
+                                    selectedPin = null
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TgRoseError),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Remove Pin")
+                            }
+                        } else if (pin.groupId != null) {
+                            val relay = pin.groupRelay ?: NostrRepository.DEFAULT_GROUP_RELAY
+                            val chatKey = NostrRepository.groupChatKey(relay, pin.groupId)
+                            OutlinedButton(
+                                onClick = {
+                                    onDeleteGroup(chatKey)
+                                    selectedPin = null
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TgRoseError),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (pin.isChannel) "Delete Channel" else "Delete Group")
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(12.dp))

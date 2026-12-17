@@ -35,6 +35,10 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartToy
@@ -207,6 +211,17 @@ fun BotMiniAppStudioDialog(
         gameKind: String,
         commands: List<Pair<String, String>>
     ) -> Unit,
+    onEditBot: (
+        botId: String,
+        name: String,
+        username: String,
+        description: String,
+        appType: String,
+        gameKind: String,
+        commands: List<Pair<String, String>>
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onLikeBot: (String) -> Unit = {},
+    onReportBot: (BotAppEntity) -> Unit = {},
     onDeleteBot: (String) -> Unit,
     onUpdateHighScore: (String, Int) -> Unit,
     onShareToChat: ((BotAppEntity) -> Unit)?
@@ -215,6 +230,7 @@ fun BotMiniAppStudioDialog(
     val clipboard = LocalClipboardManager.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var runningApp by remember { mutableStateOf<BotAppEntity?>(null) }
+    var editingBot by remember { mutableStateOf<BotAppEntity?>(null) }
     var revealedKeyBotId by remember { mutableStateOf<String?>(null) }
 
     Dialog(
@@ -257,13 +273,16 @@ fun BotMiniAppStudioDialog(
                         ) {
                             Tab(
                                 selected = selectedTab == 0,
-                                onClick = { selectedTab = 0 },
+                                onClick = {
+                                    selectedTab = 0
+                                    editingBot = null
+                                },
                                 text = { Text("Bots & Arcade (${bots.size})") }
                             )
                             Tab(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
-                                text = { Text("Create New") }
+                                text = { Text(if (editingBot != null) "Edit App" else "Create New") }
                             )
                         }
                     }
@@ -330,6 +349,29 @@ fun BotMiniAppStudioDialog(
                                                 }
                                             }
                                             Text("@${bot.username} • Engine: ${bot.gameKind}", style = MaterialTheme.typography.labelSmall, color = tg.textSecondary)
+                                        }
+                                        IconButton(onClick = { onLikeBot(bot.botId) }) {
+                                            Icon(
+                                                imageVector = if (bot.isLikedByMe) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                                contentDescription = "Like bot",
+                                                tint = if (bot.isLikedByMe) Color(0xFFE91E63) else tg.textSecondary
+                                            )
+                                        }
+                                        if (bot.likeCount > 0) {
+                                            Text(
+                                                text = bot.likeCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = tg.textSecondary
+                                            )
+                                        }
+                                        IconButton(onClick = {
+                                            editingBot = bot
+                                            selectedTab = 1
+                                        }) {
+                                            Icon(Icons.Filled.Edit, contentDescription = "Edit bot", tint = tg.accent)
+                                        }
+                                        IconButton(onClick = { onReportBot(bot) }) {
+                                            Icon(Icons.Filled.Flag, contentDescription = "Report bot", tint = tg.textSecondary)
                                         }
                                         IconButton(onClick = { onDeleteBot(bot.botId) }) {
                                             Icon(Icons.Filled.Delete, contentDescription = "Delete bot", tint = TgRoseError)
@@ -419,8 +461,15 @@ fun BotMiniAppStudioDialog(
                     }
                 } else {
                     CreateBotBuilderTab(
+                        editingBot = editingBot,
                         onCreate = { name, username, desc, type, gameKind, cmds ->
-                            onCreateBot(name, username, desc, type, gameKind, cmds)
+                            val target = editingBot
+                            if (target != null) {
+                                onEditBot(target.botId, name, username, desc, type, gameKind, cmds)
+                                editingBot = null
+                            } else {
+                                onCreateBot(name, username, desc, type, gameKind, cmds)
+                            }
                             selectedTab = 0
                         }
                     )
@@ -443,6 +492,7 @@ fun BotMiniAppStudioDialog(
 
 @Composable
 private fun CreateBotBuilderTab(
+    editingBot: BotAppEntity? = null,
     onCreate: (
         name: String,
         username: String,
@@ -453,14 +503,18 @@ private fun CreateBotBuilderTab(
     ) -> Unit
 ) {
     val tg = LocalTelegramColors.current
-    var name by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var appType by remember { mutableStateOf("BOT") }
-    var gameKind by remember { mutableStateOf("CUSTOM_APP") }
+    var name by remember(editingBot?.botId) { mutableStateOf(editingBot?.name.orEmpty()) }
+    var username by remember(editingBot?.botId) { mutableStateOf(editingBot?.username.orEmpty()) }
+    var description by remember(editingBot?.botId) { mutableStateOf(editingBot?.description.orEmpty()) }
+    var appType by remember(editingBot?.botId) { mutableStateOf(editingBot?.appType ?: "BOT") }
+    var gameKind by remember(editingBot?.botId) { mutableStateOf(editingBot?.gameKind ?: "CUSTOM_APP") }
     var cmdInput by remember { mutableStateOf("/hello") }
     var replyInput by remember { mutableStateOf("Hello! Welcome to my Mariagram bot.") }
-    val commands = remember { mutableStateListOf("/info" to "Powered by Mariagram BotFather & Nostr") }
+    val commands = remember(editingBot?.botId) {
+        val initial = editingBot?.let { BotEngine.parseCommands(it.commandsJson) }
+            ?: listOf("/info" to "Powered by Mariagram BotFather & Nostr")
+        mutableStateListOf<Pair<String, String>>().apply { addAll(initial) }
+    }
 
     Column(
         modifier = Modifier
@@ -599,7 +653,10 @@ private fun CreateBotBuilderTab(
                 .height(50.dp)
                 .testTag("create_bot_submit_button")
         ) {
-            Text("Generate Nostr Keypair & Create", fontWeight = FontWeight.SemiBold)
+            Text(
+                if (editingBot != null) "Save Changes to App" else "Generate Nostr Keypair & Create",
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }

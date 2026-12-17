@@ -77,12 +77,15 @@ data class MapPin(
     val isChannel: Boolean = false,
     val memberCount: Int = 1,
     val pubkey: String? = null,
+    val ownerPubkey: String? = null,
     val avatarJson: String? = null,
     val avatarUrl: String? = null,
     val dialogKey: String? = null,
     val groupRelay: String? = null,
     val groupId: String? = null,
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val likeCount: Int = 0,
+    val isLikedByMe: Boolean = false
 )
 
 class NostrRepository(private val context: Context) : RelayPoolListener {
@@ -111,6 +114,8 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         fun userFlagKey(pubkey: String): String = "user:$pubkey"
         fun groupFlagKey(chatKey: String): String = "group:$chatKey"
         fun messageFlagKey(eventId: String): String = "msg:$eventId"
+        fun storyFlagKey(eventId: String): String = "story:$eventId"
+        fun botFlagKey(botId: String): String = "bot:$botId"
 
         fun parseTagsInput(raw: String?): List<String> {
             if (raw.isNullOrBlank()) return emptyList()
@@ -180,6 +185,9 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     private val _dmSpamShield = MutableStateFlow(true)
     val dmSpamShield: StateFlow<Boolean> = _dmSpamShield.asStateFlow()
 
+    private val _appLanguage = MutableStateFlow("system")
+    val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
+
     private val _acceptedDmPubkeys = MutableStateFlow<Set<String>>(emptySet())
 
     private val _discoveredGeoGroups = MutableStateFlow<Map<String, MapPin>>(emptyMap())
@@ -193,6 +201,16 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     val actionNotice: StateFlow<String?> = _actionNotice.asStateFlow()
 
     val relayStatuses: StateFlow<List<RelayStatus>> = relayPool.relayStatuses
+
+    @Volatile
+    private var latestCollectiveSnapshot: CollectiveSnapshot = CollectiveSnapshot()
+
+    val collectiveSnapshot: Flow<CollectiveSnapshot> = combine(
+        db.networkReportDao().observeAll(),
+        db.communityAuditVoteDao().observeAll()
+    ) { reports, votes ->
+        CollectiveIntelligence.analyze(reports, votes).also { latestCollectiveSnapshot = it }
+    }
 
     private val subscribedProfileAuthors = linkedSetOf<String>()
 
@@ -437,10 +455,13 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                     geohash = gh,
                     isGroup = false,
                     pubkey = p.pubkey,
+                    ownerPubkey = p.pubkey,
                     avatarJson = p.avatarJson,
                     avatarUrl = p.picture,
                     dialogKey = dmDialogKey(p.pubkey),
-                    tags = parseTagsInput(p.tags)
+                    tags = parseTagsInput(p.tags),
+                    likeCount = p.likeCount,
+                    isLikedByMe = p.isLikedByMe
                 )
             } else {
                 null
@@ -461,11 +482,14 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                     isGroup = true,
                     isChannel = g.isChannel,
                     memberCount = g.memberCount,
+                    ownerPubkey = g.ownerPubkey,
                     avatarUrl = g.picture,
                     dialogKey = groupDialogKey(g.chatKey),
                     groupRelay = g.relay,
                     groupId = g.groupId,
-                    tags = parseTagsInput(g.tags)
+                    tags = parseTagsInput(g.tags),
+                    likeCount = g.likeCount,
+                    isLikedByMe = g.isLikedByMe
                 )
             } else {
                 null
@@ -482,6 +506,9 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     fun observeAllProfiles(): Flow<List<ProfileEntity>> = db.profileDao().observeAll()
     fun observeAllGroups(): Flow<List<GroupEntity>> = db.groupDao().observeAll()
     fun observeModerationFlags(): Flow<List<ModerationFlagEntity>> = db.moderationDao().observeAll()
+    fun observeQuarantinedMessages(): Flow<List<MessageEntity>> = db.messageDao().observeQuarantinedMessages()
+    fun observeQuarantinedCountForDialog(dialogKey: String): Flow<Int> =
+        db.messageDao().observeQuarantinedCountForDialog(dialogKey)
     fun observeProfile(pubkey: String): Flow<ProfileEntity?> = db.profileDao().observeByPubkey(pubkey)
     fun observeGroup(chatKey: String): Flow<GroupEntity?> = db.groupDao().observeGroup(chatKey)
     fun observeGroupMembers(chatKey: String): Flow<List<String>> = db.groupDao().observeMembers(chatKey)
@@ -562,6 +589,15 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     suspend fun setDmSpamShield(enabled: Boolean) = withContext(Dispatchers.IO) {
         _dmSpamShield.value = enabled
         db.kvDao().put(KvEntity("dm_spam_shield", enabled.toString()))
+    }
+
+    suspend fun setAppLanguage(lang: String) = withContext(Dispatchers.IO) {
+        val clean = when (lang) {
+            "en", "fa", "ar" -> lang
+            else -> "system"
+        }
+        _appLanguage.value = clean
+        db.kvDao().put(KvEntity("app_language", clean))
     }
 
     suspend fun acceptMessageRequest(pubkey: String) = withContext(Dispatchers.IO) {
@@ -664,6 +700,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     ) = withContext(Dispatchers.IO) {
         val existing = db.moderationDao().getByKey(targetKey)
         val now = NostrEvent.unixNow()
+        val selfPub = _selfPubkey.value.orEmpty()
         db.moderationDao().upsert(
             (existing ?: ModerationFlagEntity(targetKey = targetKey, targetType = targetType)).copy(
                 displayName = displayName.ifBlank { existing?.displayName.orEmpty() },
@@ -673,33 +710,188 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 updatedAt = now
             )
         )
+        val nip56Category = when {
+            reason.contains("spam", ignoreCase = true) -> "spam"
+            reason.contains("scam", ignoreCase = true) || reason.contains("phish", ignoreCase = true) -> "scam"
+            reason.contains("malware", ignoreCase = true) -> "malware"
+            reason.contains("harass", ignoreCase = true) || reason.contains("abuse", ignoreCase = true) -> "profanity"
+            reason.contains("inappropriate", ignoreCase = true) || reason.contains("nsfw", ignoreCase = true) -> "nudity"
+            reason.contains("impersonat", ignoreCase = true) -> "impersonation"
+            reason.contains("illegal", ignoreCase = true) -> "illegal"
+            else -> "other"
+        }
+        if (selfPub.isNotBlank()) {
+            db.networkReportDao().upsert(
+                NetworkReportEntity(
+                    reportId = "local_${targetKey}_${selfPub.take(8)}_$now",
+                    targetKey = targetKey,
+                    targetType = targetType,
+                    targetRef = pubkeyOrEventId,
+                    targetDisplayName = displayName,
+                    reporterPubkey = selfPub,
+                    category = nip56Category,
+                    reason = reason,
+                    createdAt = now,
+                    isLocal = true
+                )
+            )
+        }
         val sec = secretBytes
         if (sec != null) {
-            val nip56Category = when {
-                reason.contains("spam", ignoreCase = true) || reason.contains("scam", ignoreCase = true) -> "spam"
-                reason.contains("harass", ignoreCase = true) || reason.contains("abuse", ignoreCase = true) -> "profanity"
-                reason.contains("inappropriate", ignoreCase = true) || reason.contains("nsfw", ignoreCase = true) -> "nudity"
-                reason.contains("impersonat", ignoreCase = true) -> "impersonation"
-                reason.contains("illegal", ignoreCase = true) -> "illegal"
-                else -> "other"
-            }
             val tags = when (targetType) {
-                "MESSAGE" -> listOf(listOf("e", pubkeyOrEventId, nip56Category))
-                "GROUP", "CHANNEL" -> listOf(listOf("h", pubkeyOrEventId, nip56Category))
-                else -> listOf(listOf("p", pubkeyOrEventId, nip56Category))
+                "MESSAGE", "STORY" -> mutableListOf(listOf("e", pubkeyOrEventId, nip56Category))
+                "GROUP", "CHANNEL" -> mutableListOf(listOf("h", pubkeyOrEventId, nip56Category))
+                "BOT" -> mutableListOf(listOf("p", pubkeyOrEventId, nip56Category), listOf("t", "mariagram-bot"))
+                else -> mutableListOf(listOf("p", pubkeyOrEventId, nip56Category))
             }
+            tags.add(listOf("target_key", targetKey))
+            tags.add(listOf("target_type", targetType))
+            tags.add(listOf("display_name", displayName.take(64)))
             val ev = NostrEvent(
                 kind = 1984,
                 createdAt = now,
                 tags = tags,
                 content = reason
             ).sign(sec)
-            if (ev != null) relayPool.publish(ev)
+            if (ev != null) {
+                relayPool.publish(ev)
+                db.networkReportDao().upsert(
+                    NetworkReportEntity(
+                        reportId = ev.id,
+                        targetKey = targetKey,
+                        targetType = targetType,
+                        targetRef = pubkeyOrEventId,
+                        targetDisplayName = displayName,
+                        reporterPubkey = selfPub,
+                        category = nip56Category,
+                        reason = reason,
+                        createdAt = now,
+                        isLocal = true
+                    )
+                )
+            }
         }
         _actionNotice.value = if (_hideReportedContent.value) {
             "Reported & hidden: $displayName"
         } else {
             "Report submitted for $displayName"
+        }
+    }
+
+    suspend fun restoreQuarantinedMessage(
+        eventId: String,
+        alsoTrustSender: Boolean = false
+    ) = withContext(Dispatchers.IO) {
+        val msg = db.messageDao().getByEventId(eventId) ?: return@withContext
+        db.messageDao().restoreFromQuarantine(eventId)
+        val senderFlagKey = userFlagKey(msg.senderPubkey)
+        val senderFlag = db.moderationDao().getByKey(senderFlagKey)
+        if (senderFlag?.targetType == "SPAM_AUTO" || senderFlag?.isReported == true) {
+            db.moderationDao().deleteByKey(senderFlagKey)
+        }
+        db.moderationDao().deleteByKey(messageFlagKey(eventId))
+        if (alsoTrustSender) {
+            val next = _acceptedDmPubkeys.value + msg.senderPubkey
+            _acceptedDmPubkeys.value = next
+            persistAcceptedDms(next)
+        }
+        castReportAuditVote(
+            targetKey = messageFlagKey(eventId),
+            voteType = CollectiveIntelligence.VOTE_DISPUTE_REPORT,
+            reason = "Restored from spam quarantine by user"
+        )
+        _actionNotice.value = "Message restored from spam"
+    }
+
+    suspend fun deleteQuarantinedMessage(eventId: String) = withContext(Dispatchers.IO) {
+        db.messageDao().deleteByEventId(eventId)
+        _actionNotice.value = "Quarantined message deleted"
+    }
+
+    suspend fun castReportAuditVote(
+        targetKey: String,
+        voteType: String,
+        reason: String = ""
+    ) = withContext(Dispatchers.IO) {
+        val selfPub = _selfPubkey.value ?: return@withContext
+        val now = NostrEvent.unixNow()
+        val voteId = "report_${targetKey}_${selfPub.take(12)}"
+        db.communityAuditVoteDao().upsert(
+            CommunityAuditVoteEntity(
+                voteId = voteId,
+                subjectKey = targetKey,
+                subjectType = "REPORT",
+                voterPubkey = selfPub,
+                voteType = voteType,
+                weight = 1.0,
+                reason = reason,
+                createdAt = now
+            )
+        )
+        val labelVal = if (voteType == CollectiveIntelligence.VOTE_CONFIRM_REPORT) "confirm-report" else "dispute-report"
+        val sec = secretBytes
+        if (sec != null) {
+            val ev = NostrEvent(
+                kind = 1985,
+                createdAt = now,
+                tags = listOf(
+                    listOf("L", "mariagram-audit"),
+                    listOf("l", labelVal, "mariagram-audit"),
+                    listOf("subject", targetKey),
+                    listOf("subject_type", "REPORT")
+                ),
+                content = reason
+            ).sign(sec)
+            if (ev != null) relayPool.publish(ev)
+        }
+        _actionNotice.value = if (voteType == CollectiveIntelligence.VOTE_CONFIRM_REPORT) {
+            "Confirmed spam report to collective network"
+        } else {
+            "Disputed report & marked safe in collective network"
+        }
+    }
+
+    suspend fun castReporterAuditVote(
+        reporterPubkey: String,
+        voteType: String,
+        reason: String = ""
+    ) = withContext(Dispatchers.IO) {
+        val selfPub = _selfPubkey.value ?: return@withContext
+        val now = NostrEvent.unixNow()
+        val voteId = "reporter_${reporterPubkey}_${selfPub.take(12)}"
+        db.communityAuditVoteDao().upsert(
+            CommunityAuditVoteEntity(
+                voteId = voteId,
+                subjectKey = reporterPubkey,
+                subjectType = "REPORTER",
+                voterPubkey = selfPub,
+                voteType = voteType,
+                weight = 1.0,
+                reason = reason,
+                createdAt = now
+            )
+        )
+        val labelVal = if (voteType == CollectiveIntelligence.VOTE_TRUST_REPORTER) "trust-reporter" else "flag-abusive"
+        val sec = secretBytes
+        if (sec != null) {
+            val ev = NostrEvent(
+                kind = 1985,
+                createdAt = now,
+                tags = listOf(
+                    listOf("L", "mariagram-audit"),
+                    listOf("l", labelVal, "mariagram-audit"),
+                    listOf("p", reporterPubkey),
+                    listOf("subject", reporterPubkey),
+                    listOf("subject_type", "REPORTER")
+                ),
+                content = reason
+            ).sign(sec)
+            if (ev != null) relayPool.publish(ev)
+        }
+        _actionNotice.value = if (voteType == CollectiveIntelligence.VOTE_TRUST_REPORTER) {
+            "Reporter marked trustworthy"
+        } else {
+            "Reporter flagged for false/abusive reporting"
         }
     }
 
@@ -719,10 +911,12 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         val savedTheme = _darkTheme.value
         val savedHideReported = _hideReportedContent.value
         val savedSpamShield = _dmSpamShield.value
+        val savedLang = _appLanguage.value
         wipeDatabase()
         db.kvDao().put(KvEntity("dark_theme", savedTheme.toString()))
         db.kvDao().put(KvEntity("hide_reported", savedHideReported.toString()))
         db.kvDao().put(KvEntity("dm_spam_shield", savedSpamShield.toString()))
+        db.kvDao().put(KvEntity("app_language", savedLang))
         _acceptedDmPubkeys.value = emptySet()
         synchronized(subscribedProfileAuthors) { subscribedProfileAuthors.clear() }
         secretBytes = secBytes
@@ -761,6 +955,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         relayPool.unsubscribe("profiles")
         relayPool.unsubscribe("stories")
         relayPool.unsubscribe("geo")
+        relayPool.unsubscribe("safety")
         relayPool.unsubscribe("directory")
         relayPool.shutdown()
         relayPool.setIdentity(null)
@@ -768,6 +963,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         secretBytes = null
         keyStore.clear()
         val savedTheme = _darkTheme.value
+        val savedLang = _appLanguage.value
         wipeDatabase()
         runCatching {
             mediaCacheDir.listFiles()?.forEach { it.delete() }
@@ -775,6 +971,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         db.kvDao().put(KvEntity("dark_theme", savedTheme.toString()))
         db.kvDao().put(KvEntity("hide_reported", "true"))
         db.kvDao().put(KvEntity("dm_spam_shield", "true"))
+        db.kvDao().put(KvEntity("app_language", savedLang))
         _hideReportedContent.value = true
         _dmSpamShield.value = true
         _acceptedDmPubkeys.value = emptySet()
@@ -1084,13 +1281,22 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         canAddMembers: Boolean,
         antiSpamEnabled: Boolean,
         blockedWords: String,
-        tagsRaw: String = ""
+        tagsRaw: String = "",
+        isChannel: Boolean? = null
     ) = withContext(Dispatchers.IO) {
         val existing = db.groupDao().getByKey(chatKey) ?: return@withContext
+        val selfPub = _selfPubkey.value
+        val actorMember = selfPub?.let { db.groupDao().getMember(chatKey, it) }
+        val isOwner = existing.ownerPubkey == selfPub || actorMember?.role == GroupRoles.OWNER
+        if (!isOwner && !GroupRoles.hasAdminPermission(actorMember) { it.canChangeInfo }) {
+            _actionNotice.value = "Missing permission to change info & rules"
+            return@withContext
+        }
         val parsedTags = if (tagsRaw.isNotBlank()) parseTagsInput(tagsRaw) else parseTagsInput(existing.tags)
         val updated = existing.copy(
             name = name.trim().take(128).ifEmpty { existing.name },
             about = about.trim().take(1024),
+            isChannel = isChannel ?: existing.isChannel,
             isBroadcastOnly = isBroadcastOnly,
             slowModeSec = slowModeSec.coerceAtLeast(0),
             canSendMedia = canSendMedia,
@@ -1115,6 +1321,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 put("antispam", antiSpamEnabled)
             }.toString())
         )
+        if (updated.isChannel) tags.add(listOf("t", "channel"))
         parsedTags.forEach { t -> tags.add(listOf("t", t)) }
         if (isBroadcastOnly) tags.add(listOf("closed"))
         val ev = NostrEvent(
@@ -1124,15 +1331,64 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             content = ""
         ).sign(sec)
         if (ev != null) relayPool.publish(ev, listOf(existing.relay))
+        _actionNotice.value = "Group/channel settings updated"
     }
 
     suspend fun setGroupMemberRole(chatKey: String, targetPubkey: String, newRole: String) = withContext(Dispatchers.IO) {
-        val group = db.groupDao().getByKey(chatKey) ?: return@withContext
-        if (newRole == GroupRoles.BANNED) {
-            db.groupDao().upsertMember(GroupMemberEntity(chatKey, targetPubkey, role = GroupRoles.BANNED))
-        } else {
-            db.groupDao().upsertMember(GroupMemberEntity(chatKey, targetPubkey, role = newRole))
+        val defaultPermsJson = when (newRole) {
+            GroupRoles.OWNER -> AdminPermissions.ownerDefaults().toJson()
+            GroupRoles.ADMIN -> AdminPermissions.adminDefaults().toJson()
+            GroupRoles.MOD -> AdminPermissions.modDefaults().toJson()
+            GroupRoles.MUTED, GroupRoles.BANNED -> MemberRestrictions.readOnly().toJson()
+            else -> MemberRestrictions.defaultAllowed().toJson()
         }
+        val existing = db.groupDao().getMember(chatKey, targetPubkey)
+        updateMemberPermissionsAndRole(
+            chatKey = chatKey,
+            targetPubkey = targetPubkey,
+            newRole = newRole,
+            customTitle = existing?.customTitle.orEmpty(),
+            permissionsJson = defaultPermsJson,
+            mutedUntilSec = if (newRole == GroupRoles.MUTED) existing?.mutedUntilSec ?: 0L else 0L
+        )
+    }
+
+    suspend fun updateMemberPermissionsAndRole(
+        chatKey: String,
+        targetPubkey: String,
+        newRole: String,
+        customTitle: String = "",
+        permissionsJson: String = "",
+        mutedUntilSec: Long = 0L
+    ) = withContext(Dispatchers.IO) {
+        val group = db.groupDao().getByKey(chatKey) ?: return@withContext
+        val selfPub = _selfPubkey.value
+        val actorMember = selfPub?.let { db.groupDao().getMember(chatKey, it) }
+        val actorRole = if (group.ownerPubkey == selfPub) GroupRoles.OWNER else (actorMember?.role ?: GroupRoles.MEMBER)
+        val targetExisting = db.groupDao().getMember(chatKey, targetPubkey)
+        if (selfPub != targetPubkey && actorRole != GroupRoles.OWNER) {
+            val needPromote = GroupRoles.isPrivileged(newRole) || GroupRoles.isPrivileged(targetExisting?.role)
+            val allowed = if (needPromote) {
+                GroupRoles.hasAdminPermission(actorMember) { it.canPromoteAdmins }
+            } else {
+                GroupRoles.hasAdminPermission(actorMember) { it.canBanUsers }
+            }
+            if (!allowed || !GroupRoles.canModerate(actorRole, targetExisting?.role)) {
+                _actionNotice.value = "Insufficient admin permissions"
+                return@withContext
+            }
+        }
+        val cleanTitle = customTitle.trim().take(24)
+        db.groupDao().upsertMember(
+            GroupMemberEntity(
+                chatKey = chatKey,
+                pubkey = targetPubkey,
+                role = newRole,
+                mutedUntilSec = mutedUntilSec,
+                customTitle = cleanTitle,
+                permissionsJson = permissionsJson
+            )
+        )
         val activeCount = db.groupDao().getMembers(chatKey).size.coerceAtLeast(1)
         db.groupDao().updateMemberCount(chatKey, activeCount)
 
@@ -1145,14 +1401,147 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 content = ""
             ).sign(sec)
         } else {
+            val evTags = mutableListOf(
+                listOf("h", group.groupId),
+                listOf("p", targetPubkey),
+                listOf("role", newRole)
+            )
+            if (cleanTitle.isNotEmpty()) evTags.add(listOf("title", cleanTitle))
+            if (permissionsJson.isNotBlank()) evTags.add(listOf("mariagram_member_perm", permissionsJson))
+            if (mutedUntilSec > 0L) evTags.add(listOf("muted_until", mutedUntilSec.toString()))
             NostrEvent(
                 kind = 9000,
                 createdAt = NostrEvent.unixNow(),
-                tags = listOf(listOf("h", group.groupId), listOf("p", targetPubkey), listOf("role", newRole)),
+                tags = evTags,
                 content = ""
             ).sign(sec)
         }
         if (ev != null) relayPool.publish(ev, listOf(group.relay))
+        _actionNotice.value = "Updated member role & permissions"
+    }
+
+    suspend fun inviteMemberToGroup(
+        chatKey: String,
+        queryOrPubkey: String,
+        role: String = GroupRoles.MEMBER
+    ): Boolean = withContext(Dispatchers.IO) {
+        val group = db.groupDao().getByKey(chatKey) ?: return@withContext false
+        val selfPub = _selfPubkey.value
+        val actorMember = selfPub?.let { db.groupDao().getMember(chatKey, it) }
+        val isStaffInvite = group.ownerPubkey == selfPub || GroupRoles.hasAdminPermission(actorMember) { it.canInviteUsers }
+        if (!group.canAddMembers && !isStaffInvite) {
+            _actionNotice.value = "Adding members is restricted to admins"
+            return@withContext false
+        }
+        val pubkey = resolvePubkey(queryOrPubkey) ?: return@withContext false
+        ensureProfileExists(pubkey)
+        requestProfiles(listOf(pubkey))
+        db.groupDao().upsertMember(GroupMemberEntity(chatKey = chatKey, pubkey = pubkey, role = role))
+        val activeCount = db.groupDao().getMembers(chatKey).size.coerceAtLeast(1)
+        db.groupDao().updateMemberCount(chatKey, activeCount)
+        val sec = secretBytes
+        if (sec != null) {
+            val ev = NostrEvent(
+                kind = 9000,
+                createdAt = NostrEvent.unixNow(),
+                tags = listOf(listOf("h", group.groupId), listOf("p", pubkey), listOf("role", role)),
+                content = ""
+            ).sign(sec)
+            if (ev != null) relayPool.publish(ev, listOf(group.relay))
+        }
+        _actionNotice.value = "Member added"
+        true
+    }
+
+    suspend fun transferGroupOwnership(chatKey: String, newOwnerPubkey: String) = withContext(Dispatchers.IO) {
+        val group = db.groupDao().getByKey(chatKey) ?: return@withContext
+        val selfPub = _selfPubkey.value ?: return@withContext
+        val selfMember = db.groupDao().getMember(chatKey, selfPub)
+        if (group.ownerPubkey != selfPub && selfMember?.role != GroupRoles.OWNER) {
+            _actionNotice.value = "Only the group/channel owner can transfer ownership"
+            return@withContext
+        }
+        db.groupDao().upsert(group.copy(ownerPubkey = newOwnerPubkey))
+        db.groupDao().upsertMember(
+            GroupMemberEntity(
+                chatKey = chatKey,
+                pubkey = newOwnerPubkey,
+                role = GroupRoles.OWNER,
+                customTitle = "Owner",
+                permissionsJson = AdminPermissions.ownerDefaults().toJson()
+            )
+        )
+        if (selfPub != newOwnerPubkey) {
+            db.groupDao().upsertMember(
+                GroupMemberEntity(
+                    chatKey = chatKey,
+                    pubkey = selfPub,
+                    role = GroupRoles.ADMIN,
+                    permissionsJson = AdminPermissions.adminDefaults().toJson()
+                )
+            )
+        }
+        val sec = secretBytes
+        if (sec != null) {
+            val ev = NostrEvent(
+                kind = 9000,
+                createdAt = NostrEvent.unixNow(),
+                tags = listOf(listOf("h", group.groupId), listOf("p", newOwnerPubkey), listOf("role", GroupRoles.OWNER)),
+                content = "Ownership transferred"
+            ).sign(sec)
+            if (ev != null) relayPool.publish(ev, listOf(group.relay))
+        }
+        _actionNotice.value = "Ownership transferred"
+    }
+
+    suspend fun leaveGroupOrChannel(chatKey: String) = withContext(Dispatchers.IO) {
+        val group = db.groupDao().getByKey(chatKey) ?: return@withContext
+        val selfPub = _selfPubkey.value
+        if (selfPub != null) {
+            db.groupDao().removeMember(chatKey, selfPub)
+        }
+        db.groupDao().upsert(group.copy(isJoined = false))
+        val dKey = groupDialogKey(chatKey)
+        db.messageDao().deleteDialog(dKey)
+        db.dialogStateDao().delete(dKey)
+        val sec = secretBytes
+        if (sec != null) {
+            val leaveEv = NostrEvent(
+                kind = 9022,
+                createdAt = NostrEvent.unixNow(),
+                tags = listOf(listOf("h", group.groupId)),
+                content = ""
+            ).sign(sec)
+            if (leaveEv != null) relayPool.publish(leaveEv, listOf(group.relay))
+        }
+        _actionNotice.value = "Left ${group.name ?: group.groupId}"
+    }
+
+    suspend fun deleteGroupOrChannel(chatKey: String) = withContext(Dispatchers.IO) {
+        val group = db.groupDao().getByKey(chatKey) ?: return@withContext
+        val selfPub = _selfPubkey.value
+        val selfMember = selfPub?.let { db.groupDao().getMember(chatKey, it) }
+        val isOwner = group.ownerPubkey == selfPub || selfMember?.role == GroupRoles.OWNER
+        if (!isOwner) {
+            leaveGroupOrChannel(chatKey)
+            return@withContext
+        }
+        val sec = secretBytes
+        if (sec != null) {
+            val delEv = NostrEvent(
+                kind = 9008,
+                createdAt = NostrEvent.unixNow(),
+                tags = listOf(listOf("h", group.groupId)),
+                content = "Group deleted by owner"
+            ).sign(sec)
+            if (delEv != null) relayPool.publish(delEv, listOf(group.relay))
+        }
+        val dKey = groupDialogKey(chatKey)
+        db.messageDao().deleteDialog(dKey)
+        db.dialogStateDao().delete(dKey)
+        db.groupDao().clearMembers(chatKey)
+        db.groupDao().deleteByKey(chatKey)
+        _actionNotice.value = "Deleted ${group.name ?: group.groupId}"
     }
 
     suspend fun removeGroupMember(chatKey: String, targetPubkey: String) = withContext(Dispatchers.IO) {
@@ -1323,7 +1712,16 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         db.groupDao().clearMembers(chatKey)
         members.forEach { pub ->
             val role = if (pub == selfPub) GroupRoles.OWNER else GroupRoles.MEMBER
-            db.groupDao().upsertMember(GroupMemberEntity(chatKey, pub, role = role))
+            val permsJson = if (pub == selfPub) AdminPermissions.ownerDefaults().toJson() else ""
+            db.groupDao().upsertMember(
+                GroupMemberEntity(
+                    chatKey = chatKey,
+                    pubkey = pub,
+                    role = role,
+                    customTitle = if (pub == selfPub) "Owner" else "",
+                    permissionsJson = permsJson
+                )
+            )
             if (pub != selfPub) {
                 val addEv = NostrEvent(
                     kind = 9000,
@@ -1364,6 +1762,100 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
 
     suspend fun markStoryViewed(eventId: String) = withContext(Dispatchers.IO) {
         db.storyDao().markViewed(eventId)
+    }
+
+    suspend fun editStory(eventId: String, newText: String) = withContext(Dispatchers.IO) {
+        val clean = newText.trim().take(400)
+        if (clean.isEmpty()) return@withContext
+        val existing = db.storyDao().getById(eventId) ?: return@withContext
+        if (existing.pubkey != _selfPubkey.value) return@withContext
+        db.storyDao().updateText(eventId, clean)
+        val sec = secretBytes
+        if (sec != null) {
+            val ev = NostrEvent(
+                kind = 1,
+                createdAt = NostrEvent.unixNow(),
+                tags = listOf(listOf("t", "mariagram-story"), listOf("e", eventId, "", "edit")),
+                content = clean
+            ).sign(sec)
+            if (ev != null) relayPool.publish(ev)
+        }
+        _actionNotice.value = "Story updated"
+    }
+
+    suspend fun deleteStory(eventId: String) = withContext(Dispatchers.IO) {
+        db.storyDao().deleteById(eventId)
+        val sec = secretBytes
+        if (sec != null) {
+            val ev = NostrEvent(
+                kind = 5,
+                createdAt = NostrEvent.unixNow(),
+                tags = listOf(listOf("e", eventId)),
+                content = "Story deleted"
+            ).sign(sec)
+            if (ev != null) relayPool.publish(ev)
+        }
+        _actionNotice.value = "Story deleted"
+    }
+
+    suspend fun toggleStoryLike(eventId: String) = withContext(Dispatchers.IO) {
+        val story = db.storyDao().getById(eventId) ?: return@withContext
+        val nextLiked = !story.isLikedByMe
+        val nextCount = (story.likeCount + if (nextLiked) 1 else -1).coerceAtLeast(0)
+        db.storyDao().setLikeState(eventId, nextCount, nextLiked)
+        if (nextLiked) {
+            publishLikeReaction(targetId = eventId, targetPubkey = story.pubkey, extraTag = null)
+        }
+    }
+
+    suspend fun toggleProfileLike(pubkey: String) = withContext(Dispatchers.IO) {
+        ensureProfileExists(pubkey)
+        val profile = db.profileDao().getByPubkey(pubkey) ?: return@withContext
+        val nextLiked = !profile.isLikedByMe
+        val nextCount = (profile.likeCount + if (nextLiked) 1 else -1).coerceAtLeast(0)
+        db.profileDao().setLikeState(pubkey, nextCount, nextLiked)
+        if (nextLiked) {
+            publishLikeReaction(targetId = null, targetPubkey = pubkey, extraTag = null)
+        }
+    }
+
+    suspend fun toggleGroupLike(chatKey: String) = withContext(Dispatchers.IO) {
+        val group = db.groupDao().getByKey(chatKey) ?: return@withContext
+        val nextLiked = !group.isLikedByMe
+        val nextCount = (group.likeCount + if (nextLiked) 1 else -1).coerceAtLeast(0)
+        db.groupDao().setLikeState(chatKey, nextCount, nextLiked)
+        if (nextLiked) {
+            val sec = secretBytes ?: return@withContext
+            val ev = NostrEvent(
+                kind = 7,
+                createdAt = NostrEvent.unixNow(),
+                tags = listOf(listOf("h", group.groupId), listOf("a", "39000:${group.groupId}")),
+                content = "❤️"
+            ).sign(sec)
+            if (ev != null) relayPool.publish(ev, listOf(group.relay))
+        }
+    }
+
+    suspend fun clearOwnMapPin() = withContext(Dispatchers.IO) {
+        val selfPub = _selfPubkey.value ?: return@withContext
+        val existing = db.profileDao().getByPubkey(selfPub) ?: return@withContext
+        db.profileDao().upsert(existing.copy(geohash = null, latitude = null, longitude = null))
+        _actionNotice.value = "Map check-in removed"
+    }
+
+    private fun publishLikeReaction(targetId: String?, targetPubkey: String?, extraTag: List<String>?) {
+        val sec = secretBytes ?: return
+        val tags = mutableListOf<List<String>>()
+        if (!targetId.isNullOrBlank()) tags.add(listOf("e", targetId))
+        if (!targetPubkey.isNullOrBlank()) tags.add(listOf("p", targetPubkey))
+        if (extraTag != null) tags.add(extraTag)
+        val ev = NostrEvent(
+            kind = 7,
+            createdAt = NostrEvent.unixNow(),
+            tags = tags,
+            content = "+"
+        ).sign(sec) ?: return
+        relayPool.publish(ev)
     }
 
     suspend fun sendTextMessage(
@@ -1509,14 +2001,17 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         } else {
             val chatKey = extractGroupChatKey(dialogKey) ?: return false
             val group = db.groupDao().getByKey(chatKey) ?: return false
-            val selfRole = db.groupDao().getMember(chatKey, selfPub)?.role
+            val senderMember = db.groupDao().getMember(chatKey, selfPub)
+            val selfRole = senderMember?.role
                 ?: if (group.ownerPubkey == selfPub) GroupRoles.OWNER else GroupRoles.MEMBER
             val recent = db.messageDao().getRecentBySender(dialogKey, selfPub, now - 300L)
-            when (val verdict = SpamShield.evaluate(group, selfRole, text, recent, now)) {
+            when (val verdict = SpamShield.evaluate(group, selfRole, text, recent, now, senderMember, messageType)) {
                 is AntiSpamVerdict.Blocked -> {
                     _actionNotice.value = verdict.reason
                     if (verdict.autoMute) {
-                        db.groupDao().upsertMember(GroupMemberEntity(chatKey, selfPub, role = GroupRoles.MUTED))
+                        db.groupDao().upsertMember(
+                            GroupMemberEntity(chatKey, selfPub, role = GroupRoles.MUTED, mutedUntilSec = now + 3600L)
+                        )
                     }
                     return false
                 }
@@ -1632,8 +2127,41 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         bot
     }
 
+    suspend fun editBotOrApp(
+        botId: String,
+        name: String,
+        username: String,
+        description: String,
+        appType: String,
+        gameKind: String,
+        commands: List<Pair<String, String>>
+    ) = withContext(Dispatchers.IO) {
+        val existing = db.botAppDao().getById(botId) ?: return@withContext
+        val updated = existing.copy(
+            name = name.trim().take(48).ifEmpty { existing.name },
+            username = username.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9_]"), "").ifEmpty { existing.username },
+            description = description.trim().take(240),
+            appType = appType,
+            gameKind = gameKind,
+            commandsJson = BotEngine.buildCommandsJson(commands)
+        )
+        db.botAppDao().upsert(updated)
+        _actionNotice.value = "Updated ${updated.name}"
+    }
+
+    suspend fun toggleBotLike(botId: String) = withContext(Dispatchers.IO) {
+        val bot = db.botAppDao().getById(botId) ?: return@withContext
+        val nextLiked = !bot.isLikedByMe
+        val nextCount = (bot.likeCount + if (nextLiked) 1 else -1).coerceAtLeast(0)
+        db.botAppDao().setLikeState(botId, nextCount, nextLiked)
+        if (nextLiked) {
+            publishLikeReaction(targetId = null, targetPubkey = bot.botPubkey, extraTag = listOf("t", "mariagram-bot"))
+        }
+    }
+
     suspend fun deleteBotOrApp(botId: String) = withContext(Dispatchers.IO) {
         db.botAppDao().deleteById(botId)
+        _actionNotice.value = "Bot / Mini-App deleted"
     }
 
     suspend fun updateBotHighScore(botId: String, score: Int) = withContext(Dispatchers.IO) {
@@ -1687,7 +2215,31 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     suspend fun editMessage(eventId: String, newText: String) = withContext(Dispatchers.IO) {
         val clean = newText.trim()
         if (clean.isEmpty()) return@withContext
-        db.messageDao().updateText(eventId, clean)
+        val msg = db.messageDao().getByEventId(eventId) ?: return@withContext
+        if (msg.messageType == "POLL" && !msg.extraJson.isNullOrBlank()) {
+            runCatching {
+                val obj = JSONObject(msg.extraJson)
+                obj.put("question", clean)
+                db.messageDao().updateExtraJson(eventId, obj.toString())
+            }
+            db.messageDao().updateText(eventId, "Poll: $clean")
+        } else {
+            db.messageDao().updateText(eventId, clean)
+        }
+        val chatKey = extractGroupChatKey(msg.dialogKey)
+        val sec = secretBytes
+        if (sec != null && chatKey != null) {
+            val group = db.groupDao().getByKey(chatKey)
+            if (group != null) {
+                val ev = NostrEvent(
+                    kind = 9,
+                    createdAt = NostrEvent.unixNow(),
+                    tags = listOf(listOf("h", group.groupId), listOf("e", eventId, group.relay, "edit")),
+                    content = clean
+                ).sign(sec)
+                if (ev != null) relayPool.publish(ev, listOf(group.relay))
+            }
+        }
     }
 
     suspend fun toggleReaction(dialogKey: String, eventId: String, emoji: String) = withContext(Dispatchers.IO) {
@@ -1702,18 +2254,22 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             obj.remove(emoji)
         } else {
             obj.put(emoji, 1)
-            if (isGroupDialog(dialogKey)) {
-                val sec = secretBytes
-                val chatKey = extractGroupChatKey(dialogKey)
-                val group = chatKey?.let { db.groupDao().getByKey(it) }
-                if (sec != null && group != null) {
-                    val reactEv = NostrEvent(
-                        kind = 7,
-                        createdAt = NostrEvent.unixNow(),
-                        tags = listOf(listOf("e", eventId), listOf("p", msg.senderPubkey), listOf("h", group.groupId)),
-                        content = emoji
-                    ).sign(sec)
-                    if (reactEv != null) relayPool.publish(reactEv, listOf(group.relay))
+            val sec = secretBytes
+            if (sec != null) {
+                if (isGroupDialog(dialogKey)) {
+                    val chatKey = extractGroupChatKey(dialogKey)
+                    val group = chatKey?.let { db.groupDao().getByKey(it) }
+                    if (group != null) {
+                        val reactEv = NostrEvent(
+                            kind = 7,
+                            createdAt = NostrEvent.unixNow(),
+                            tags = listOf(listOf("e", eventId), listOf("p", msg.senderPubkey), listOf("h", group.groupId)),
+                            content = emoji
+                        ).sign(sec)
+                        if (reactEv != null) relayPool.publish(reactEv, listOf(group.relay))
+                    }
+                } else {
+                    publishLikeReaction(targetId = eventId, targetPubkey = msg.senderPubkey, extraTag = null)
                 }
             }
         }
@@ -1727,7 +2283,32 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     }
 
     suspend fun deleteMessage(eventId: String) = withContext(Dispatchers.IO) {
+        val msg = db.messageDao().getByEventId(eventId)
         db.messageDao().deleteByEventId(eventId)
+        val sec = secretBytes ?: return@withContext
+        if (msg != null) {
+            val chatKey = extractGroupChatKey(msg.dialogKey)
+            if (chatKey != null) {
+                val group = db.groupDao().getByKey(chatKey)
+                if (group != null) {
+                    val delEv = NostrEvent(
+                        kind = 9005,
+                        createdAt = NostrEvent.unixNow(),
+                        tags = listOf(listOf("h", group.groupId), listOf("e", eventId)),
+                        content = "Deleted message"
+                    ).sign(sec)
+                    if (delEv != null) relayPool.publish(delEv, listOf(group.relay))
+                }
+            } else {
+                val delEv = NostrEvent(
+                    kind = 5,
+                    createdAt = NostrEvent.unixNow(),
+                    tags = listOf(listOf("e", eventId)),
+                    content = "Deleted message"
+                ).sign(sec)
+                if (delEv != null) relayPool.publish(delEv)
+            }
+        }
     }
 
     suspend fun sendVoiceMessage(
@@ -1759,16 +2340,17 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         if (!isPrivate) {
             val chatKey = extractGroupChatKey(dialogKey) ?: return@withContext false
             val group = db.groupDao().getByKey(chatKey)
-            val selfRole = db.groupDao().getMember(chatKey, selfPub)?.role
+            val senderMember = db.groupDao().getMember(chatKey, selfPub)
+            val selfRole = senderMember?.role
                 ?: if (group?.ownerPubkey == selfPub) GroupRoles.OWNER else GroupRoles.MEMBER
-            if (group != null && !GroupRoles.isPrivileged(selfRole)) {
-                if (group.isBroadcastOnly || selfRole == GroupRoles.MUTED || selfRole == GroupRoles.BANNED) {
-                    _actionNotice.value = "Posting is restricted in this group/channel."
-                    return@withContext false
-                }
-                if (!group.canSendMedia) {
-                    _actionNotice.value = "Media attachments are disabled for members in this group."
-                    return@withContext false
+            if (group != null) {
+                val recent = db.messageDao().getRecentBySender(dialogKey, selfPub, NostrEvent.unixNow() - 300L)
+                when (val verdict = SpamShield.evaluate(group, selfRole, caption, recent, NostrEvent.unixNow(), senderMember, messageType)) {
+                    is AntiSpamVerdict.Blocked -> {
+                        _actionNotice.value = verdict.reason
+                        return@withContext false
+                    }
+                    AntiSpamVerdict.Allowed -> Unit
                 }
             }
         }
@@ -1927,7 +2509,11 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             when {
                 event.kind == 0 -> applyProfile(event)
                 event.kind == 3 && event.pubkey == selfPub -> applyFollowList(event)
+                event.kind == 5 || event.kind == 9005 -> applyIncomingDeletion(event)
+                event.kind == 7 -> applyIncomingReaction(event)
                 event.kind == 10050 -> applyInboxRelays(event)
+                event.kind == 1984 -> applyCollectiveReport(event)
+                event.kind == 1985 -> applyCollectiveAudit(event)
                 event.kind == 1 && subscriptionId == "stories" -> applyStory(event)
                 event.kind == 1 -> applyGeoNote(event)
                 event.kind == 9 && subscriptionId.startsWith("groups:") ->
@@ -1953,10 +2539,6 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
 
             val dKey = dmDialogKey(dialogPubkey)
             val existingFlag = db.moderationDao().getByKey(userFlagKey(dialogPubkey))
-            if (!isOutgoing && (existingFlag?.isReported == true || existingFlag?.targetType == "SPAM_AUTO")) {
-                return@launch
-            }
-
             val existingProf = db.profileDao().getByPubkey(dialogPubkey)
             val st = db.dialogStateDao().getOne(dKey)
             val outgoingDialogs = db.messageDao().getDialogsWithOutgoing()
@@ -1969,27 +2551,51 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 st?.isSecretChat == true ||
                 !st?.draftText.isNullOrBlank()
 
+            var isQuarantined = false
+            var spamReason = ""
+            var spamScore = 0
+            var spamDetectedBy = ""
+
             val previewText = if (rumor.kind == 15) rumor.firstTag("alt").orEmpty() else rumor.content
-            if (_dmSpamShield.value && !isSenderTrusted) {
-                val verdict = DmSpamShield.classify(
-                    text = previewText,
-                    senderName = existingProf?.name,
-                    senderAbout = existingProf?.about,
-                    hasMedia = rumor.kind == 15
-                )
-                if (verdict.risk == DmSpamRisk.SPAM_SCAM) {
-                    db.moderationDao().upsert(
-                        ModerationFlagEntity(
-                            targetKey = userFlagKey(dialogPubkey),
-                            targetType = "SPAM_AUTO",
-                            displayName = existingProf?.name ?: Bech32.shortNpub(dialogPubkey),
-                            isHidden = true,
-                            isReported = false,
-                            reportReason = verdict.reason,
-                            updatedAt = NostrEvent.unixNow()
-                        )
+            if (!isOutgoing) {
+                if (existingFlag?.targetType == "SPAM_AUTO" || existingFlag?.isReported == true) {
+                    isQuarantined = true
+                    spamReason = existingFlag.reportReason.ifBlank { "Previously flagged as spam/scam" }
+                    spamScore = 80
+                    spamDetectedBy = "LOCAL_SHIELD"
+                } else {
+                    val collectiveUser = latestCollectiveSnapshot.verdictFor(userFlagKey(dialogPubkey))
+                    if (collectiveUser?.verdict == CollectiveVerdict.COLLECTIVE_QUARANTINE && !isSenderTrusted) {
+                        isQuarantined = true
+                        spamReason = "Collective shield: ${collectiveUser.topReason}"
+                        spamScore = (collectiveUser.weightedScore * 25).toInt().coerceIn(60, 100)
+                        spamDetectedBy = "COLLECTIVE"
+                    }
+                }
+                if (!isQuarantined && _dmSpamShield.value && !isSenderTrusted) {
+                    val verdict = DmSpamShield.classify(
+                        text = previewText,
+                        senderName = existingProf?.name,
+                        senderAbout = existingProf?.about,
+                        hasMedia = rumor.kind == 15
                     )
-                    return@launch
+                    if (verdict.risk == DmSpamRisk.SPAM_SCAM) {
+                        isQuarantined = true
+                        spamReason = verdict.reason
+                        spamScore = verdict.score
+                        spamDetectedBy = "LOCAL_SHIELD"
+                        db.moderationDao().upsert(
+                            ModerationFlagEntity(
+                                targetKey = userFlagKey(dialogPubkey),
+                                targetType = "SPAM_AUTO",
+                                displayName = existingProf?.name ?: Bech32.shortNpub(dialogPubkey),
+                                isHidden = true,
+                                isReported = false,
+                                reportReason = verdict.reason,
+                                updatedAt = NostrEvent.unixNow()
+                            )
+                        )
+                    }
                 }
             }
 
@@ -2033,13 +2639,17 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                     dateSec = date,
                     text = text,
                     mediaId = mediaId,
-                    unread = !isOutgoing,
+                    unread = !isOutgoing && !isQuarantined,
                     replyToEventId = replyId,
                     replyToText = replyMsg?.text?.ifBlank { "Attachment" }?.take(120),
                     replyToSender = replySender,
                     expiresAtSec = expiresAt,
                     messageType = msgType,
-                    extraJson = extraJson
+                    extraJson = extraJson,
+                    isSpamQuarantined = isQuarantined,
+                    spamReason = spamReason,
+                    spamScore = spamScore,
+                    spamDetectedBy = spamDetectedBy
                 )
             )
             db.kvDao().put(KvEntity("dm_since", NostrEvent.unixNow().toString()))
@@ -2069,6 +2679,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         db.kvDao().get("dark_theme")?.let { _darkTheme.value = it != "false" }
         db.kvDao().get("hide_reported")?.let { _hideReportedContent.value = it != "false" }
         db.kvDao().get("dm_spam_shield")?.let { _dmSpamShield.value = it != "false" }
+        db.kvDao().get("app_language")?.let { _appLanguage.value = it.ifBlank { "system" } }
         db.kvDao().get("accepted_dms")?.let { json ->
             runCatching {
                 val arr = JSONArray(json)
@@ -2085,6 +2696,8 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         db.storyDao().deleteAll()
         db.botAppDao().deleteAll()
         db.moderationDao().deleteAll()
+        db.networkReportDao().deleteAll()
+        db.communityAuditVoteDao().deleteAll()
         db.profileDao().deleteAll()
         db.groupDao().deleteAll()
         db.groupDao().deleteAllMembers()
@@ -2124,6 +2737,15 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             .put("since", NostrEvent.unixNow() - STORY_WINDOW_SECONDS)
             .put("limit", 40)
         relayPool.subscribe("stories", JSONArray().put(storyFilter).toString())
+
+        val safetyFilterReports = JSONObject()
+            .put("kinds", JSONArray().put(1984))
+            .put("limit", 120)
+        val safetyFilterAudits = JSONObject()
+            .put("kinds", JSONArray().put(1985))
+            .put("#L", JSONArray().put("mariagram-audit"))
+            .put("limit", 150)
+        relayPool.subscribe("safety", JSONArray().put(safetyFilterReports).put(safetyFilterAudits).toString())
 
         // Subscribe to recent Nostr map / geohash notes & public directory
         subscribeGeo(null)
@@ -2467,17 +3089,35 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
         val dKey = groupDialogKey(chatKey)
         val group = db.groupDao().getByKey(chatKey)
+        var isQuarantined = false
+        var spamReason = ""
+        var spamScore = 0
+        var spamDetectedBy = ""
         if (group != null && !isOutgoing) {
-            val senderRole = db.groupDao().getMember(chatKey, event.pubkey)?.role ?: GroupRoles.MEMBER
+            val senderMember = db.groupDao().getMember(chatKey, event.pubkey)
+            val senderRole = senderMember?.role ?: GroupRoles.MEMBER
             val recent = db.messageDao().getRecentBySender(dKey, event.pubkey, date - 60L)
-            when (val verdict = SpamShield.evaluate(group, senderRole, content, recent, date)) {
+            when (val verdict = SpamShield.evaluate(group, senderRole, content, recent, date, senderMember, msgType)) {
                 is AntiSpamVerdict.Blocked -> {
                     if (verdict.autoMute) {
-                        db.groupDao().upsertMember(GroupMemberEntity(chatKey, event.pubkey, role = GroupRoles.MUTED))
+                        db.groupDao().upsertMember(
+                            GroupMemberEntity(chatKey, event.pubkey, role = GroupRoles.MUTED, mutedUntilSec = date + 3600L)
+                        )
                     }
-                    return
+                    isQuarantined = true
+                    spamReason = verdict.reason
+                    spamScore = if (verdict.isModerationRule) 65 else 85
+                    spamDetectedBy = "GROUP_RULES"
                 }
-                AntiSpamVerdict.Allowed -> Unit
+                AntiSpamVerdict.Allowed -> {
+                    val collectiveUser = latestCollectiveSnapshot.verdictFor(userFlagKey(event.pubkey))
+                    if (collectiveUser?.verdict == CollectiveVerdict.COLLECTIVE_QUARANTINE) {
+                        isQuarantined = true
+                        spamReason = "Collective shield: ${collectiveUser.topReason}"
+                        spamScore = (collectiveUser.weightedScore * 25).toInt().coerceIn(60, 100)
+                        spamDetectedBy = "COLLECTIVE"
+                    }
+                }
             }
         }
         val autoDel = db.dialogStateDao().getOne(dKey)?.autoDeleteSec ?: 0L
@@ -2492,18 +3132,144 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 dateSec = date,
                 text = content,
                 mediaId = mediaId,
-                unread = !isOutgoing,
+                unread = !isOutgoing && !isQuarantined,
                 replyToEventId = replyId,
                 replyToText = replyMsg?.text?.ifBlank { "Attachment" }?.take(120),
                 replyToSender = replySender,
                 expiresAtSec = expiresAt,
                 messageType = msgType,
-                extraJson = extraJson
+                extraJson = extraJson,
+                isSpamQuarantined = isQuarantined,
+                spamReason = spamReason,
+                spamScore = spamScore,
+                spamDetectedBy = spamDetectedBy
             )
         )
         if (inserted > 0L) {
             requestProfiles(listOf(event.pubkey))
         }
+    }
+
+    private suspend fun applyIncomingDeletion(event: NostrEvent) {
+        val targetIds = event.tags.filter { it.size >= 2 && it[0] == "e" }.map { it[1] }
+        targetIds.forEach { eid ->
+            val msg = db.messageDao().getByEventId(eid)
+            if (msg != null && (msg.senderPubkey == event.pubkey || event.kind == 9005)) {
+                db.messageDao().deleteByEventId(eid)
+            }
+            val story = db.storyDao().getById(eid)
+            if (story != null && story.pubkey == event.pubkey) {
+                db.storyDao().deleteById(eid)
+            }
+        }
+    }
+
+    private suspend fun applyIncomingReaction(event: NostrEvent) {
+        val emoji = event.content.ifBlank { "❤️" }.take(8)
+        val eTag = event.firstTag("e")
+        if (!eTag.isNullOrBlank()) {
+            val msg = db.messageDao().getByEventId(eTag)
+            if (msg != null && event.pubkey != _selfPubkey.value) {
+                val obj = runCatching {
+                    if (msg.reactionsJson.isNullOrBlank()) JSONObject() else JSONObject(msg.reactionsJson)
+                }.getOrDefault(JSONObject())
+                obj.put(emoji, obj.optInt(emoji, 0) + 1)
+                db.messageDao().updateReactions(eTag, obj.toString())
+            }
+            val story = db.storyDao().getById(eTag)
+            if (story != null && event.pubkey != _selfPubkey.value) {
+                db.storyDao().setLikeState(eTag, story.likeCount + 1, story.isLikedByMe)
+            }
+            return
+        }
+        val pTag = event.firstTag("p")
+        if (!pTag.isNullOrBlank() && event.pubkey != _selfPubkey.value) {
+            val prof = db.profileDao().getByPubkey(pTag)
+            if (prof != null) {
+                db.profileDao().setLikeState(pTag, prof.likeCount + 1, prof.isLikedByMe)
+            }
+        }
+    }
+
+    private suspend fun applyCollectiveReport(event: NostrEvent) {
+        val eTag = event.tags.firstOrNull { it.size >= 2 && it[0] == "e" }
+        val hTag = event.tags.firstOrNull { it.size >= 2 && it[0] == "h" }
+        val pTag = event.tags.firstOrNull { it.size >= 2 && it[0] == "p" }
+        val explicitKey = event.firstTag("target_key")
+        val explicitType = event.firstTag("target_type")
+        val displayName = event.firstTag("display_name").orEmpty()
+
+        val targetType: String
+        val targetRef: String
+        val targetKey: String
+        when {
+            !explicitKey.isNullOrBlank() && !explicitType.isNullOrBlank() -> {
+                targetKey = explicitKey
+                targetType = explicitType
+                targetRef = eTag?.getOrNull(1) ?: hTag?.getOrNull(1) ?: pTag?.getOrNull(1) ?: explicitKey
+            }
+            eTag != null -> {
+                targetType = "MESSAGE"
+                targetRef = eTag[1]
+                targetKey = messageFlagKey(targetRef)
+            }
+            hTag != null -> {
+                targetType = "GROUP"
+                targetRef = hTag[1]
+                targetKey = groupFlagKey(targetRef)
+            }
+            pTag != null -> {
+                targetType = "USER"
+                targetRef = pTag[1]
+                targetKey = userFlagKey(targetRef)
+            }
+            else -> return
+        }
+        val category = eTag?.getOrNull(2) ?: hTag?.getOrNull(2) ?: pTag?.getOrNull(2) ?: "spam"
+        db.networkReportDao().upsert(
+            NetworkReportEntity(
+                reportId = event.id,
+                targetKey = targetKey,
+                targetType = targetType,
+                targetRef = targetRef,
+                targetDisplayName = displayName.ifBlank { targetRef.take(12) },
+                reporterPubkey = event.pubkey,
+                category = category,
+                reason = event.content.take(280),
+                createdAt = event.createdAt,
+                isLocal = event.pubkey == _selfPubkey.value
+            )
+        )
+        requestProfiles(listOf(event.pubkey))
+    }
+
+    private suspend fun applyCollectiveAudit(event: NostrEvent) {
+        val label = event.firstTag("l") ?: return
+        val subjectKey = event.firstTag("subject") ?: event.firstTag("p") ?: return
+        val subjectType = event.firstTag("subject_type") ?: when (label) {
+            "trust-reporter", "flag-abusive" -> "REPORTER"
+            else -> "REPORT"
+        }
+        val voteType = when (label) {
+            "confirm-report" -> CollectiveIntelligence.VOTE_CONFIRM_REPORT
+            "dispute-report" -> CollectiveIntelligence.VOTE_DISPUTE_REPORT
+            "trust-reporter" -> CollectiveIntelligence.VOTE_TRUST_REPORTER
+            "flag-abusive" -> CollectiveIntelligence.VOTE_FLAG_ABUSIVE
+            else -> return
+        }
+        db.communityAuditVoteDao().upsert(
+            CommunityAuditVoteEntity(
+                voteId = "${subjectType.lowercase()}_${subjectKey}_${event.pubkey.take(12)}",
+                subjectKey = subjectKey,
+                subjectType = subjectType,
+                voterPubkey = event.pubkey,
+                voteType = voteType,
+                weight = 1.0,
+                reason = event.content.take(240),
+                createdAt = event.createdAt
+            )
+        )
+        requestProfiles(listOf(event.pubkey))
     }
 
     private suspend fun applyGroupState(relay: String, event: NostrEvent, defaultJoined: Boolean = true) {
@@ -2539,17 +3305,33 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 )
             )
         } else if (event.kind == 39002) {
-            val prevRoles = db.groupDao().getMemberEntities(chatKey).associate { it.pubkey to it.role }
+            val prevEntities = db.groupDao().getMemberEntities(chatKey).associateBy { it.pubkey }
             val members = event.tags
                 .filter { it.size >= 2 && it[0] == "p" && it[1].matches(Regex("[0-9a-f]{64}")) }
-                .map { it[1] to (it.getOrNull(2) ?: prevRoles[it[1]] ?: GroupRoles.MEMBER) }
+                .map { it[1] to (it.getOrNull(2) ?: prevEntities[it[1]]?.role ?: GroupRoles.MEMBER) }
                 .distinctBy { it.first }
             db.groupDao().clearMembers(chatKey)
             members.forEach { (pub, role) ->
                 ensureProfileExists(pub)
-                db.groupDao().upsertMember(GroupMemberEntity(chatKey, pub, role = role))
+                val prev = prevEntities[pub]
+                db.groupDao().upsertMember(
+                    GroupMemberEntity(
+                        chatKey = chatKey,
+                        pubkey = pub,
+                        role = role,
+                        mutedUntilSec = prev?.mutedUntilSec ?: 0L,
+                        customTitle = prev?.customTitle.orEmpty(),
+                        permissionsJson = prev?.permissionsJson.orEmpty()
+                    )
+                )
             }
-            db.groupDao().upsert(existing.copy(memberCount = members.size.coerceAtLeast(1)))
+            val detectedOwner = members.firstOrNull { it.second == GroupRoles.OWNER }?.first ?: existing.ownerPubkey
+            db.groupDao().upsert(
+                existing.copy(
+                    memberCount = members.size.coerceAtLeast(1),
+                    ownerPubkey = detectedOwner
+                )
+            )
             requestProfiles(members.map { it.first })
         }
     }

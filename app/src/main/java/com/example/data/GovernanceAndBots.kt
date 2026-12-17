@@ -8,6 +8,135 @@ import java.util.Locale
 import kotlin.math.absoluteValue
 import kotlin.random.Random
 
+data class AdminPermissions(
+    val canChangeInfo: Boolean = false,
+    val canDeleteMessages: Boolean = false,
+    val canBanUsers: Boolean = false,
+    val canInviteUsers: Boolean = true,
+    val canPinMessages: Boolean = false,
+    val canManagePolls: Boolean = true,
+    val canPromoteAdmins: Boolean = false,
+    val canEditMessages: Boolean = false
+) {
+    fun toJson(): String = JSONObject()
+        .put("type", "ADMIN")
+        .put("canChangeInfo", canChangeInfo)
+        .put("canDeleteMessages", canDeleteMessages)
+        .put("canBanUsers", canBanUsers)
+        .put("canInviteUsers", canInviteUsers)
+        .put("canPinMessages", canPinMessages)
+        .put("canManagePolls", canManagePolls)
+        .put("canPromoteAdmins", canPromoteAdmins)
+        .put("canEditMessages", canEditMessages)
+        .toString()
+
+    companion object {
+        fun ownerDefaults() = AdminPermissions(
+            canChangeInfo = true,
+            canDeleteMessages = true,
+            canBanUsers = true,
+            canInviteUsers = true,
+            canPinMessages = true,
+            canManagePolls = true,
+            canPromoteAdmins = true,
+            canEditMessages = true
+        )
+
+        fun adminDefaults() = AdminPermissions(
+            canChangeInfo = true,
+            canDeleteMessages = true,
+            canBanUsers = true,
+            canInviteUsers = true,
+            canPinMessages = true,
+            canManagePolls = true,
+            canPromoteAdmins = false,
+            canEditMessages = true
+        )
+
+        fun modDefaults() = AdminPermissions(
+            canChangeInfo = false,
+            canDeleteMessages = true,
+            canBanUsers = true,
+            canInviteUsers = true,
+            canPinMessages = true,
+            canManagePolls = true,
+            canPromoteAdmins = false,
+            canEditMessages = false
+        )
+
+        fun fromMember(member: GroupMemberEntity?): AdminPermissions {
+            val role = member?.role ?: GroupRoles.MEMBER
+            if (role == GroupRoles.OWNER) return ownerDefaults()
+            if (!GroupRoles.isPrivileged(role)) return AdminPermissions(canInviteUsers = false, canManagePolls = false)
+            val fallback = if (role == GroupRoles.ADMIN) adminDefaults() else modDefaults()
+            val raw = member?.permissionsJson.orEmpty()
+            if (raw.isBlank()) return fallback
+            return runCatching {
+                val obj = JSONObject(raw)
+                AdminPermissions(
+                    canChangeInfo = obj.optBoolean("canChangeInfo", fallback.canChangeInfo),
+                    canDeleteMessages = obj.optBoolean("canDeleteMessages", fallback.canDeleteMessages),
+                    canBanUsers = obj.optBoolean("canBanUsers", fallback.canBanUsers),
+                    canInviteUsers = obj.optBoolean("canInviteUsers", fallback.canInviteUsers),
+                    canPinMessages = obj.optBoolean("canPinMessages", fallback.canPinMessages),
+                    canManagePolls = obj.optBoolean("canManagePolls", fallback.canManagePolls),
+                    canPromoteAdmins = obj.optBoolean("canPromoteAdmins", fallback.canPromoteAdmins),
+                    canEditMessages = obj.optBoolean("canEditMessages", fallback.canEditMessages)
+                )
+            }.getOrDefault(fallback)
+        }
+    }
+}
+
+data class MemberRestrictions(
+    val canSendText: Boolean = true,
+    val canSendMedia: Boolean = true,
+    val canSendLinks: Boolean = true,
+    val canSendPolls: Boolean = true,
+    val canSendStickers: Boolean = true
+) {
+    fun toJson(): String = JSONObject()
+        .put("type", "MEMBER")
+        .put("canSendText", canSendText)
+        .put("canSendMedia", canSendMedia)
+        .put("canSendLinks", canSendLinks)
+        .put("canSendPolls", canSendPolls)
+        .put("canSendStickers", canSendStickers)
+        .toString()
+
+    companion object {
+        fun defaultAllowed() = MemberRestrictions()
+        fun readOnly() = MemberRestrictions(
+            canSendText = false,
+            canSendMedia = false,
+            canSendLinks = false,
+            canSendPolls = false,
+            canSendStickers = false
+        )
+
+        fun fromMember(member: GroupMemberEntity?): MemberRestrictions {
+            if (member == null) return defaultAllowed()
+            if (member.role == GroupRoles.BANNED || member.role == GroupRoles.MUTED) {
+                return readOnly()
+            }
+            if (GroupRoles.isPrivileged(member.role)) return defaultAllowed()
+            val raw = member.permissionsJson
+            if (raw.isBlank()) return defaultAllowed()
+            return runCatching {
+                val obj = JSONObject(raw)
+                if (obj.optString("type") == "ADMIN") return defaultAllowed()
+                MemberRestrictions(
+                    canSendText = obj.optBoolean("canSendText", true),
+                    canSendMedia = obj.optBoolean("canSendMedia", true),
+                    canSendLinks = obj.optBoolean("canSendLinks", true),
+                    canSendPolls = obj.optBoolean("canSendPolls", true),
+                    canSendStickers = obj.optBoolean("canSendStickers", true)
+                )
+            }.getOrDefault(defaultAllowed())
+        }
+    }
+}
+
 object GroupRoles {
     const val OWNER = "OWNER"
     const val ADMIN = "ADMIN"
@@ -18,6 +147,16 @@ object GroupRoles {
 
     fun isPrivileged(role: String?): Boolean =
         role == OWNER || role == ADMIN || role == MOD
+
+    fun hasAdminPermission(
+        member: GroupMemberEntity?,
+        check: (AdminPermissions) -> Boolean
+    ): Boolean {
+        val role = member?.role ?: return false
+        if (role == OWNER) return true
+        if (!isPrivileged(role)) return false
+        return check(AdminPermissions.fromMember(member))
+    }
 
     fun canModerate(actorRole: String?, targetRole: String?): Boolean {
         val actorRank = rank(actorRole)
@@ -47,7 +186,11 @@ object GroupRoles {
 
 sealed class AntiSpamVerdict {
     data object Allowed : AntiSpamVerdict()
-    data class Blocked(val reason: String, val autoMute: Boolean = false) : AntiSpamVerdict()
+    data class Blocked(
+        val reason: String,
+        val autoMute: Boolean = false,
+        val isModerationRule: Boolean = false
+    ) : AntiSpamVerdict()
 }
 
 object SpamShield {
@@ -58,29 +201,58 @@ object SpamShield {
         senderRole: String,
         text: String,
         recentBySender: List<MessageEntity>,
-        nowSec: Long
+        nowSec: Long,
+        senderMember: GroupMemberEntity? = null,
+        messageType: String = "TEXT"
     ): AntiSpamVerdict {
-        if (senderRole == GroupRoles.BANNED) {
-            return AntiSpamVerdict.Blocked("You are banned from this group.")
+        val effectiveRole = if (
+            senderRole == GroupRoles.MUTED &&
+            senderMember != null &&
+            senderMember.mutedUntilSec > 0L &&
+            nowSec > senderMember.mutedUntilSec
+        ) {
+            GroupRoles.MEMBER
+        } else {
+            senderRole
         }
-        if (senderRole == GroupRoles.MUTED) {
-            return AntiSpamVerdict.Blocked("You are muted in this group.")
+
+        if (effectiveRole == GroupRoles.BANNED) {
+            return AntiSpamVerdict.Blocked("User is banned from this group.", isModerationRule = true)
         }
-        val isStaff = GroupRoles.isPrivileged(senderRole)
+        if (effectiveRole == GroupRoles.MUTED) {
+            return AntiSpamVerdict.Blocked("Member is currently muted.", isModerationRule = true)
+        }
+        val isStaff = GroupRoles.isPrivileged(effectiveRole)
         if (group.isBroadcastOnly && !isStaff) {
-            return AntiSpamVerdict.Blocked("Only owners and admins can post in this broadcast channel.")
+            return AntiSpamVerdict.Blocked("Only owners and admins can post in this broadcast channel.", isModerationRule = true)
         }
         if (isStaff) return AntiSpamVerdict.Allowed
+
+        val restrictions = MemberRestrictions.fromMember(senderMember)
+        when (messageType) {
+            "MEDIA", "VOICE" -> if (!restrictions.canSendMedia || !group.canSendMedia) {
+                return AntiSpamVerdict.Blocked("Media sending is restricted for this member.", isModerationRule = true)
+            }
+            "POLL" -> if (!restrictions.canSendPolls) {
+                return AntiSpamVerdict.Blocked("Creating polls is restricted for this member.", isModerationRule = true)
+            }
+            "STICKER" -> if (!restrictions.canSendStickers) {
+                return AntiSpamVerdict.Blocked("Sending stickers is restricted for this member.", isModerationRule = true)
+            }
+            else -> if (!restrictions.canSendText) {
+                return AntiSpamVerdict.Blocked("Text messaging is restricted for this member.", isModerationRule = true)
+            }
+        }
 
         if (group.slowModeSec > 0) {
             val last = recentBySender.firstOrNull()?.dateSec ?: 0L
             val wait = group.slowModeSec - (nowSec - last)
             if (last > 0L && wait > 0L) {
-                return AntiSpamVerdict.Blocked("Slow mode active: wait ${wait}s before sending again.")
+                return AntiSpamVerdict.Blocked("Slow mode active: wait ${wait}s before sending again.", isModerationRule = true)
             }
         }
 
-        if (!group.canSendLinks && LINK_REGEX.containsMatchIn(text)) {
+        if ((!group.canSendLinks || !restrictions.canSendLinks) && LINK_REGEX.containsMatchIn(text)) {
             return AntiSpamVerdict.Blocked("Links are disabled by group anti-spam rules.")
         }
 

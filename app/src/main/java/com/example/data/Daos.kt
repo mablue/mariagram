@@ -44,6 +44,9 @@ interface ProfileDao {
     @Query("UPDATE profiles SET tags = :tags WHERE pubkey = :pubkey")
     suspend fun setTags(pubkey: String, tags: String)
 
+    @Query("UPDATE profiles SET likeCount = :likeCount, isLikedByMe = :isLikedByMe WHERE pubkey = :pubkey")
+    suspend fun setLikeState(pubkey: String, likeCount: Int, isLikedByMe: Boolean)
+
     @Query("DELETE FROM profiles")
     suspend fun deleteAll()
 }
@@ -67,6 +70,12 @@ interface GroupDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(group: GroupEntity)
+
+    @Query("UPDATE groups_ SET likeCount = :likeCount, isLikedByMe = :isLikedByMe WHERE chatKey = :chatKey")
+    suspend fun setLikeState(chatKey: String, likeCount: Int, isLikedByMe: Boolean)
+
+    @Query("DELETE FROM groups_ WHERE chatKey = :chatKey")
+    suspend fun deleteByKey(chatKey: String)
 
     @Query("SELECT pubkey FROM group_members WHERE chatKey = :chatKey AND role != 'BANNED'")
     fun observeMembers(chatKey: String): Flow<List<String>>
@@ -114,18 +123,24 @@ interface MessageDao {
                m.dateSec AS lastDateSec,
                m.isOutgoing AS lastOutgoing,
                m.mediaId AS lastMediaId,
-               (SELECT COUNT(*) FROM messages u WHERE u.dialogKey = m.dialogKey AND u.unread = 1 AND u.isOutgoing = 0) AS unreadCount
+               (SELECT COUNT(*) FROM messages u WHERE u.dialogKey = m.dialogKey AND u.unread = 1 AND u.isOutgoing = 0 AND u.isSpamQuarantined = 0) AS unreadCount
         FROM messages m
         INNER JOIN (
-            SELECT dialogKey, MAX(id) AS topId FROM messages GROUP BY dialogKey
+            SELECT dialogKey, MAX(id) AS topId FROM messages WHERE isSpamQuarantined = 0 GROUP BY dialogKey
         ) t ON m.id = t.topId
         ORDER BY m.dateSec DESC, m.id DESC
         """
     )
     fun observeDialogSummaries(): Flow<List<DialogSummaryRow>>
 
-    @Query("SELECT * FROM messages WHERE dialogKey = :dialogKey AND (expiresAtSec = 0 OR expiresAtSec > :nowSec) ORDER BY dateSec ASC, id ASC")
+    @Query("SELECT * FROM messages WHERE dialogKey = :dialogKey AND isSpamQuarantined = 0 AND (expiresAtSec = 0 OR expiresAtSec > :nowSec) ORDER BY dateSec ASC, id ASC")
     fun observeMessages(dialogKey: String, nowSec: Long): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE isSpamQuarantined = 1 ORDER BY dateSec DESC, id DESC")
+    fun observeQuarantinedMessages(): Flow<List<MessageEntity>>
+
+    @Query("SELECT COUNT(*) FROM messages WHERE dialogKey = :dialogKey AND isSpamQuarantined = 1")
+    fun observeQuarantinedCountForDialog(dialogKey: String): Flow<Int>
 
     @Query("SELECT * FROM messages WHERE eventId = :eventId LIMIT 1")
     suspend fun getByEventId(eventId: String): MessageEntity?
@@ -157,10 +172,16 @@ interface MessageDao {
     @Query("UPDATE messages SET text = :newText, isEdited = 1 WHERE eventId = :eventId")
     suspend fun updateText(eventId: String, newText: String)
 
-    @Query("UPDATE messages SET extraJson = :extraJson WHERE eventId = :eventId")
+    @Query("UPDATE messages SET extraJson = :extraJson, isEdited = 1 WHERE eventId = :eventId")
     suspend fun updateExtraJson(eventId: String, extraJson: String?)
 
-    @Query("UPDATE messages SET unread = 0 WHERE dialogKey = :dialogKey AND isOutgoing = 0")
+    @Query("UPDATE messages SET isSpamQuarantined = 0, spamReason = '', spamScore = 0, spamDetectedBy = '' WHERE eventId = :eventId")
+    suspend fun restoreFromQuarantine(eventId: String)
+
+    @Query("UPDATE messages SET isSpamQuarantined = 1, spamReason = :reason, spamScore = :score, spamDetectedBy = :detectedBy, unread = 0 WHERE eventId = :eventId")
+    suspend fun moveToQuarantine(eventId: String, reason: String, score: Int, detectedBy: String)
+
+    @Query("UPDATE messages SET unread = 0 WHERE dialogKey = :dialogKey AND isOutgoing = 0 AND isSpamQuarantined = 0")
     suspend fun markRead(dialogKey: String)
 
     @Query("DELETE FROM messages WHERE expiresAtSec > 0 AND expiresAtSec <= :nowSec")
@@ -202,6 +223,9 @@ interface StoryDao {
     @Query("SELECT * FROM stories WHERE createdAt >= :minSec ORDER BY createdAt DESC LIMIT 100")
     fun observeRecent(minSec: Long): Flow<List<StoryEntity>>
 
+    @Query("SELECT * FROM stories WHERE eventId = :eventId LIMIT 1")
+    suspend fun getById(eventId: String): StoryEntity?
+
     @Query("SELECT eventId FROM stories WHERE pubkey = :pubkey LIMIT 50")
     suspend fun getEventIdsByPubkey(pubkey: String): List<String>
 
@@ -210,6 +234,15 @@ interface StoryDao {
 
     @Query("UPDATE stories SET viewed = 1 WHERE eventId = :eventId")
     suspend fun markViewed(eventId: String)
+
+    @Query("UPDATE stories SET text = :newText, isEdited = 1 WHERE eventId = :eventId")
+    suspend fun updateText(eventId: String, newText: String)
+
+    @Query("UPDATE stories SET likeCount = :likeCount, isLikedByMe = :isLikedByMe WHERE eventId = :eventId")
+    suspend fun setLikeState(eventId: String, likeCount: Int, isLikedByMe: Boolean)
+
+    @Query("DELETE FROM stories WHERE eventId = :eventId")
+    suspend fun deleteById(eventId: String)
 
     @Query("DELETE FROM stories")
     suspend fun deleteAll()
@@ -231,6 +264,9 @@ interface BotAppDao {
 
     @Query("UPDATE bots_apps SET highScore = :score WHERE botId = :botId")
     suspend fun updateHighScore(botId: String, score: Int)
+
+    @Query("UPDATE bots_apps SET likeCount = :likeCount, isLikedByMe = :isLikedByMe WHERE botId = :botId")
+    suspend fun setLikeState(botId: String, likeCount: Int, isLikedByMe: Boolean)
 
     @Query("DELETE FROM bots_apps WHERE botId = :botId")
     suspend fun deleteById(botId: String)
@@ -272,6 +308,33 @@ interface ModerationDao {
     suspend fun deleteByKey(targetKey: String)
 
     @Query("DELETE FROM moderation_flags")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface NetworkReportDao {
+    @Query("SELECT * FROM network_reports ORDER BY createdAt DESC LIMIT 500")
+    fun observeAll(): Flow<List<NetworkReportEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(report: NetworkReportEntity)
+
+    @Query("DELETE FROM network_reports WHERE targetKey = :targetKey AND reporterPubkey = :reporterPubkey")
+    suspend fun deleteByTargetAndReporter(targetKey: String, reporterPubkey: String)
+
+    @Query("DELETE FROM network_reports")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface CommunityAuditVoteDao {
+    @Query("SELECT * FROM community_audit_votes ORDER BY createdAt DESC LIMIT 800")
+    fun observeAll(): Flow<List<CommunityAuditVoteEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(vote: CommunityAuditVoteEntity)
+
+    @Query("DELETE FROM community_audit_votes")
     suspend fun deleteAll()
 }
 

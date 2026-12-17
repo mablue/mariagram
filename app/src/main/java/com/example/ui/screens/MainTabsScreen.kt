@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
@@ -114,9 +115,11 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.avatar.AvatarConfig
 import com.example.data.BotAppEntity
+import com.example.data.CollectiveSnapshot
 import com.example.data.DialogItem
 import com.example.data.GroupEntity
 import com.example.data.MapPin
+import com.example.data.MessageEntity
 import com.example.data.ModerationFlagEntity
 import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
@@ -127,9 +130,12 @@ import com.example.nostr.RelayStatus
 import com.example.ui.components.CreateGroupDialog
 import com.example.ui.components.NostrAvatar
 import com.example.ui.components.RelayStatusBadge
+import com.example.ui.components.ReportContentDialog
+import com.example.ui.components.ReportRequest
 import com.example.ui.components.ResolveTargetDialog
 import com.example.ui.components.TelegramSettingsIcon
 import com.example.ui.theme.LocalTelegramColors
+import com.example.ui.theme.LocaleHelper
 import com.example.ui.theme.TgBlue
 import com.example.ui.theme.TgOnlineGreen
 import com.example.ui.theme.TgRoseError
@@ -173,6 +179,9 @@ fun MainTabsScreen(
     groupRelay: String,
     darkTheme: Boolean,
     hasPasscode: Boolean,
+    appLanguage: String = LocaleHelper.LANG_SYSTEM,
+    quarantinedMessages: List<MessageEntity> = emptyList(),
+    collectiveSnapshot: CollectiveSnapshot = CollectiveSnapshot(),
     resolveBusy: Boolean,
     resolveError: String?,
     onOpenDialog: (String) -> Unit,
@@ -198,11 +207,25 @@ fun MainTabsScreen(
     onUpdateProfile: (String, String, String) -> Unit,
     onUpdateAvatar: (AvatarConfig) -> Unit,
     onCreateBot: (String, String, String, String, String, List<Pair<String, String>>) -> Unit,
+    onEditBot: (String, String, String, String, String, String, List<Pair<String, String>>) -> Unit = { _, _, _, _, _, _, _ -> },
+    onLikeBot: (String) -> Unit = {},
     onDeleteBot: (String) -> Unit,
     onUpdateBotHighScore: (String, Int) -> Unit,
     onSetPasscode: (String?) -> Unit,
     onPublishStory: (String) -> Unit,
     onMarkStoryViewed: (String) -> Unit,
+    onEditStory: (String, String) -> Unit = { _, _ -> },
+    onDeleteStory: (String) -> Unit = {},
+    onLikeStory: (String) -> Unit = {},
+    onToggleProfileLike: (String) -> Unit = {},
+    onToggleGroupLike: (String) -> Unit = {},
+    onClearOwnMapPin: () -> Unit = {},
+    onDeleteGroup: (String) -> Unit = {},
+    onSetAppLanguage: (String) -> Unit = {},
+    onRestoreQuarantined: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteQuarantined: (String) -> Unit = {},
+    onVoteReport: (String, String, String) -> Unit = { _, _, _ -> },
+    onVoteReporter: (String, String, String) -> Unit = { _, _, _ -> },
     onClearMapFocus: () -> Unit,
     onUpdateViewportLocation: (Double, Double) -> Unit,
     onBroadcastLocation: (Double, Double, String, String) -> Unit,
@@ -229,6 +252,7 @@ fun MainTabsScreen(
     var showBotStudio by remember { mutableStateOf(false) }
     var createGroupIsChannel by remember { mutableStateOf(false) }
     var showNewMessageSheet by remember { mutableStateOf(false) }
+    var pendingReportRequest by remember { mutableStateOf<ReportRequest?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -372,7 +396,10 @@ fun MainTabsScreen(
                                 onReportTarget = { key, type, name, pubOrId, reason, alsoHide ->
                                     onReportTarget(key, type, name, pubOrId, reason, alsoHide)
                                     scope.launch { snackbarHostState.showSnackbar("Reported \"$name\" (NIP-56)") }
-                                }
+                                },
+                                onToggleProfileLike = onToggleProfileLike,
+                                onToggleGroupLike = onToggleGroupLike,
+                                onDeleteGroup = onDeleteGroup
                             )
                         } else {
                             when (selectedTab) {
@@ -383,6 +410,9 @@ fun MainTabsScreen(
                                     messageRequests = messageRequests,
                                     blockedSpamDialogs = blockedSpamDialogs,
                                     blockedSpamCount = blockedSpamCount,
+                                    quarantinedMessages = quarantinedMessages,
+                                    collectiveSnapshot = collectiveSnapshot,
+                                    hideReportedContent = hideReportedContent,
                                     stories = stories,
                                     profilesByPubkey = profilesByPubkey,
                                     selectedFolder = selectedFolder,
@@ -401,6 +431,10 @@ fun MainTabsScreen(
                                         onPurgeAllSpam(includeRequests)
                                         scope.launch { snackbarHostState.showSnackbar("Cleaned spam & scam DMs") }
                                     },
+                                    onRestoreQuarantined = onRestoreQuarantined,
+                                    onDeleteQuarantined = onDeleteQuarantined,
+                                    onVoteReport = onVoteReport,
+                                    onVoteReporter = onVoteReporter,
                                     onTogglePin = onTogglePin,
                                     onToggleArchive = onToggleArchive,
                                     onToggleMute = onToggleMute,
@@ -426,10 +460,18 @@ fun MainTabsScreen(
                                         onPublishStory(text)
                                         scope.launch { snackbarHostState.showSnackbar("Story published to Nostr relays") }
                                     },
-                                    onMarkStoryViewed = onMarkStoryViewed
+                                    onMarkStoryViewed = onMarkStoryViewed,
+                                    onEditStory = onEditStory,
+                                    onDeleteStory = onDeleteStory,
+                                    onLikeStory = onLikeStory,
+                                    onReportTarget = { key, type, name, pubOrId, reason, alsoHide ->
+                                        onReportTarget(key, type, name, pubOrId, reason, alsoHide)
+                                        scope.launch { snackbarHostState.showSnackbar("Reported \"$name\" (NIP-56)") }
+                                    }
                                 )
                                 1 -> WorldMapScreen(
                                     selfProfile = selfProfile,
+                                    selfPubkey = selfPubkey,
                                     mapPins = mapPins,
                                     userLocation = userLocation,
                                     pendingFocus = pendingMapFocus,
@@ -445,6 +487,10 @@ fun MainTabsScreen(
                                         onCreateGroup(title, emptyList(), false, lat, lon, tags) {}
                                     },
                                     onOpenMapPin = onOpenMapPin,
+                                    onToggleProfileLike = onToggleProfileLike,
+                                    onToggleGroupLike = onToggleGroupLike,
+                                    onClearOwnPin = onClearOwnMapPin,
+                                    onDeleteGroup = onDeleteGroup,
                                     onReportTarget = { key, type, name, pubOrId, reason, alsoHide ->
                                         onReportTarget(key, type, name, pubOrId, reason, alsoHide)
                                         scope.launch { snackbarHostState.showSnackbar("Reported \"$name\" (NIP-56)") }
@@ -470,7 +516,8 @@ fun MainTabsScreen(
                                     onReportTarget = { key, type, name, pubOrId, reason, alsoHide ->
                                         onReportTarget(key, type, name, pubOrId, reason, alsoHide)
                                         scope.launch { snackbarHostState.showSnackbar("Reported \"$name\" (NIP-56)") }
-                                    }
+                                    },
+                                    onToggleProfileLike = onToggleProfileLike
                                 )
                                 3 -> RelaysTab(
                                     relayStatuses = relayStatuses,
@@ -497,9 +544,18 @@ fun MainTabsScreen(
                                     dmSpamShield = dmSpamShield,
                                     darkTheme = darkTheme,
                                     hasPasscode = hasPasscode,
+                                    appLanguage = appLanguage,
+                                    quarantinedMessages = quarantinedMessages,
+                                    collectiveSnapshot = collectiveSnapshot,
+                                    allProfiles = profilesByPubkey,
                                     onToggleTheme = onToggleTheme,
                                     onToggleHideReportedContent = onToggleHideReportedContent,
                                     onToggleDmSpamShield = onToggleDmSpamShield,
+                                    onSetAppLanguage = onSetAppLanguage,
+                                    onRestoreQuarantined = onRestoreQuarantined,
+                                    onDeleteQuarantined = onDeleteQuarantined,
+                                    onVoteReport = onVoteReport,
+                                    onVoteReporter = onVoteReporter,
                                     onUnhideFlag = onUnhideFlag,
                                     onOpenSavedMessages = onOpenSavedMessages,
                                     onOpenRelaysTab = { selectedTab = 3 },
@@ -522,8 +578,14 @@ fun MainTabsScreen(
                                         scope.launch { snackbarHostState.showSnackbar("Funny avatar saved & published!") }
                                     },
                                     onCreateBot = onCreateBot,
+                                    onEditBot = onEditBot,
+                                    onLikeBot = onLikeBot,
                                     onDeleteBot = onDeleteBot,
                                     onUpdateBotHighScore = onUpdateBotHighScore,
+                                    onReportTarget = { key, type, name, pubOrId, reason, alsoHide ->
+                                        onReportTarget(key, type, name, pubOrId, reason, alsoHide)
+                                        scope.launch { snackbarHostState.showSnackbar("Reported \"$name\" (NIP-56)") }
+                                    },
                                     onSetPasscode = { pin ->
                                         onSetPasscode(pin)
                                         scope.launch {
@@ -679,9 +741,31 @@ fun MainTabsScreen(
             canShareToActiveChat = false,
             onDismiss = { showBotStudio = false },
             onCreateBot = onCreateBot,
+            onEditBot = onEditBot,
+            onLikeBot = onLikeBot,
+            onReportBot = { bot ->
+                pendingReportRequest = ReportRequest(
+                    targetKey = NostrRepository.botFlagKey(bot.botId),
+                    targetType = "BOT",
+                    displayName = bot.name,
+                    pubkeyOrEventId = bot.botPubkey.ifBlank { bot.botId }
+                )
+            },
             onDeleteBot = onDeleteBot,
             onUpdateHighScore = onUpdateBotHighScore,
             onShareToChat = null
+        )
+    }
+
+    pendingReportRequest?.let { req ->
+        ReportContentDialog(
+            request = req,
+            hideReportedDefault = hideReportedContent,
+            onDismiss = { pendingReportRequest = null },
+            onSubmitReport = { reason, alsoHide ->
+                onReportTarget(req.targetKey, req.targetType, req.displayName, req.pubkeyOrEventId, reason, alsoHide)
+                pendingReportRequest = null
+            }
         )
     }
 
@@ -908,6 +992,9 @@ private fun ChatsTab(
     messageRequests: List<DialogItem>,
     blockedSpamDialogs: List<DialogItem>,
     blockedSpamCount: Int,
+    quarantinedMessages: List<MessageEntity>,
+    collectiveSnapshot: CollectiveSnapshot,
+    hideReportedContent: Boolean,
     stories: List<StoryEntity>,
     profilesByPubkey: Map<String, ProfileEntity>,
     selectedFolder: ChatFolder,
@@ -920,6 +1007,10 @@ private fun ChatsTab(
     onAcceptMessageRequest: (String, String) -> Unit,
     onBlockSpammer: (String, String, String) -> Unit,
     onPurgeAllSpam: (Boolean) -> Unit,
+    onRestoreQuarantined: (String, Boolean) -> Unit,
+    onDeleteQuarantined: (String) -> Unit,
+    onVoteReport: (String, String, String) -> Unit,
+    onVoteReporter: (String, String, String) -> Unit,
     onTogglePin: (String) -> Unit,
     onToggleArchive: (String) -> Unit,
     onToggleMute: (String) -> Unit,
@@ -930,12 +1021,18 @@ private fun ChatsTab(
     onOpenSavedMessages: () -> Unit,
     onCreateGroup: () -> Unit,
     onPublishStory: (String) -> Unit,
-    onMarkStoryViewed: (String) -> Unit
+    onMarkStoryViewed: (String) -> Unit,
+    onEditStory: (String, String) -> Unit,
+    onDeleteStory: (String) -> Unit,
+    onLikeStory: (String) -> Unit,
+    onReportTarget: (String, String, String, String, String, Boolean) -> Unit
 ) {
     val tg = LocalTelegramColors.current
     var actionTarget by remember { mutableStateOf<DialogItem?>(null) }
     var pendingDelete by remember { mutableStateOf<DialogItem?>(null) }
     var showRequestsSheet by remember { mutableStateOf(false) }
+    var showCollectiveSafety by remember { mutableStateOf(false) }
+    var storyReportRequest by remember { mutableStateOf<ReportRequest?>(null) }
 
     val archivedDialogs = remember(dialogs) { dialogs.filter { it.isArchived } }
     val activeDialogs = remember(dialogs) { dialogs.filter { !it.isArchived } }
@@ -978,7 +1075,18 @@ private fun ChatsTab(
                 stories = stories,
                 profilesByPubkey = profilesByPubkey,
                 onPublishStory = onPublishStory,
-                onMarkViewed = onMarkStoryViewed
+                onMarkViewed = onMarkStoryViewed,
+                onEditStory = onEditStory,
+                onDeleteStory = onDeleteStory,
+                onLikeStory = onLikeStory,
+                onReportStory = { story ->
+                    storyReportRequest = ReportRequest(
+                        targetKey = NostrRepository.storyFlagKey(story.eventId),
+                        targetType = "STORY",
+                        displayName = story.text.take(48).ifBlank { "Story" },
+                        pubkeyOrEventId = story.eventId
+                    )
+                }
             )
         }
         // Telegram Horizontal Folder Tabs
@@ -1063,10 +1171,17 @@ private fun ChatsTab(
             }
         }
 
-        val hasShieldItems = messageRequests.isNotEmpty() || blockedSpamDialogs.isNotEmpty() || blockedSpamCount > 0
+        val hasShieldItems = messageRequests.isNotEmpty() ||
+            blockedSpamDialogs.isNotEmpty() ||
+            blockedSpamCount > 0 ||
+            quarantinedMessages.isNotEmpty() ||
+            collectiveSnapshot.rankedTargets.isNotEmpty()
         if (!showArchivedView && hasShieldItems && selectedFolder == ChatFolder.ALL && searchQuery.isBlank()) {
+            val onlyCollectiveOrQuarantine = messageRequests.isEmpty() && blockedSpamDialogs.isEmpty() && blockedSpamCount == 0
             Surface(
-                onClick = { showRequestsSheet = true },
+                onClick = {
+                    if (onlyCollectiveOrQuarantine) showCollectiveSafety = true else showRequestsSheet = true
+                },
                 color = tg.cardBg,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1104,6 +1219,13 @@ private fun ChatsTab(
                                     if (isNotEmpty()) append(" • ")
                                     append("$blockedSpamCount Spam Blocked")
                                 }
+                                if (quarantinedMessages.isNotEmpty()) {
+                                    if (isNotEmpty()) append(" • ")
+                                    append("${quarantinedMessages.size} Quarantined")
+                                }
+                                if (isEmpty() && collectiveSnapshot.rankedTargets.isNotEmpty()) {
+                                    append("${collectiveSnapshot.rankedTargets.size} Collective Report(s)")
+                                }
                             }
                             Text(
                                 text = titleText,
@@ -1112,7 +1234,7 @@ private fun ChatsTab(
                                 color = tg.textPrimary
                             )
                             Text(
-                                text = "Strangers & scam DMs are isolated from Chats • Tap to review or purge",
+                                text = "Collective Shield • Inspect quarantined spam, restore false positives & audit reporters",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tg.textSecondary,
                                 maxLines = 1,
@@ -1124,7 +1246,7 @@ private fun ChatsTab(
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
-                                text = "Review",
+                                text = "Inspect",
                                 color = TgBlue,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1527,6 +1649,21 @@ private fun ChatsTab(
                         }
                     }
                 }
+                OutlinedButton(
+                    onClick = {
+                        showRequestsSheet = false
+                        showCollectiveSafety = true
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .testTag("open_collective_safety_from_requests")
+                ) {
+                    Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(18.dp), tint = TgOnlineGreen)
+                    Spacer(Modifier.width(8.dp))
+                    Text("${stringResource(R.string.collective_safety_title)} (${quarantinedMessages.size})")
+                }
                 HorizontalDivider(color = tg.divider, modifier = Modifier.padding(top = 6.dp))
                 if (messageRequests.isEmpty() && blockedSpamDialogs.isEmpty()) {
                     Text(
@@ -1613,6 +1750,33 @@ private fun ChatsTab(
                 TextButton(onClick = { pendingDelete = null }) {
                     Text("Cancel")
                 }
+            }
+        )
+    }
+
+    if (showCollectiveSafety) {
+        CollectiveSafetySheet(
+            quarantinedMessages = quarantinedMessages,
+            collectiveSnapshot = collectiveSnapshot,
+            allProfiles = profilesByPubkey,
+            filterDialogKey = null,
+            initialTab = if (quarantinedMessages.isNotEmpty()) 0 else 1,
+            onDismiss = { showCollectiveSafety = false },
+            onRestoreMessage = onRestoreQuarantined,
+            onDeleteQuarantined = onDeleteQuarantined,
+            onVoteReport = onVoteReport,
+            onVoteReporter = onVoteReporter
+        )
+    }
+
+    storyReportRequest?.let { req ->
+        ReportContentDialog(
+            request = req,
+            hideReportedDefault = hideReportedContent,
+            onDismiss = { storyReportRequest = null },
+            onSubmitReport = { reason, alsoHide ->
+                onReportTarget(req.targetKey, req.targetType, req.displayName, req.pubkeyOrEventId, reason, alsoHide)
+                storyReportRequest = null
             }
         )
     }

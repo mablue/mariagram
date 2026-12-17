@@ -16,9 +16,11 @@ import androidx.room.RoomDatabase
         StoryEntity::class,
         BotAppEntity::class,
         ModerationFlagEntity::class,
+        NetworkReportEntity::class,
+        CommunityAuditVoteEntity::class,
         KvEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class MariagramDatabase : RoomDatabase() {
@@ -29,6 +31,8 @@ abstract class MariagramDatabase : RoomDatabase() {
     abstract fun storyDao(): StoryDao
     abstract fun botAppDao(): BotAppDao
     abstract fun moderationDao(): ModerationDao
+    abstract fun networkReportDao(): NetworkReportDao
+    abstract fun communityAuditVoteDao(): CommunityAuditVoteDao
     abstract fun mediaDao(): MediaDao
     abstract fun kvDao(): KvDao
 

@@ -24,6 +24,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.MoreVert
@@ -41,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -141,7 +145,10 @@ fun SearchDiscoveryPanel(
     onOpenMapPin: (MapPin) -> Unit,
     onResolveQuery: (String) -> Unit,
     onHideSearchResult: (targetKey: String, targetType: String, displayName: String) -> Unit,
-    onReportTarget: (targetKey: String, targetType: String, displayName: String, pubkeyOrId: String, reason: String, alsoHide: Boolean) -> Unit
+    onReportTarget: (targetKey: String, targetType: String, displayName: String, pubkeyOrId: String, reason: String, alsoHide: Boolean) -> Unit,
+    onToggleProfileLike: (String) -> Unit = {},
+    onToggleGroupLike: (String) -> Unit = {},
+    onDeleteGroup: (String) -> Unit = {}
 ) {
     val tg = LocalTelegramColors.current
     var filterType by remember { mutableStateOf(SearchFilterType.ALL) }
@@ -551,6 +558,42 @@ fun SearchDiscoveryPanel(
                                     )
                                 }
                             }
+                            val (likeCount, isLiked) = when (item) {
+                                is DiscoveryItem.UserItem -> item.profile.likeCount to item.profile.isLikedByMe
+                                is DiscoveryItem.GroupItem -> item.group.likeCount to item.group.isLikedByMe
+                                is DiscoveryItem.GeoRoomItem -> item.pin.likeCount to item.pin.isLikedByMe
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        when (item) {
+                                            is DiscoveryItem.UserItem -> onToggleProfileLike(item.profile.pubkey)
+                                            is DiscoveryItem.GroupItem -> onToggleGroupLike(item.group.chatKey)
+                                            is DiscoveryItem.GeoRoomItem -> onToggleGroupLike(item.chatKey)
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .testTag("search_like_${item.flagKey}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    contentDescription = "Like ${item.title}",
+                                    tint = if (isLiked) TgRoseError else tg.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                if (likeCount > 0) {
+                                    Text(
+                                        text = likeCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isLiked) TgRoseError else tg.textSecondary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                             Box {
                                 IconButton(
                                     onClick = { menuOpen = true },
@@ -575,6 +618,21 @@ fun SearchDiscoveryPanel(
                                             onHideSearchResult(item.flagKey, tType, item.title)
                                         }
                                     )
+                                    if (item is DiscoveryItem.GroupItem && item.group.ownerPubkey == selfPubkey) {
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = TgRoseError) },
+                                            text = {
+                                                Text(
+                                                    if (item.group.isChannel) "Delete Channel" else "Delete Group",
+                                                    color = TgRoseError
+                                                )
+                                            },
+                                            onClick = {
+                                                menuOpen = false
+                                                onDeleteGroup(item.group.chatKey)
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         leadingIcon = { Icon(Icons.Filled.Flag, contentDescription = null, tint = TgRoseError) },
                                         text = { Text("Report", color = TgRoseError) },

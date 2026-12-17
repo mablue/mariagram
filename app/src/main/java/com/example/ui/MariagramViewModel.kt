@@ -9,6 +9,7 @@ import com.example.MariagramApp
 import com.example.avatar.AvatarConfig
 import com.example.avatar.AvatarPose
 import com.example.data.BotAppEntity
+import com.example.data.CollectiveSnapshot
 import com.example.data.DialogItem
 import com.example.data.DialogStateEntity
 import com.example.data.GroupEntity
@@ -49,6 +50,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     val passcode: StateFlow<String?> = repo.passcode
     val hideReportedContent: StateFlow<Boolean> = repo.hideReportedContent
     val dmSpamShield: StateFlow<Boolean> = repo.dmSpamShield
+    val appLanguage: StateFlow<String> = repo.appLanguage
     val userLocation: StateFlow<Pair<Double, Double>?> = repo.userLocation
     val nowSec: StateFlow<Long> = repo.nowSec
     val actionNotice: StateFlow<String?> = repo.actionNotice
@@ -64,6 +66,12 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
 
     val blockedSpamCount: StateFlow<Int> = repo.blockedSpamCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val quarantinedMessages: StateFlow<List<MessageEntity>> = repo.observeQuarantinedMessages()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val collectiveSnapshot: StateFlow<CollectiveSnapshot> = repo.collectiveSnapshot
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CollectiveSnapshot())
 
     val mapPins: StateFlow<List<MapPin>> = repo.mapPins
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -99,6 +107,10 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     val activeMessages: StateFlow<List<MessageEntity>> = _activeDialogKey
         .flatMapLatest { key -> if (key == null) flowOf(emptyList()) else repo.observeMessages(key) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeQuarantinedCount: StateFlow<Int> = _activeDialogKey
+        .flatMapLatest { key -> if (key == null) flowOf(0) else repo.observeQuarantinedCountForDialog(key) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val activeDialogState: StateFlow<DialogStateEntity?> = _activeDialogKey
         .flatMapLatest { key -> if (key == null) flowOf(null) else repo.observeDialogState(key) }
@@ -192,6 +204,36 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     fun setDmSpamShield(enabled: Boolean) {
         viewModelScope.launch {
             repo.setDmSpamShield(enabled)
+        }
+    }
+
+    fun setAppLanguage(lang: String) {
+        viewModelScope.launch {
+            repo.setAppLanguage(lang)
+        }
+    }
+
+    fun restoreQuarantinedMessage(eventId: String, alsoTrustSender: Boolean = false) {
+        viewModelScope.launch {
+            repo.restoreQuarantinedMessage(eventId, alsoTrustSender)
+        }
+    }
+
+    fun deleteQuarantinedMessage(eventId: String) {
+        viewModelScope.launch {
+            repo.deleteQuarantinedMessage(eventId)
+        }
+    }
+
+    fun castReportAuditVote(targetKey: String, voteType: String, reason: String = "") {
+        viewModelScope.launch {
+            repo.castReportAuditVote(targetKey, voteType, reason)
+        }
+    }
+
+    fun castReporterAuditVote(reporterPubkey: String, voteType: String, reason: String = "") {
+        viewModelScope.launch {
+            repo.castReporterAuditVote(reporterPubkey, voteType, reason)
         }
     }
 
@@ -385,7 +427,8 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         canAddMembers: Boolean,
         antiSpamEnabled: Boolean,
         blockedWords: String,
-        tags: String = ""
+        tags: String = "",
+        isChannel: Boolean? = null
     ) {
         viewModelScope.launch {
             repo.updateGroupSettings(
@@ -399,13 +442,56 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                 canAddMembers = canAddMembers,
                 antiSpamEnabled = antiSpamEnabled,
                 blockedWords = blockedWords,
-                tagsRaw = tags
+                tagsRaw = tags,
+                isChannel = isChannel
             )
         }
     }
 
     fun setGroupMemberRole(chatKey: String, targetPubkey: String, newRole: String) {
         viewModelScope.launch { repo.setGroupMemberRole(chatKey, targetPubkey, newRole) }
+    }
+
+    fun updateMemberPermissionsAndRole(
+        chatKey: String,
+        targetPubkey: String,
+        newRole: String,
+        customTitle: String = "",
+        permissionsJson: String = "",
+        mutedUntilSec: Long = 0L
+    ) {
+        viewModelScope.launch {
+            repo.updateMemberPermissionsAndRole(
+                chatKey = chatKey,
+                targetPubkey = targetPubkey,
+                newRole = newRole,
+                customTitle = customTitle,
+                permissionsJson = permissionsJson,
+                mutedUntilSec = mutedUntilSec
+            )
+        }
+    }
+
+    fun inviteMemberToGroup(chatKey: String, queryOrPubkey: String, role: String = "MEMBER") {
+        viewModelScope.launch { repo.inviteMemberToGroup(chatKey, queryOrPubkey, role) }
+    }
+
+    fun transferGroupOwnership(chatKey: String, newOwnerPubkey: String) {
+        viewModelScope.launch { repo.transferGroupOwnership(chatKey, newOwnerPubkey) }
+    }
+
+    fun leaveGroupOrChannel(chatKey: String) {
+        if (_activeDialogKey.value == NostrRepository.groupDialogKey(chatKey)) {
+            _activeDialogKey.value = null
+        }
+        viewModelScope.launch { repo.leaveGroupOrChannel(chatKey) }
+    }
+
+    fun deleteGroupOrChannel(chatKey: String) {
+        if (_activeDialogKey.value == NostrRepository.groupDialogKey(chatKey)) {
+            _activeDialogKey.value = null
+        }
+        viewModelScope.launch { repo.deleteGroupOrChannel(chatKey) }
     }
 
     fun removeGroupMember(chatKey: String, targetPubkey: String) {
@@ -547,6 +633,24 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun editBotOrApp(
+        botId: String,
+        name: String,
+        username: String,
+        description: String,
+        appType: String,
+        gameKind: String,
+        commands: List<Pair<String, String>>
+    ) {
+        viewModelScope.launch {
+            repo.editBotOrApp(botId, name, username, description, appType, gameKind, commands)
+        }
+    }
+
+    fun toggleBotLike(botId: String) {
+        viewModelScope.launch { repo.toggleBotLike(botId) }
+    }
+
     fun deleteBotOrApp(botId: String) {
         viewModelScope.launch { repo.deleteBotOrApp(botId) }
     }
@@ -655,6 +759,30 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repo.markStoryViewed(eventId)
         }
+    }
+
+    fun editStory(eventId: String, newText: String) {
+        viewModelScope.launch { repo.editStory(eventId, newText) }
+    }
+
+    fun deleteStory(eventId: String) {
+        viewModelScope.launch { repo.deleteStory(eventId) }
+    }
+
+    fun toggleStoryLike(eventId: String) {
+        viewModelScope.launch { repo.toggleStoryLike(eventId) }
+    }
+
+    fun toggleProfileLike(pubkey: String) {
+        viewModelScope.launch { repo.toggleProfileLike(pubkey) }
+    }
+
+    fun toggleGroupLike(chatKey: String) {
+        viewModelScope.launch { repo.toggleGroupLike(chatKey) }
+    }
+
+    fun clearOwnMapPin() {
+        viewModelScope.launch { repo.clearOwnMapPin() }
     }
 
     fun addRelay(url: String) {

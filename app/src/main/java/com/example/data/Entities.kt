@@ -18,7 +18,9 @@ data class ProfileEntity(
     val geohash: String? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,
-    val tags: String = ""
+    val tags: String = "",
+    val likeCount: Int = 0,
+    val isLikedByMe: Boolean = false
 )
 
 @Entity(tableName = "groups_")
@@ -43,7 +45,9 @@ data class GroupEntity(
     val canAddMembers: Boolean = true,
     val antiSpamEnabled: Boolean = true,
     val blockedWords: String = "",
-    val tags: String = ""
+    val tags: String = "",
+    val likeCount: Int = 0,
+    val isLikedByMe: Boolean = false
 )
 
 @Entity(
@@ -54,7 +58,9 @@ data class GroupMemberEntity(
     val chatKey: String,
     val pubkey: String,
     val role: String = "MEMBER", // OWNER, ADMIN, MOD, MEMBER, MUTED, BANNED
-    val mutedUntilSec: Long = 0L
+    val mutedUntilSec: Long = 0L,
+    val customTitle: String = "",
+    val permissionsJson: String = ""
 )
 
 @Entity(tableName = "media")
@@ -97,7 +103,11 @@ data class MessageEntity(
     val expiresAtSec: Long = 0L,
     val scheduledAtSec: Long = 0L,
     val messageType: String = "TEXT", // TEXT, MEDIA, VOICE, POLL, LOCATION, STICKER, MINIAPP, SYSTEM
-    val extraJson: String? = null
+    val extraJson: String? = null,
+    val isSpamQuarantined: Boolean = false,
+    val spamReason: String = "",
+    val spamScore: Int = 0,
+    val spamDetectedBy: String = "" // LOCAL_SHIELD, GROUP_RULES, COLLECTIVE
 )
 
 @Entity(tableName = "dialog_states")
@@ -123,7 +133,10 @@ data class StoryEntity(
     val text: String,
     val imageUrl: String? = null,
     val createdAt: Long,
-    val viewed: Boolean = false
+    val viewed: Boolean = false,
+    val likeCount: Int = 0,
+    val isLikedByMe: Boolean = false,
+    val isEdited: Boolean = false
 )
 
 @Entity(tableName = "bots_apps")
@@ -139,7 +152,9 @@ data class BotAppEntity(
     val commandsJson: String, // JSON array of {cmd, reply}
     val highScore: Int = 0,
     val isActive: Boolean = true,
-    val createdAt: Long
+    val createdAt: Long,
+    val likeCount: Int = 0,
+    val isLikedByMe: Boolean = false
 )
 
 @Entity(tableName = "moderation_flags")
@@ -151,6 +166,41 @@ data class ModerationFlagEntity(
     val isReported: Boolean = false,
     val reportReason: String = "",
     val updatedAt: Long = 0L
+)
+
+@Entity(
+    tableName = "network_reports",
+    indices = [
+        Index(value = ["targetKey"]),
+        Index(value = ["reporterPubkey"])
+    ]
+)
+data class NetworkReportEntity(
+    @PrimaryKey val reportId: String,
+    val targetKey: String, // user:<pubkey>, group:<chatKey>, msg:<eventId>, story:<eventId>, bot:<botId>
+    val targetType: String, // USER, GROUP, CHANNEL, MESSAGE, STORY, BOT
+    val targetRef: String,
+    val targetDisplayName: String = "",
+    val reporterPubkey: String,
+    val category: String = "spam", // spam, scam, malware, impersonation, abuse
+    val reason: String = "",
+    val createdAt: Long,
+    val isLocal: Boolean = false
+)
+
+@Entity(
+    tableName = "community_audit_votes",
+    indices = [Index(value = ["subjectKey", "subjectType"])]
+)
+data class CommunityAuditVoteEntity(
+    @PrimaryKey val voteId: String,
+    val subjectKey: String, // targetKey/reportId or reporterPubkey
+    val subjectType: String, // REPORT, REPORTER
+    val voterPubkey: String,
+    val voteType: String, // CONFIRM, DISPUTE, TRUST, FLAG_ABUSIVE
+    val weight: Double = 1.0,
+    val reason: String = "",
+    val createdAt: Long
 )
 
 @Entity(tableName = "kv")
