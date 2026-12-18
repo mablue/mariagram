@@ -124,6 +124,9 @@ class MeshDiscoveryManager(context: Context) {
         multicastLock = null
         scope?.cancel()
         scope = null
+        if (peerMap.entries.removeIf { it.value.transport != "MANUAL" }) {
+            emitPeers()
+        }
     }
 
     private fun startNsd(

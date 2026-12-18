@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             else -> {
-                                val currentSelfPubkey = selfPubkey!!
+                                val currentSelfPubkey = selfPubkey ?: return@Surface
                                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                                     val isSplitLayout = maxWidth >= 840.dp
                                     if (isSplitLayout) {
@@ -209,6 +209,9 @@ private fun MariagramMainTabsHost(
     val moderationFlags by vm.moderationFlags.collectAsStateWithLifecycle()
     val hideReportedContent by vm.hideReportedContent.collectAsStateWithLifecycle()
     val dmSpamShield by vm.dmSpamShield.collectAsStateWithLifecycle()
+    val strictMariagramOnly by vm.strictMariagramOnly.collectAsStateWithLifecycle()
+    val directoryLoading by vm.directoryLoading.collectAsStateWithLifecycle()
+    val directoryHasMore by vm.directoryHasMore.collectAsStateWithLifecycle()
     val stories by vm.stories.collectAsStateWithLifecycle()
     val mapPins by vm.mapPins.collectAsStateWithLifecycle()
     val bots by vm.bots.collectAsStateWithLifecycle()
@@ -225,6 +228,7 @@ private fun MariagramMainTabsHost(
     val collectiveSnapshot by vm.collectiveSnapshot.collectAsStateWithLifecycle()
     val nsecBackedUp by vm.nsecBackedUp.collectAsStateWithLifecycle()
     val usernameAvailability by vm.usernameAvailability.collectAsStateWithLifecycle()
+    val groupUsernameAvailability by vm.groupUsernameAvailability.collectAsStateWithLifecycle()
     val resolveBusy by vm.resolveBusy.collectAsStateWithLifecycle()
     val resolveError by vm.resolveError.collectAsStateWithLifecycle()
     val meshRelayEnabled by vm.meshRelayEnabled.collectAsStateWithLifecycle()
@@ -251,6 +255,9 @@ private fun MariagramMainTabsHost(
         moderationFlags = moderationFlags,
         hideReportedContent = hideReportedContent,
         dmSpamShield = dmSpamShield,
+        strictMariagramOnly = strictMariagramOnly,
+        directoryLoading = directoryLoading,
+        directoryHasMore = directoryHasMore,
         stories = stories,
         mapPins = mapPins,
         bots = bots,
@@ -267,6 +274,7 @@ private fun MariagramMainTabsHost(
         collectiveSnapshot = collectiveSnapshot,
         nsecBackedUp = nsecBackedUp,
         usernameAvailability = usernameAvailability,
+        groupUsernameAvailability = groupUsernameAvailability,
         resolveBusy = resolveBusy,
         resolveError = resolveError,
         onOpenDialog = vm::openDialog,
@@ -292,6 +300,10 @@ private fun MariagramMainTabsHost(
         onUpdateProfile = vm::updateProfile,
         onCheckUsername = vm::checkUsernameAvailability,
         onClearUsernameCheck = vm::clearUsernameAvailability,
+        onCheckGroupUsername = { handle -> vm.checkGroupUsernameAvailability(handle) },
+        onClearGroupUsernameCheck = vm::clearGroupUsernameAvailability,
+        onRefreshDirectory = vm::refreshPublicDirectory,
+        onLoadMoreDirectory = vm::loadMorePublicDirectory,
         onMarkNsecBackedUp = vm::markNsecBackedUp,
         onUpdateAvatar = vm::updateAvatar,
         onCreateBot = vm::createBotOrApp,
@@ -323,6 +335,7 @@ private fun MariagramMainTabsHost(
         onReportTarget = vm::reportTarget,
         onToggleHideReportedContent = vm::setHideReportedContent,
         onToggleDmSpamShield = vm::setDmSpamShield,
+        onToggleStrictMariagramOnly = vm::setStrictMariagramOnly,
         onToggleTheme = vm::toggleTheme,
         onExportNsec = vm::exportNsec,
         onExportNpub = vm::exportNpub,
@@ -374,9 +387,20 @@ private fun MariagramChatHost(
     val quarantinedMessages by vm.quarantinedMessages.collectAsStateWithLifecycle()
     val activeQuarantinedCount by vm.activeQuarantinedCount.collectAsStateWithLifecycle()
     val collectiveSnapshot by vm.collectiveSnapshot.collectAsStateWithLifecycle()
+    val groupUsernameAvailability by vm.groupUsernameAvailability.collectAsStateWithLifecycle()
 
     val profilesByPubkey = remember(allProfiles) {
         allProfiles.associateBy { it.pubkey }
+    }
+    val isTrustedPeer = remember(dialogKey, selfPubkey, peerProfile, dialogs, dialogState) {
+        val isGrp = com.example.data.NostrRepository.isGroupDialog(dialogKey)
+        val peerPub = com.example.data.NostrRepository.extractDmPubkey(dialogKey)
+        val dialogMatch = dialogs.firstOrNull { it.dialogKey == dialogKey }
+        isGrp ||
+            peerPub == selfPubkey ||
+            peerProfile?.isContact == true ||
+            dialogMatch?.isTrusted == true ||
+            dialogState?.isSecretChat == true
     }
 
     ChatScreen(
@@ -400,6 +424,10 @@ private fun MariagramChatHost(
         sendingMedia = sendingMedia,
         showBackButton = showBackButton,
         hideReportedDefault = hideReportedContent,
+        isTrustedPeer = isTrustedPeer,
+        groupUsernameAvailability = groupUsernameAvailability,
+        onCheckGroupUsername = vm::checkGroupUsernameAvailability,
+        onClearGroupUsernameCheck = vm::clearGroupUsernameAvailability,
         quarantinedMessages = quarantinedMessages,
         activeQuarantinedCount = activeQuarantinedCount,
         collectiveSnapshot = collectiveSnapshot,

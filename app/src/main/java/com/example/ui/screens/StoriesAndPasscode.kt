@@ -629,8 +629,9 @@ fun PasscodeLockScreen(
                     )
                 }
             }
-            if (errorMsg != null) {
-                Text(errorMsg!!, color = TgRoseError, style = MaterialTheme.typography.labelMedium)
+            val currentError = errorMsg
+            if (currentError != null) {
+                Text(currentError, color = TgRoseError, style = MaterialTheme.typography.labelMedium)
             } else {
                 Spacer(Modifier.height(16.dp))
             }

@@ -140,6 +140,7 @@ import com.example.data.MessageEntity
 import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
 import com.example.data.SecretChatSecurity
+import com.example.data.UsernameAvailability
 import com.example.nostr.Bech32
 import com.example.ui.components.NostrAvatar
 import com.example.ui.components.ReportContentDialog
@@ -189,6 +190,10 @@ fun ChatScreen(
     sendingMedia: Boolean,
     showBackButton: Boolean,
     hideReportedDefault: Boolean,
+    isTrustedPeer: Boolean = false,
+    groupUsernameAvailability: UsernameAvailability = UsernameAvailability.Idle,
+    onCheckGroupUsername: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onClearGroupUsernameCheck: () -> Unit = {},
     quarantinedMessages: List<MessageEntity> = emptyList(),
     activeQuarantinedCount: Int = 0,
     collectiveSnapshot: CollectiveSnapshot = CollectiveSnapshot(),
@@ -206,7 +211,7 @@ fun ChatScreen(
     onToggleSecretMode: (String) -> Unit,
     onSetScreenshotProtected: (String, Boolean) -> Unit,
     onNukeChat: (String) -> Unit,
-    onUpdateGroupSettings: (String, String, String, Boolean, Int, Boolean, Boolean, Boolean, Boolean, String, String, Boolean) -> Unit,
+    onUpdateGroupSettings: (String, String, String, Boolean, Int, Boolean, Boolean, Boolean, Boolean, String, String, Boolean, String?, Boolean?) -> Unit,
     onUpdateMemberPermissionsAndRole: (String, String, String, String, String, Long) -> Unit = { _, _, _, _, _, _ -> },
     onInviteMember: (String, String, String) -> Unit = { _, _, _ -> },
     onTransferOwnership: (String, String) -> Unit = { _, _ -> },
@@ -500,7 +505,8 @@ fun ChatScreen(
                                     seed = peerPubkey ?: group?.chatKey ?: dialogKey,
                                     avatarJson = if (isGroup) null else peerProfile?.avatarJson,
                                     size = 40.dp,
-                                    isSavedMessages = isSavedMessages
+                                    isSavedMessages = isSavedMessages,
+                                    allowExternalPhoto = isTrustedPeer
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Column {
@@ -1502,7 +1508,8 @@ fun ChatScreen(
                             seed = dialog.pubkeyOrGroupId,
                             avatarJson = dialog.avatarJson,
                             size = 40.dp,
-                            isSavedMessages = dialog.isSavedMessages
+                            isSavedMessages = dialog.isSavedMessages,
+                            allowExternalPhoto = dialog.isTrusted
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(dialog.title, style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
@@ -1555,6 +1562,7 @@ fun ChatScreen(
             messages = messages,
             mediaMap = mediaMap,
             hideReportedDefault = hideReportedDefault,
+            allowExternalPhoto = isTrustedPeer,
             onDismiss = { showInfoSheet = false },
             onToggleMute = { onToggleMute(dialogKey) },
             onToggleSecretMode = { onToggleSecretMode(dialogKey) },
@@ -1602,13 +1610,19 @@ fun ChatScreen(
             selfPubkey = selfPubkey,
             memberEntities = groupMemberEntities,
             allProfiles = allProfiles,
-            onDismiss = { showGroupGovernance = false },
+            usernameAvailability = groupUsernameAvailability,
+            onCheckUsername = { handle -> onCheckGroupUsername(handle, group.chatKey, false) },
+            onClearUsernameCheck = onClearGroupUsernameCheck,
+            onDismiss = {
+                onClearGroupUsernameCheck()
+                showGroupGovernance = false
+            },
             onCopyInvite = { inv ->
                 clipboard.setText(AnnotatedString(inv))
                 scope.launch { snackbarHostState.showSnackbar("Copied invite link") }
             },
-            onSaveSettings = { n, a, bcast, slow, mediaOk, linksOk, addOk, spamOk, words, tagsInput, isChannel ->
-                onUpdateGroupSettings(group.chatKey, n, a, bcast, slow, mediaOk, linksOk, addOk, spamOk, words, tagsInput, isChannel)
+            onSaveSettings = { n, a, bcast, slow, mediaOk, linksOk, addOk, spamOk, words, tagsInput, isChannel, usernameInput, isPrivateInput ->
+                onUpdateGroupSettings(group.chatKey, n, a, bcast, slow, mediaOk, linksOk, addOk, spamOk, words, tagsInput, isChannel, usernameInput, isPrivateInput)
                 showGroupGovernance = false
                 scope.launch { snackbarHostState.showSnackbar("Rules published to relay") }
             },

@@ -173,6 +173,9 @@ fun MainTabsScreen(
     moderationFlags: List<ModerationFlagEntity>,
     hideReportedContent: Boolean,
     dmSpamShield: Boolean,
+    strictMariagramOnly: Boolean = true,
+    directoryLoading: Boolean = false,
+    directoryHasMore: Boolean = true,
     stories: List<StoryEntity>,
     mapPins: List<MapPin>,
     bots: List<BotAppEntity>,
@@ -189,6 +192,7 @@ fun MainTabsScreen(
     collectiveSnapshot: CollectiveSnapshot = CollectiveSnapshot(),
     nsecBackedUp: Boolean = true,
     usernameAvailability: UsernameAvailability = UsernameAvailability.Idle,
+    groupUsernameAvailability: UsernameAvailability = UsernameAvailability.Idle,
     resolveBusy: Boolean,
     resolveError: String?,
     onOpenDialog: (String) -> Unit,
@@ -205,7 +209,7 @@ fun MainTabsScreen(
     onMarkRead: (String) -> Unit,
     onResolveAndOpen: (String, () -> Unit) -> Unit,
     onClearResolveError: () -> Unit,
-    onCreateGroup: (String, List<String>, Boolean, Double?, Double?, String, () -> Unit) -> Unit,
+    onCreateGroup: (String, List<String>, Boolean, Double?, Double?, String, String, Boolean, () -> Unit) -> Unit,
     onToggleContact: (String) -> Unit,
     onAddRelay: (String) -> Unit,
     onRemoveRelay: (String) -> Unit,
@@ -214,6 +218,10 @@ fun MainTabsScreen(
     onUpdateProfile: (String, String, String, String?) -> Unit,
     onCheckUsername: (String) -> Unit = {},
     onClearUsernameCheck: () -> Unit = {},
+    onCheckGroupUsername: (String) -> Unit = {},
+    onClearGroupUsernameCheck: () -> Unit = {},
+    onRefreshDirectory: () -> Unit = {},
+    onLoadMoreDirectory: () -> Unit = {},
     onMarkNsecBackedUp: () -> Unit = {},
     onUpdateAvatar: (AvatarConfig) -> Unit,
     onCreateBot: (String, String, String, String, String, List<Pair<String, String>>) -> Unit,
@@ -245,6 +253,7 @@ fun MainTabsScreen(
     onReportTarget: (String, String, String, String, String, Boolean) -> Unit,
     onToggleHideReportedContent: (Boolean) -> Unit,
     onToggleDmSpamShield: (Boolean) -> Unit,
+    onToggleStrictMariagramOnly: (Boolean) -> Unit = {},
     onToggleTheme: () -> Unit,
     onExportNsec: () -> String?,
     onExportNpub: () -> String?,
@@ -274,6 +283,7 @@ fun MainTabsScreen(
     var showArchivedView by remember { mutableStateOf(false) }
     var searchActive by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var searchInitialFilter by remember { mutableStateOf(SearchFilterType.ALL) }
     var showResolveDialog by remember { mutableStateOf(false) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var showBotStudio by remember { mutableStateOf(false) }
@@ -287,6 +297,9 @@ fun MainTabsScreen(
     val profilesByPubkey = remember(allProfiles) { allProfiles.associateBy { it.pubkey } }
     val activePeerPubkeys = remember(dialogs, messageRequests) {
         (dialogs + messageRequests).filter { !it.isGroup }.map { it.pubkeyOrGroupId }.toSet()
+    }
+    val trustedPeerPubkeys = remember(dialogs) {
+        dialogs.filter { !it.isGroup && it.isTrusted }.map { it.pubkeyOrGroupId }.toSet()
     }
 
     LaunchedEffect(pendingMapFocus) {
@@ -406,10 +419,16 @@ fun MainTabsScreen(
                                 resolveBusy = resolveBusy,
                                 allProfiles = allProfiles,
                                 activePeerPubkeys = activePeerPubkeys,
+                                trustedPeerPubkeys = trustedPeerPubkeys,
                                 allGroups = allGroups,
                                 mapPins = mapPins,
                                 moderationFlags = moderationFlags,
                                 hideReportedContent = hideReportedContent,
+                                directoryLoading = directoryLoading,
+                                directoryHasMore = directoryHasMore,
+                                initialFilter = searchInitialFilter,
+                                onRefreshDirectory = onRefreshDirectory,
+                                onLoadMoreDirectory = onLoadMoreDirectory,
                                 onOpenDialog = onOpenDialog,
                                 onJoinPublicGroup = onJoinPublicGroup,
                                 onOpenMapPin = onOpenMapPin,
@@ -487,6 +506,11 @@ fun MainTabsScreen(
                                         createGroupIsChannel = false
                                         showCreateGroupDialog = true
                                     },
+                                    onDiscoverPublicGroups = {
+                                        searchInitialFilter = SearchFilterType.GROUPS
+                                        searchActive = true
+                                        onRefreshDirectory()
+                                    },
                                     onPublishStory = { text ->
                                         onPublishStory(text)
                                         scope.launch { snackbarHostState.showSnackbar("Story published to Nostr relays") }
@@ -515,7 +539,7 @@ fun MainTabsScreen(
                                         scope.launch { snackbarHostState.showSnackbar("Location pin shared on World Map") }
                                     },
                                     onCreateLocalGroup = { title, lat, lon, tags ->
-                                        onCreateGroup(title, emptyList(), false, lat, lon, tags) {}
+                                        onCreateGroup(title, emptyList(), false, lat, lon, tags, "", false) {}
                                     },
                                     onOpenMapPin = onOpenMapPin,
                                     onToggleProfileLike = onToggleProfileLike,
@@ -600,6 +624,7 @@ fun MainTabsScreen(
                                     moderationFlags = moderationFlags,
                                     hideReportedContent = hideReportedContent,
                                     dmSpamShield = dmSpamShield,
+                                    strictMariagramOnly = strictMariagramOnly,
                                     darkTheme = darkTheme,
                                     hasPasscode = hasPasscode,
                                     appLanguage = appLanguage,
@@ -619,6 +644,7 @@ fun MainTabsScreen(
                                     onToggleTheme = onToggleTheme,
                                     onToggleHideReportedContent = onToggleHideReportedContent,
                                     onToggleDmSpamShield = onToggleDmSpamShield,
+                                    onToggleStrictMariagramOnly = onToggleStrictMariagramOnly,
                                     onSetAppLanguage = onSetAppLanguage,
                                     onRestoreQuarantined = onRestoreQuarantined,
                                     onDeleteQuarantined = onDeleteQuarantined,
@@ -741,6 +767,19 @@ fun MainTabsScreen(
                     }
                 )
                 SheetActionRow(
+                    icon = Icons.Filled.Search,
+                    iconBg = Color(0xFF0288D1),
+                    title = "Discover Public Groups & Channels",
+                    subtitle = "Browse global directory with lazy loading",
+                    onClick = {
+                        showNewMessageSheet = false
+                        selectedTab = 0
+                        searchInitialFilter = SearchFilterType.GROUPS
+                        searchActive = true
+                        onRefreshDirectory()
+                    }
+                )
+                SheetActionRow(
                     icon = Icons.Filled.Bookmark,
                     iconBg = Color(0xFFF59E0B),
                     title = stringResource(R.string.saved_messages),
@@ -855,9 +894,15 @@ fun MainTabsScreen(
             contacts = contacts,
             groupRelay = groupRelay,
             isChannel = createGroupIsChannel,
-            onDismiss = { showCreateGroupDialog = false },
-            onCreate = { title, members, tags ->
-                onCreateGroup(title, members, createGroupIsChannel, null, null, tags) {
+            usernameAvailability = groupUsernameAvailability,
+            onCheckUsername = onCheckGroupUsername,
+            onClearUsernameCheck = onClearGroupUsernameCheck,
+            onDismiss = {
+                onClearGroupUsernameCheck()
+                showCreateGroupDialog = false
+            },
+            onCreate = { title, members, tags, username, isPrivate ->
+                onCreateGroup(title, members, createGroupIsChannel, null, null, tags, username, isPrivate) {
                     showCreateGroupDialog = false
                 }
             }
@@ -1088,6 +1133,7 @@ private fun ChatsTab(
     onStartNewChat: () -> Unit,
     onOpenSavedMessages: () -> Unit,
     onCreateGroup: () -> Unit,
+    onDiscoverPublicGroups: () -> Unit = {},
     onPublishStory: (String) -> Unit,
     onMarkStoryViewed: (String) -> Unit,
     onEditStory: (String, String) -> Unit,
@@ -1383,6 +1429,11 @@ private fun ChatsTab(
                         OutlinedButton(onClick = onCreateGroup) {
                             Text("Group")
                         }
+                    }
+                    OutlinedButton(onClick = onDiscoverPublicGroups) {
+                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Browse public groups & channels")
                     }
                 }
             }

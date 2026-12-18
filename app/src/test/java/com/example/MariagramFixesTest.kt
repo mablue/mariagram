@@ -34,6 +34,10 @@ import com.example.data.NetworkReportEntity
 import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
 import com.example.data.UsernameAvailability
+import com.example.nostr.Bech32
+import com.example.nostr.EnvelopeVerification
+import com.example.nostr.MariagramEnvelope
+import com.example.nostr.NostrCrypto
 import com.example.nostr.NostrEvent
 import com.example.ui.components.NostrAvatar
 import com.example.ui.components.NsecBackupVaultDialog
@@ -151,7 +155,7 @@ class MariagramFixesTest {
                         onToggleSecretMode = {},
                         onSetScreenshotProtected = { _, _ -> },
                         onNukeChat = {},
-                        onUpdateGroupSettings = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onUpdateGroupSettings = { _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
                         onRemoveGroupMember = { _, _ -> },
                         onBanSpamMessage = { _, _, _ -> },
                         onSendVoiceFile = { _, _ -> },
@@ -584,5 +588,154 @@ class MariagramFixesTest {
         composeRule.onNodeWithTag("settings_username_pill").assertExists()
         composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_backup_nsec_row"))
         composeRule.onNodeWithTag("settings_backup_nsec_row").assertExists()
+    }
+
+    @Test
+    fun mariagramEnvelopePublicProofAndPairwiseDmAuthWork() {
+        val aliceSec = Bech32.fromHex(NostrCrypto.generateSecretKeyHex())!!
+        val alicePub = Bech32.toHex(NostrCrypto.derivePublicKey(aliceSec)!!)
+        val bobSec = Bech32.fromHex(NostrCrypto.generateSecretKeyHex())!!
+        val bobPub = Bech32.toHex(NostrCrypto.derivePublicKey(bobSec)!!)
+        val eveSec = Bech32.fromHex(NostrCrypto.generateSecretKeyHex())!!
+
+        val pubContent = """{"name":"Tech Club","is_private":false}"""
+        val pubTags = MariagramEnvelope.attachPublicProof(
+            tags = listOf(listOf("d", "tech_club"), listOf("t", NostrRepository.DIRECTORY_TAG)),
+            pubkey = alicePub,
+            kind = NostrRepository.DIRECTORY_KIND,
+            createdAt = 1_700_000_123L,
+            scopeKey = "tech_club",
+            content = pubContent
+        )
+        val validPubEvent = NostrEvent(
+            id = "ev_valid",
+            pubkey = alicePub,
+            createdAt = 1_700_000_123L,
+            kind = NostrRepository.DIRECTORY_KIND,
+            tags = pubTags,
+            content = pubContent,
+            sig = "0".repeat(128)
+        )
+        assertEquals(EnvelopeVerification.VERIFIED, MariagramEnvelope.verifyPublicProof(validPubEvent))
+
+        val tamperedPubEvent = validPubEvent.copy(content = """{"name":"Evil","is_private":false}""")
+        assertEquals(EnvelopeVerification.INVALID, MariagramEnvelope.verifyPublicProof(tamperedPubEvent))
+
+        val legacyPubEvent = validPubEvent.copy(tags = listOf(listOf("d", "tech_club")))
+        assertEquals(EnvelopeVerification.ABSENT, MariagramEnvelope.verifyPublicProof(legacyPubEvent))
+
+        val dmTags = MariagramEnvelope.attachDmAuth(
+            tags = listOf(listOf("p", bobPub)),
+            senderSecret = aliceSec,
+            recipientPublicHex = bobPub,
+            kind = 14,
+            createdAt = 1_700_000_456L,
+            content = "Hello Bob!"
+        )
+        val dmRumor = NostrEvent(
+            id = "dm_valid",
+            pubkey = alicePub,
+            createdAt = 1_700_000_456L,
+            kind = 14,
+            tags = dmTags,
+            content = "Hello Bob!",
+            sig = ""
+        )
+        assertEquals(EnvelopeVerification.VERIFIED, MariagramEnvelope.verifyDmAuth(bobSec, alicePub, dmRumor))
+        assertEquals(EnvelopeVerification.INVALID, MariagramEnvelope.verifyDmAuth(eveSec, alicePub, dmRumor))
+        assertEquals(EnvelopeVerification.INVALID, MariagramEnvelope.verifyDmAuth(bobSec, alicePub, dmRumor.copy(content = "Tampered")))
+    }
+
+    @Test
+    fun childSafeExplicitFilterAndPublicPrivateGroupDirectoryIsolation() = runBlocking {
+        assertTrue(DmSpamShield.isExplicitOrUnsafe("Check out porn videos"))
+        assertTrue(DmSpamShield.isExplicitOrUnsafe("سایت پورن و سکس"))
+        assertFalse(DmSpamShield.isExplicitOrUnsafe("Salam, let's study math and programming tonight!"))
+        assertEquals(DmSpamRisk.SPAM_SCAM, DmSpamShield.classify(text = "Free onlyfans leak link", senderName = "Stranger").risk)
+
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val db = MariagramDatabase.getInstance(ctx)
+        val repo = NostrRepository(ctx)
+        val ownerPub = "a1".repeat(32)
+        val relay = "wss://groups.0xchat.com"
+        val publicKey = NostrRepository.groupChatKey(relay, "pub_room_1")
+        val privateKey = NostrRepository.groupChatKey(relay, "priv_room_1")
+
+        db.groupDao().upsert(
+            GroupEntity(
+                chatKey = publicKey,
+                relay = relay,
+                groupId = "pub_room_1",
+                name = "Flutter Devs",
+                username = "flutter_devs",
+                isPrivate = false,
+                isJoined = false,
+                isMariagramGroup = true,
+                ownerPubkey = ownerPub
+            )
+        )
+        db.groupDao().upsert(
+            GroupEntity(
+                chatKey = privateKey,
+                relay = relay,
+                groupId = "priv_room_1",
+                name = "Secret Family",
+                username = "should_not_match",
+                isPrivate = true,
+                isJoined = true,
+                isMariagramGroup = true,
+                ownerPubkey = ownerPub
+            )
+        )
+
+        // Private groups are NEVER returned by findByUsername or resolveTarget
+        assertNotNull(db.groupDao().findByUsername("flutter_devs"))
+        assertNull(db.groupDao().findByUsername("should_not_match"))
+        assertEquals(NostrRepository.groupDialogKey(publicKey), repo.resolveTarget("@flutter_devs"))
+        assertTrue(repo.checkGroupUsernameAvailability("flutter_devs") is UsernameAvailability.Taken)
+        assertTrue(repo.checkGroupUsernameAvailability("flutter_devs", excludeChatKey = publicKey) is UsernameAvailability.Available)
+        assertTrue(repo.checkGroupUsernameAvailability("brand_new_channel") is UsernameAvailability.Available)
+
+        // Incoming directory card for private room is NOT saved as a public searchable directory room
+        val privCardContent = """{"chat_key":"${relay}'priv_card_2","relay":"$relay","group_id":"priv_card_2","name":"Hidden","username":"hidden_leak","is_private":true}"""
+        val privCard = NostrEvent(
+            id = "dir_priv_card",
+            pubkey = ownerPub,
+            createdAt = 1_700_000_999L,
+            kind = NostrRepository.DIRECTORY_KIND,
+            tags = MariagramEnvelope.attachPublicProof(
+                tags = listOf(listOf("d", "mgdir:priv_card_2"), listOf("t", NostrRepository.DIRECTORY_TAG)),
+                pubkey = ownerPub,
+                kind = NostrRepository.DIRECTORY_KIND,
+                createdAt = 1_700_000_999L,
+                scopeKey = "mgdir:priv_card_2",
+                content = privCardContent
+            ),
+            content = privCardContent,
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("directory", privCard)
+        assertNull(db.groupDao().getByKey("${relay}'priv_card_2"))
+
+        // Incoming explicit/NSFW directory card is rejected completely
+        val nsfwCardContent = """{"chat_key":"${relay}'nsfw_card","relay":"$relay","group_id":"nsfw_card","name":"Free Porn Hub","username":"nsfw_room","is_private":false}"""
+        val nsfwCard = NostrEvent(
+            id = "dir_nsfw_card",
+            pubkey = ownerPub,
+            createdAt = 1_700_001_000L,
+            kind = NostrRepository.DIRECTORY_KIND,
+            tags = MariagramEnvelope.attachPublicProof(
+                tags = listOf(listOf("d", "mgdir:nsfw_card"), listOf("t", NostrRepository.DIRECTORY_TAG)),
+                pubkey = ownerPub,
+                kind = NostrRepository.DIRECTORY_KIND,
+                createdAt = 1_700_001_000L,
+                scopeKey = "mgdir:nsfw_card",
+                content = nsfwCardContent
+            ),
+            content = nsfwCardContent,
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("directory", nsfwCard)
+        assertNull(db.groupDao().getByKey("${relay}'nsfw_card"))
     }
 }

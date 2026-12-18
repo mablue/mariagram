@@ -18,14 +18,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -54,7 +58,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.avatar.AvatarConfig
 import com.example.avatar.FunnyAvatarCanvas
+import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
+import com.example.data.UsernameAvailability
 import com.example.nostr.Bech32
 import com.example.nostr.RelayState
 import com.example.nostr.RelayStatus
@@ -279,14 +285,30 @@ fun CreateGroupDialog(
     contacts: List<ProfileEntity>,
     groupRelay: String,
     isChannel: Boolean = false,
+    usernameAvailability: UsernameAvailability = UsernameAvailability.Idle,
+    onCheckUsername: (String) -> Unit = {},
+    onClearUsernameCheck: () -> Unit = {},
     onDismiss: () -> Unit,
-    onCreate: (String, List<String>, String) -> Unit
+    onCreate: (title: String, members: List<String>, tags: String, username: String, isPrivate: Boolean) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var tagsInput by remember { mutableStateOf("") }
+    var isPrivate by remember { mutableStateOf(false) }
+    var usernameInput by remember { mutableStateOf("") }
     val selected = remember { mutableStateListOf<String>() }
+
+    val cleanHandle = remember(usernameInput) { NostrRepository.normalizeUsername(usernameInput) }
+    val usernameBlocked = !isPrivate && cleanHandle.isNotEmpty() && (
+        !NostrRepository.isValidUsername(cleanHandle) ||
+            usernameAvailability is UsernameAvailability.Taken ||
+            usernameAvailability is UsernameAvailability.Invalid
+        )
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            onClearUsernameCheck()
+            onDismiss()
+        },
         title = { Text(if (isChannel) "New Broadcast Channel" else "New Group") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -295,6 +317,26 @@ fun CreateGroupDialog(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !isPrivate,
+                        onClick = { isPrivate = false },
+                        leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Public") },
+                        modifier = Modifier.testTag("create_group_public_chip")
+                    )
+                    FilterChip(
+                        selected = isPrivate,
+                        onClick = {
+                            isPrivate = true
+                            usernameInput = ""
+                            onClearUsernameCheck()
+                        },
+                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Private") },
+                        modifier = Modifier.testTag("create_group_private_chip")
+                    )
+                }
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -304,19 +346,73 @@ fun CreateGroupDialog(
                         .fillMaxWidth()
                         .testTag("create_group_title_input")
                 )
-                OutlinedTextField(
-                    value = tagsInput,
-                    onValueChange = { tagsInput = it },
-                    label = { Text("Discovery tags (optional)") },
-                    placeholder = { Text("#nostr, #tech, #music") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("create_group_tags_input")
-                )
+                if (!isPrivate) {
+                    OutlinedTextField(
+                        value = usernameInput,
+                        onValueChange = { raw ->
+                            val cleaned = raw.lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == '_' }.take(24)
+                            usernameInput = cleaned
+                            onCheckUsername(cleaned)
+                        },
+                        leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null) },
+                        trailingIcon = {
+                            when (usernameAvailability) {
+                                is UsernameAvailability.Checking -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                is UsernameAvailability.Available -> if (cleanHandle.isNotEmpty()) Icon(Icons.Filled.CheckCircle, contentDescription = "Available", tint = TgOnlineGreen)
+                                else -> {}
+                            }
+                        },
+                        label = { Text("Public @username (optional)") },
+                        placeholder = { Text("e.g. tech_talk") },
+                        supportingText = {
+                            when {
+                                cleanHandle.isEmpty() -> Text("Makes it searchable as @handle in Public Directory")
+                                !NostrRepository.isValidUsername(cleanHandle) -> Text("4–24 lowercase letters, numbers, or _", color = TgRoseError)
+                                usernameAvailability is UsernameAvailability.Available -> Text("@$cleanHandle is available", color = TgOnlineGreen)
+                                usernameAvailability is UsernameAvailability.Taken -> Text("@${usernameAvailability.handle} is already taken", color = TgRoseError)
+                                usernameAvailability is UsernameAvailability.Invalid -> Text(usernameAvailability.message, color = TgRoseError)
+                                usernameAvailability is UsernameAvailability.Checking -> Text("Checking availability…")
+                                else -> {}
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("create_group_username_input")
+                    )
+                    OutlinedTextField(
+                        value = tagsInput,
+                        onValueChange = { tagsInput = it },
+                        label = { Text("Discovery tags (optional)") },
+                        placeholder = { Text("#nostr, #tech, #music") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("create_group_tags_input")
+                    )
+                } else {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Private rooms cannot have a public @username and are hidden from global search.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 if (contacts.isNotEmpty()) {
                     Text(if (isChannel) "Invite subscribers" else "Add members", style = MaterialTheme.typography.titleMedium)
-                    LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) {
+                    LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
                         items(contacts, key = { it.pubkey }) { profile ->
                             val checked = profile.pubkey in selected
                             Row(
@@ -348,15 +444,23 @@ fun CreateGroupDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onCreate(title, selected.toList(), tagsInput) },
-                enabled = title.isNotBlank(),
+                onClick = {
+                    val handle = if (isPrivate) "" else cleanHandle
+                    val tags = if (isPrivate) "" else tagsInput
+                    onClearUsernameCheck()
+                    onCreate(title, selected.toList(), tags, handle, isPrivate)
+                },
+                enabled = title.isNotBlank() && !usernameBlocked,
                 modifier = Modifier.testTag("create_group_confirm_button")
             ) {
                 Text("Create")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = {
+                onClearUsernameCheck()
+                onDismiss()
+            }) {
                 Text("Cancel")
             }
         }

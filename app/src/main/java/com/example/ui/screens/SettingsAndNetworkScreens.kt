@@ -1050,6 +1050,7 @@ fun SettingsTab(
     moderationFlags: List<ModerationFlagEntity>,
     hideReportedContent: Boolean,
     dmSpamShield: Boolean,
+    strictMariagramOnly: Boolean = true,
     darkTheme: Boolean,
     hasPasscode: Boolean,
     appLanguage: String = LocaleHelper.LANG_SYSTEM,
@@ -1065,6 +1066,7 @@ fun SettingsTab(
     onToggleTheme: () -> Unit,
     onToggleHideReportedContent: (Boolean) -> Unit,
     onToggleDmSpamShield: (Boolean) -> Unit,
+    onToggleStrictMariagramOnly: (Boolean) -> Unit = {},
     onSetAppLanguage: (String) -> Unit = {},
     onRestoreQuarantined: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteQuarantined: (String) -> Unit = {},
@@ -1474,6 +1476,43 @@ fun SettingsTab(
                             checked = dmSpamShield,
                             onCheckedChange = onToggleDmSpamShield,
                             colors = SwitchDefaults.colors(checkedTrackColor = tg.accent)
+                        )
+                    }
+                    HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleStrictMariagramOnly(!strictMariagramOnly) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("strict_mariagram_only_row"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TelegramSettingsIcon(
+                            icon = Icons.Filled.Security,
+                            containerColor = Color(0xFF1565C0)
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Mariagram-Only & Child-Safe Mode",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = tg.textPrimary
+                            )
+                            Text(
+                                text = if (strictMariagramOnly) {
+                                    "ON • Shows only verified Mariagram traffic; blocks external Nostr spam, explicit content & stranger photos"
+                                } else {
+                                    "OFF • Allows unverified external Nostr messages into Requests"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tg.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = strictMariagramOnly,
+                            onCheckedChange = onToggleStrictMariagramOnly,
+                            colors = SwitchDefaults.colors(checkedTrackColor = tg.accent),
+                            modifier = Modifier.testTag("strict_mariagram_only_switch")
                         )
                     }
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))

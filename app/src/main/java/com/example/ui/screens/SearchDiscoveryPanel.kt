@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -31,9 +32,11 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -42,14 +45,20 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.DmSpamShield
 import com.example.data.GroupEntity
 import com.example.data.MapPin
 import com.example.data.ModerationFlagEntity
@@ -140,6 +150,11 @@ fun SearchDiscoveryPanel(
     mapPins: List<MapPin>,
     moderationFlags: List<ModerationFlagEntity>,
     hideReportedContent: Boolean,
+    directoryLoading: Boolean = false,
+    directoryHasMore: Boolean = true,
+    initialFilter: SearchFilterType = SearchFilterType.ALL,
+    onRefreshDirectory: () -> Unit = {},
+    onLoadMoreDirectory: () -> Unit = {},
     onOpenDialog: (String) -> Unit,
     onJoinPublicGroup: (GroupEntity) -> Unit,
     onOpenMapPin: (MapPin) -> Unit,
@@ -149,12 +164,25 @@ fun SearchDiscoveryPanel(
     onToggleProfileLike: (String) -> Unit = {},
     onToggleGroupLike: (String) -> Unit = {},
     onDeleteGroup: (String) -> Unit = {},
-    activePeerPubkeys: Set<String> = emptySet()
+    activePeerPubkeys: Set<String> = emptySet(),
+    trustedPeerPubkeys: Set<String> = emptySet()
 ) {
     val tg = LocalTelegramColors.current
-    var filterType by remember { mutableStateOf(SearchFilterType.ALL) }
+    var filterType by remember(initialFilter) { mutableStateOf(initialFilter) }
     var tagFilterInput by remember { mutableStateOf("") }
     var reportRequest by remember { mutableStateOf<ReportRequest?>(null) }
+    var visibleLimit by remember { mutableIntStateOf(15) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(Unit) {
+        if (allGroups.none { !it.isPrivate && it.isMariagramGroup }) {
+            onRefreshDirectory()
+        }
+    }
+
+    LaunchedEffect(searchQuery, filterType, tagFilterInput) {
+        visibleLimit = 15
+    }
 
     val flagMap = remember(moderationFlags) { moderationFlags.associateBy { it.targetKey } }
 
@@ -162,18 +190,22 @@ fun SearchDiscoveryPanel(
         val list = mutableListOf<DiscoveryItem>()
         val seenGroupKeys = HashSet<String>()
 
-        // 1. Mariagram Public Groups & Channels from Room (joined or Mariagram-scoped directory)
-        allGroups.filter { it.isJoined || it.isMariagramGroup }.forEach { g ->
+        // 1. Public non-private Mariagram Groups & Channels from Room (non-location directory)
+        allGroups.filter { !it.isPrivate && (it.isJoined || it.isMariagramGroup) }.forEach { g ->
             val fKey = NostrRepository.groupFlagKey(g.chatKey)
             val flag = flagMap[fKey]
             val hidden = flag?.isHidden == true || (hideReportedContent && flag?.isReported == true)
-            if (!hidden) {
+            val unsafe = DmSpamShield.isExplicitOrUnsafe(g.name, g.about, g.username, g.tags)
+            if (!hidden && !unsafe) {
                 seenGroupKeys.add(g.chatKey)
                 val title = g.name?.takeIf { it.isNotBlank() } ?: g.groupId
+                val handlePart = g.username?.takeIf { NostrRepository.isValidUsername(it) }?.let { "@$it" }
                 val sub = buildString {
+                    if (handlePart != null) append("$handlePart • ")
                     if (g.isJoined) append("Joined • ")
-                    append("${g.memberCount} members • ${g.relay.removePrefix("wss://")}")
+                    append("${g.memberCount} members")
                     if (!g.about.isNullOrBlank()) append(" • ${g.about}")
+                    else append(" • ${g.relay.removePrefix("wss://")}")
                 }
                 list.add(
                     DiscoveryItem.GroupItem(
@@ -188,8 +220,10 @@ fun SearchDiscoveryPanel(
         }
 
         // 2. Geo-discovered public groups/channels not yet in Room
-        mapPins.filter { it.isGroup && it.groupRelay != null && it.groupId != null }.forEach { pin ->
-            val chatKey = NostrRepository.groupChatKey(pin.groupRelay!!, pin.groupId!!)
+        mapPins.filter { it.isGroup }.forEach { pin ->
+            val relay = pin.groupRelay ?: return@forEach
+            val gid = pin.groupId ?: return@forEach
+            val chatKey = NostrRepository.groupChatKey(relay, gid)
             if (chatKey !in seenGroupKeys) {
                 val fKey = NostrRepository.groupFlagKey(chatKey)
                 val flag = flagMap[fKey]
@@ -272,11 +306,36 @@ fun SearchDiscoveryPanel(
 
             if (q.isEmpty()) true
             else {
+                val qHandle = q.removePrefix("@")
                 item.title.lowercase(Locale.US).contains(q) ||
                     item.subtitle.lowercase(Locale.US).contains(q) ||
-                    (item is DiscoveryItem.UserItem && item.profile.username?.contains(q.removePrefix("@"), ignoreCase = true) == true) ||
+                    (item is DiscoveryItem.UserItem && item.profile.username?.contains(qHandle, ignoreCase = true) == true) ||
+                    (item is DiscoveryItem.GroupItem && !item.group.isPrivate && item.group.username?.contains(qHandle, ignoreCase = true) == true) ||
                     item.tags.any { it.contains(q) } ||
                     item.flagKey.lowercase(Locale.US).contains(q)
+            }
+        }
+    }
+
+    val pagedResults by remember(filteredResults, visibleLimit) {
+        derivedStateOf { filteredResults.take(visibleLimit) }
+    }
+    val hasMoreLocal = filteredResults.size > pagedResults.size
+    val canLoadMore = hasMoreLocal || directoryHasMore
+
+    LaunchedEffect(listState, filteredResults.size, visibleLimit, directoryHasMore, directoryLoading) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val total = info.totalItemsCount
+            total > 0 && lastVisible >= (total - 3)
+        }.collect { nearBottom ->
+            if (nearBottom) {
+                if (visibleLimit < filteredResults.size) {
+                    visibleLimit += 15
+                } else if (directoryHasMore && !directoryLoading) {
+                    onLoadMoreDirectory()
+                }
             }
         }
     }
@@ -315,6 +374,17 @@ fun SearchDiscoveryPanel(
                     ),
                     modifier = Modifier.testTag("search_filter_${f.name.lowercase()}")
                 )
+            }
+            IconButton(
+                onClick = onRefreshDirectory,
+                enabled = !directoryLoading,
+                modifier = Modifier.testTag("search_refresh_directory_button")
+            ) {
+                if (directoryLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = tg.accent)
+                } else {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh public directory", tint = tg.accent)
+                }
             }
         }
 
@@ -442,23 +512,36 @@ fun SearchDiscoveryPanel(
                         style = MaterialTheme.typography.bodySmall,
                         color = tg.textSecondary
                     )
+                    OutlinedButton(
+                        onClick = onRefreshDirectory,
+                        enabled = !directoryLoading
+                    ) {
+                        if (directoryLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("Load public directory")
+                    }
                 }
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 112.dp)
             ) {
                 item(key = "results_header") {
                     Text(
-                        text = "RESULTS (${filteredResults.size})${if (cleanTagFilter.isNotEmpty()) " • #$cleanTagFilter" else ""}",
+                        text = "RESULTS (${pagedResults.size}/${filteredResults.size})${if (cleanTagFilter.isNotEmpty()) " • #$cleanTagFilter" else ""}",
                         style = MaterialTheme.typography.labelMedium,
                         color = tg.accent,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
-                items(filteredResults, key = { it.flagKey }) { item ->
+                items(pagedResults, key = { it.flagKey }) { item ->
                     var menuOpen by remember { mutableStateOf(false) }
                     Column(
                         modifier = Modifier
@@ -492,7 +575,8 @@ fun SearchDiscoveryPanel(
                                         isGroup = false,
                                         seed = item.profile.pubkey,
                                         avatarJson = item.profile.avatarJson,
-                                        size = 48.dp
+                                        size = 48.dp,
+                                        allowExternalPhoto = item.profile.isContact || item.profile.pubkey in trustedPeerPubkeys
                                     )
                                 }
                                 is DiscoveryItem.GroupItem -> {
@@ -502,7 +586,8 @@ fun SearchDiscoveryPanel(
                                         isGroup = true,
                                         isChannel = item.group.isChannel,
                                         seed = item.group.chatKey,
-                                        size = 48.dp
+                                        size = 48.dp,
+                                        allowExternalPhoto = !item.isReported && (item.group.isJoined || item.group.isMariagramGroup)
                                     )
                                 }
                                 is DiscoveryItem.GeoRoomItem -> {
@@ -512,7 +597,8 @@ fun SearchDiscoveryPanel(
                                         isGroup = true,
                                         isChannel = item.pin.isChannel,
                                         seed = item.chatKey,
-                                        size = 48.dp
+                                        size = 48.dp,
+                                        allowExternalPhoto = false
                                     )
                                 }
                             }
@@ -658,6 +744,39 @@ fun SearchDiscoveryPanel(
                             }
                         }
                         HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 74.dp))
+                    }
+                }
+                if (directoryLoading || canLoadMore) {
+                    item(key = "directory_load_more_footer") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (directoryLoading) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = tg.accent)
+                                    Text("Loading more…", style = MaterialTheme.typography.bodySmall, color = tg.textSecondary)
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = {
+                                        if (visibleLimit < filteredResults.size) {
+                                            visibleLimit += 15
+                                        } else {
+                                            onLoadMoreDirectory()
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("search_load_more_button")
+                                ) {
+                                    Text("Load more", color = tg.accent)
+                                }
+                            }
+                        }
                     }
                 }
             }

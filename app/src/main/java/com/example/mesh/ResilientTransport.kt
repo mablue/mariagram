@@ -3,6 +3,11 @@ package com.example.mesh
 import com.example.data.MeshCapsuleEntity
 import com.example.nostr.NostrEvent
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -182,15 +187,17 @@ object MeshPeerSyncClient {
         localActiveIds: List<String>,
         onEventFromPeer: suspend (NostrEvent, Int) -> Boolean
     ): Int {
-        val done = CompletableDeferred<Int>()
-        var receivedCount = 0
-        val byId = localCapsules.associateBy { it.eventId }
-
         val req = try {
             Request.Builder().url(peerWsUrl).build()
         } catch (_: Exception) {
             return 0
         }
+
+        val done = CompletableDeferred<Int>()
+        val receivedCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val pendingJobs = java.util.concurrent.ConcurrentLinkedQueue<Job>()
+        val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val byId = localCapsules.associateBy { it.eventId }
 
         val ws = lanClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -206,23 +213,26 @@ object MeshPeerSyncClient {
                             val evObj = arr.optJSONObject(1) ?: return
                             val event = NostrEvent.fromJson(evObj) ?: return
                             val hop = arr.optInt(2, 0)
-                            if (event.verify()) {
-                                kotlinx.coroutines.runBlocking {
-                                    if (onEventFromPeer(event, hop)) receivedCount++
+                            val job = syncScope.launch {
+                                if (event.verify() && onEventFromPeer(event, hop)) {
+                                    receivedCount.incrementAndGet()
                                 }
                             }
+                            pendingJobs.add(job)
                         }
                         "MESH_WANT" -> {
-                            val wantArr = arr.optJSONArray(1) ?: return
-                            for (i in 0 until wantArr.length()) {
-                                val id = wantArr.optString(i)
-                                val cap = byId[id] ?: continue
-                                if (cap.hopCount < cap.maxHops) {
-                                    webSocket.send("[\"MESH_EVENT\",${cap.eventJson},${cap.hopCount}]")
+                            val wantArr = arr.optJSONArray(1)
+                            if (wantArr != null) {
+                                for (i in 0 until wantArr.length()) {
+                                    val id = wantArr.optString(i)
+                                    val cap = byId[id] ?: continue
+                                    if (cap.hopCount < cap.maxHops) {
+                                        webSocket.send("[\"MESH_EVENT\",${cap.eventJson},${cap.hopCount}]")
+                                    }
                                 }
                             }
                             webSocket.close(1000, "synced")
-                            done.complete(receivedCount)
+                            if (!done.isCompleted) done.complete(receivedCount.get())
                         }
                     }
                 } catch (_: Exception) {
@@ -230,16 +240,23 @@ object MeshPeerSyncClient {
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (!done.isCompleted) done.complete(receivedCount)
+                if (!done.isCompleted) done.complete(receivedCount.get())
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (!done.isCompleted) done.complete(receivedCount)
+                if (!done.isCompleted) done.complete(receivedCount.get())
             }
         })
 
-        val res = withTimeoutOrNull(6_000L) { done.await() } ?: receivedCount
+        withTimeoutOrNull(6_000L) { done.await() }
         runCatching { ws.close(1000, "done") }
-        return res
+        withTimeoutOrNull(3_000L) {
+            while (true) {
+                val job = pendingJobs.poll() ?: break
+                job.join()
+            }
+        }
+        syncScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        return receivedCount.get()
     }
 }

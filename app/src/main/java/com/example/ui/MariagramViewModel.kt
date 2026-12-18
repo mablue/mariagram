@@ -56,6 +56,9 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     val passcode: StateFlow<String?> = repo.passcode
     val hideReportedContent: StateFlow<Boolean> = repo.hideReportedContent
     val dmSpamShield: StateFlow<Boolean> = repo.dmSpamShield
+    val strictMariagramOnly: StateFlow<Boolean> = repo.strictMariagramOnly
+    val directoryLoading: StateFlow<Boolean> = repo.directoryLoading
+    val directoryHasMore: StateFlow<Boolean> = repo.directoryHasMore
     val appLanguage: StateFlow<String> = repo.appLanguage
     val userLocation: StateFlow<Pair<Double, Double>?> = repo.userLocation
     val nowSec: StateFlow<Long> = repo.nowSec
@@ -189,6 +192,10 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     val usernameAvailability: StateFlow<UsernameAvailability> = _usernameAvailability.asStateFlow()
     private var usernameCheckJob: Job? = null
 
+    private val _groupUsernameAvailability = MutableStateFlow<UsernameAvailability>(UsernameAvailability.Idle)
+    val groupUsernameAvailability: StateFlow<UsernameAvailability> = _groupUsernameAvailability.asStateFlow()
+    private var groupUsernameCheckJob: Job? = null
+
     fun clearActionNotice() {
         repo.clearActionNotice()
     }
@@ -228,6 +235,24 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     fun setDmSpamShield(enabled: Boolean) {
         viewModelScope.launch {
             repo.setDmSpamShield(enabled)
+        }
+    }
+
+    fun setStrictMariagramOnly(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setStrictMariagramOnly(enabled)
+        }
+    }
+
+    fun refreshPublicDirectory() {
+        viewModelScope.launch {
+            repo.refreshPublicDirectory()
+        }
+    }
+
+    fun loadMorePublicDirectory() {
+        viewModelScope.launch {
+            repo.loadMorePublicDirectory()
         }
     }
 
@@ -343,6 +368,29 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         _usernameAvailability.value = UsernameAvailability.Idle
     }
 
+    fun checkGroupUsernameAvailability(rawUsername: String, excludeChatKey: String = "", immediate: Boolean = false) {
+        groupUsernameCheckJob?.cancel()
+        val trimmed = NostrRepository.normalizeUsername(rawUsername)
+        if (trimmed.isEmpty()) {
+            _groupUsernameAvailability.value = UsernameAvailability.Idle
+            return
+        }
+        if (!NostrRepository.isValidUsername(trimmed)) {
+            _groupUsernameAvailability.value = UsernameAvailability.Invalid("Use 4–24 lowercase letters, numbers, or _")
+            return
+        }
+        _groupUsernameAvailability.value = UsernameAvailability.Checking
+        groupUsernameCheckJob = viewModelScope.launch {
+            if (!immediate) delay(320L)
+            _groupUsernameAvailability.value = repo.checkGroupUsernameAvailability(trimmed, excludeChatKey)
+        }
+    }
+
+    fun clearGroupUsernameAvailability() {
+        groupUsernameCheckJob?.cancel()
+        _groupUsernameAvailability.value = UsernameAvailability.Idle
+    }
+
     fun markNsecBackedUp() {
         viewModelScope.launch {
             repo.markNsecBackedUp()
@@ -423,6 +471,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         _activeDialogKey.value = dialogKey
         viewModelScope.launch {
             repo.markDialogRead(dialogKey)
+            repo.requestPeerProfileIfNeeded(dialogKey)
         }
     }
 
@@ -507,7 +556,9 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         antiSpamEnabled: Boolean,
         blockedWords: String,
         tags: String = "",
-        isChannel: Boolean? = null
+        isChannel: Boolean? = null,
+        username: String? = null,
+        isPrivate: Boolean? = null
     ) {
         viewModelScope.launch {
             repo.updateGroupSettings(
@@ -522,7 +573,9 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                 antiSpamEnabled = antiSpamEnabled,
                 blockedWords = blockedWords,
                 tagsRaw = tags,
-                isChannel = isChannel
+                isChannel = isChannel,
+                usernameRaw = username,
+                isPrivate = isPrivate
             )
         }
     }
@@ -613,12 +666,23 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         lat: Double? = null,
         lon: Double? = null,
         tags: String = "",
+        username: String = "",
+        isPrivate: Boolean = false,
         onSuccess: () -> Unit = {}
     ) {
         val clean = title.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch {
-            val key = repo.createGroup(clean, memberPubkeys, isChannel, lat, lon, tags)
+            val key = repo.createGroup(
+                title = clean,
+                memberPubkeys = memberPubkeys,
+                isChannel = isChannel,
+                lat = lat,
+                lon = lon,
+                tagsRaw = tags,
+                usernameRaw = username,
+                isPrivate = isPrivate
+            )
             if (key != null) {
                 openDialog(key)
                 onSuccess()

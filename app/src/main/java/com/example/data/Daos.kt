@@ -80,6 +80,12 @@ interface GroupDao {
     @Query("SELECT * FROM groups_ WHERE chatKey = :chatKey LIMIT 1")
     suspend fun getByKey(chatKey: String): GroupEntity?
 
+    @Query("SELECT * FROM groups_ WHERE isPrivate = 0 AND LOWER(username) = LOWER(:handle) LIMIT 1")
+    suspend fun findByUsername(handle: String): GroupEntity?
+
+    @Query("SELECT * FROM groups_ WHERE isPrivate = 0 AND LOWER(username) = LOWER(:handle) AND chatKey != :excludeChatKey LIMIT 1")
+    suspend fun findConflictingUsername(handle: String, excludeChatKey: String): GroupEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(group: GroupEntity)
 
@@ -384,6 +390,9 @@ interface MeshCapsuleDao {
 
     @Query("SELECT * FROM mesh_capsules WHERE forwardedUpstream = 0 AND expiresAtSec > :nowSec ORDER BY receivedAtSec ASC LIMIT :limit")
     suspend fun getPendingUpstream(limit: Int, nowSec: Long): List<MeshCapsuleEntity>
+
+    @Query("SELECT * FROM mesh_capsules WHERE forwardedUpstream = 0 AND hopCount = 0 AND expiresAtSec > :nowSec ORDER BY receivedAtSec ASC LIMIT :limit")
+    suspend fun getOwnPendingUpstream(limit: Int, nowSec: Long): List<MeshCapsuleEntity>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(capsule: MeshCapsuleEntity): Long

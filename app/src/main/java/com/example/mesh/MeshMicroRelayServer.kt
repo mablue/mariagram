@@ -231,7 +231,9 @@ class MeshMicroRelayServer(
                     arr.optJSONObject(i)?.let { filters.add(it) }
                 }
                 session.setSubscription(subId, filters)
-                val capsules = loadSyncCapsules(220)
+                val maxLimit = filters.mapNotNull { f -> f.optInt("limit", 0).takeIf { it > 0 } }
+                    .maxOrNull()?.coerceIn(1, 220) ?: 220
+                val capsules = loadSyncCapsules(maxLimit)
                 capsules.forEach { cap ->
                     val ev = NostrEvent.fromJsonString(cap.eventJson) ?: return@forEach
                     if (filters.any { matchesFilter(ev, it) }) {
@@ -260,10 +262,8 @@ class MeshMicroRelayServer(
                 }
                 val ourSet = loadActiveIds().toSet()
                 val wantFromPeer = peerSet.filter { it !in ourSet }.take(28)
-                if (wantFromPeer.isNotEmpty()) {
-                    val wantArr = JSONArray(wantFromPeer)
-                    session.sendText("[\"MESH_WANT\",$wantArr]")
-                }
+                val wantArr = JSONArray(wantFromPeer)
+                session.sendText("[\"MESH_WANT\",$wantArr]")
             }
             "MESH_WANT" -> {
                 val wantArr = arr.optJSONArray(1) ?: return

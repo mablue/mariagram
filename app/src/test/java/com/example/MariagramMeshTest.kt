@@ -96,16 +96,30 @@ class MariagramMeshTest {
         assertTrue(wrap!!.verify())
         assertTrue("Expected >= 4 PoW bits", wrap.leadingZeroBits() >= 4)
         assertFalse("GiftWrap pubkey must be ephemeral, not sender Alice", wrap.pubkey == alicePub)
-        assertFalse("GiftWrap wire JSON must not expose plaintext", wrap.toJsonString().contains("ok") && wrap.content.contains("ok"))
+
+        val mediumWrap = Nip59.wrap(
+            senderSecret = aliceSec,
+            rumor = mediumRumor,
+            recipientPublicHex = bobPub,
+            padToUniformBucket = true,
+            powBits = 4
+        )
+        assertNotNull(mediumWrap)
+        assertFalse(
+            "GiftWrap wire JSON must not expose plaintext",
+            mediumWrap!!.toJsonString().contains("north gate") || mediumWrap.content.contains("north gate")
+        )
 
         // Blind relay / third party (Charlie) cannot decrypt
         assertNull(Nip59.unwrap(charlieSec, wrap))
 
-        // Recipient Bob unwraps exact rumor
+        // Recipient Bob unwraps exact rumor with canonical unpadded ID
         val unwrapped = Nip59.unwrap(bobSec, wrap)
         assertNotNull(unwrapped)
         assertEquals("ok", unwrapped!!.content)
         assertEquals(alicePub, unwrapped.pubkey)
+        assertEquals("Unwrapped ID must match unpadded rumor ID", shortRumor.id, unwrapped.id)
+        assertFalse("Pad tag must be stripped on unwrap", unwrapped.tags.any { it.firstOrNull() == "pad" })
     }
 
     @Test
@@ -151,6 +165,7 @@ class MariagramMeshTest {
         try {
             assertTrue(portA > 0)
 
+            val startMs = System.currentTimeMillis()
             val receivedByB = mutableListOf<Pair<NostrEvent, Int>>()
             val count = MeshPeerSyncClient.syncWithPeer(
                 peerWsUrl = "ws://127.0.0.1:$portA",
@@ -178,6 +193,8 @@ class MariagramMeshTest {
                 }
             )
 
+            val elapsedMs = System.currentTimeMillis() - startMs
+            assertTrue("Sync with empty MESH_WANT must finish fast instead of timing out (took ${elapsedMs}ms)", elapsedMs < 4_000L)
             assertEquals("Set reconciliation must only pull missing capsule wrap2", 1, count)
             assertEquals(1, receivedByB.size)
             assertEquals(wrap2.id, receivedByB.first().first.id)
@@ -245,9 +262,25 @@ class MariagramMeshTest {
             // Upstream cover bridge queue marks forwarded capsules done
             val pendingBefore = dao.getPendingUpstream(10, now)
             assertEquals(4, pendingBefore.size)
+            assertEquals(0, dao.getOwnPendingUpstream(10, now).size)
+            dao.insertIgnore(
+                MeshCapsuleEntity(
+                    eventId = "own_0",
+                    kind = 1059,
+                    recipientPubkey = "d".repeat(64),
+                    eventJson = "{}",
+                    hopCount = 0,
+                    maxHops = 8,
+                    powBits = 4,
+                    receivedAtSec = now,
+                    expiresAtSec = now + 3600,
+                    forwardedUpstream = false
+                )
+            )
+            assertEquals(listOf("own_0"), dao.getOwnPendingUpstream(10, now).map { it.eventId })
             dao.markForwardedUpstream("legit_0")
             val pendingAfter = dao.getPendingUpstream(10, now)
-            assertEquals(3, pendingAfter.size)
+            assertEquals(4, pendingAfter.size)
             assertFalse(pendingAfter.any { it.eventId == "legit_0" })
         } finally {
             db.close()
@@ -319,6 +352,15 @@ class MariagramMeshTest {
             )
         )
         assertNotNull(proxyClient.proxy)
+
+        assertTrue(com.example.nostr.RelayPool.isLocalLanWsUrl("ws://192.168.43.1:18080"))
+        assertTrue(com.example.nostr.RelayPool.isLocalLanWsUrl("ws://10.0.0.5:18080"))
+        assertTrue(com.example.nostr.RelayPool.isLocalLanWsUrl("ws://172.16.12.4:18080"))
+        assertTrue(com.example.nostr.RelayPool.isLocalLanWsUrl("ws://172.31.255.1:18080"))
+        assertTrue(com.example.nostr.RelayPool.isLocalLanWsUrl("ws://127.0.0.1:18080"))
+        assertFalse(com.example.nostr.RelayPool.isLocalLanWsUrl("ws://172.64.155.10:80"))
+        assertFalse(com.example.nostr.RelayPool.isLocalLanWsUrl("wss://192.168.1.1:8080"))
+        assertFalse(com.example.nostr.RelayPool.isLocalLanWsUrl("wss://relay.damus.io"))
     }
 
     @Test

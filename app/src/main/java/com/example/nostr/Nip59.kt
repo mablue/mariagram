@@ -86,6 +86,7 @@ object Nip59 {
         val rumorJson = Nip44.decrypt(recipientSecret, seal.pubkey, seal.content) ?: return null
         val rumor = NostrEvent.fromJsonString(rumorJson) ?: return null
         if (rumor.pubkey != seal.pubkey) return null
-        return rumor.copy(sig = "").withAssignedId()
+        val canonicalTags = rumor.tags.filterNot { it.isNotEmpty() && it[0] == "pad" }
+        return rumor.copy(tags = canonicalTags, sig = "").withAssignedId()
     }
 }

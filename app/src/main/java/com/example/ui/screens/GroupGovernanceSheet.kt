@@ -23,16 +23,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -69,7 +74,9 @@ import com.example.R
 import com.example.data.GroupEntity
 import com.example.data.GroupMemberEntity
 import com.example.data.GroupRoles
+import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
+import com.example.data.UsernameAvailability
 import com.example.nostr.Bech32
 import com.example.ui.components.NostrAvatar
 import com.example.ui.theme.LocalTelegramColors
@@ -85,6 +92,9 @@ fun GroupGovernanceSheet(
     selfPubkey: String,
     memberEntities: List<GroupMemberEntity>,
     allProfiles: Map<String, ProfileEntity>,
+    usernameAvailability: UsernameAvailability = UsernameAvailability.Idle,
+    onCheckUsername: (String) -> Unit = {},
+    onClearUsernameCheck: () -> Unit = {},
     onDismiss: () -> Unit,
     onCopyInvite: (String) -> Unit,
     onSaveSettings: (
@@ -98,7 +108,9 @@ fun GroupGovernanceSheet(
         antiSpamEnabled: Boolean,
         blockedWords: String,
         tags: String,
-        isChannel: Boolean
+        isChannel: Boolean,
+        username: String,
+        isPrivate: Boolean
     ) -> Unit,
     onUpdateMemberPermissionsAndRole: (
         pubkey: String,
@@ -126,6 +138,8 @@ fun GroupGovernanceSheet(
     var name by remember(group.chatKey, group.name) { mutableStateOf(group.name.orEmpty()) }
     var about by remember(group.chatKey, group.about) { mutableStateOf(group.about.orEmpty()) }
     var tags by remember(group.chatKey, group.tags) { mutableStateOf(group.tags) }
+    var isPrivate by remember(group.chatKey, group.isPrivate) { mutableStateOf(group.isPrivate) }
+    var username by remember(group.chatKey, group.username) { mutableStateOf(group.username.orEmpty()) }
     var isChannel by remember(group.chatKey, group.isChannel) { mutableStateOf(group.isChannel) }
     var isBroadcastOnly by remember(group.chatKey, group.isBroadcastOnly) { mutableStateOf(group.isBroadcastOnly) }
     var slowModeSec by remember(group.chatKey, group.slowModeSec) { mutableIntStateOf(group.slowModeSec) }
@@ -134,6 +148,13 @@ fun GroupGovernanceSheet(
     var canAddMembers by remember(group.chatKey, group.canAddMembers) { mutableStateOf(group.canAddMembers) }
     var antiSpamEnabled by remember(group.chatKey, group.antiSpamEnabled) { mutableStateOf(group.antiSpamEnabled) }
     var blockedWords by remember(group.chatKey, group.blockedWords) { mutableStateOf(group.blockedWords) }
+
+    val cleanHandle = remember(username) { NostrRepository.normalizeUsername(username) }
+    val usernameBlocked = !isPrivate && cleanHandle.isNotEmpty() && cleanHandle != group.username.orEmpty().lowercase() && (
+        !NostrRepository.isValidUsername(cleanHandle) ||
+            usernameAvailability is UsernameAvailability.Taken ||
+            usernameAvailability is UsernameAvailability.Invalid
+        )
 
     var editingMember by remember { mutableStateOf<GroupMemberEntity?>(null) }
     var showInviteDialog by remember { mutableStateOf(false) }
@@ -255,15 +276,88 @@ fun GroupGovernanceSheet(
                                     maxLines = 3,
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                OutlinedTextField(
-                                    value = tags,
-                                    onValueChange = { if (canChangeInfo) tags = it },
-                                    enabled = canChangeInfo,
-                                    label = { Text("Discovery #tags") },
-                                    placeholder = { Text("#nostr, #community, #tech") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(
+                                        selected = !isPrivate,
+                                        enabled = canChangeInfo,
+                                        onClick = { if (canChangeInfo) isPrivate = false },
+                                        leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text("Public") },
+                                        modifier = Modifier.testTag("group_public_chip")
+                                    )
+                                    FilterChip(
+                                        selected = isPrivate,
+                                        enabled = canChangeInfo,
+                                        onClick = {
+                                            if (canChangeInfo) {
+                                                isPrivate = true
+                                                username = ""
+                                                onClearUsernameCheck()
+                                            }
+                                        },
+                                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text("Private") },
+                                        modifier = Modifier.testTag("group_private_chip")
+                                    )
+                                }
+                                if (!isPrivate) {
+                                    OutlinedTextField(
+                                        value = username,
+                                        onValueChange = { raw ->
+                                            if (canChangeInfo) {
+                                                val cleaned = raw.lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == '_' }.take(24)
+                                                username = cleaned
+                                                if (cleaned == group.username.orEmpty().lowercase()) {
+                                                    onClearUsernameCheck()
+                                                } else {
+                                                    onCheckUsername(cleaned)
+                                                }
+                                            }
+                                        },
+                                        enabled = canChangeInfo,
+                                        leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null) },
+                                        trailingIcon = {
+                                            when (usernameAvailability) {
+                                                is UsernameAvailability.Checking -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                                is UsernameAvailability.Available -> if (cleanHandle.isNotEmpty()) Icon(Icons.Filled.CheckCircle, contentDescription = "Available", tint = TgOnlineGreen)
+                                                else -> {}
+                                            }
+                                        },
+                                        label = { Text("Public @username (optional)") },
+                                        placeholder = { Text("e.g. tech_talk") },
+                                        supportingText = {
+                                            when {
+                                                cleanHandle.isEmpty() -> Text("Searchable by @username in Public Directory")
+                                                cleanHandle == group.username.orEmpty().lowercase() -> Text("Current @username")
+                                                !NostrRepository.isValidUsername(cleanHandle) -> Text("4–24 lowercase letters, numbers, or _", color = TgRoseError)
+                                                usernameAvailability is UsernameAvailability.Available -> Text("@$cleanHandle is available", color = TgOnlineGreen)
+                                                usernameAvailability is UsernameAvailability.Taken -> Text("@${usernameAvailability.handle} is already taken", color = TgRoseError)
+                                                usernameAvailability is UsernameAvailability.Invalid -> Text(usernameAvailability.message, color = TgRoseError)
+                                                usernameAvailability is UsernameAvailability.Checking -> Text("Checking availability…")
+                                                else -> {}
+                                            }
+                                        },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("group_username_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = tags,
+                                        onValueChange = { if (canChangeInfo) tags = it },
+                                        enabled = canChangeInfo,
+                                        label = { Text("Discovery #tags") },
+                                        placeholder = { Text("#nostr, #community, #tech") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Private groups & channels cannot have a public @username and are removed from the public directory.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tg.textSecondary
+                                    )
+                                }
                                 PermissionToggleRow(
                                     title = stringResource(R.string.channel_mode_toggle),
                                     subtitle = stringResource(R.string.channel_mode_subtitle),
@@ -366,12 +460,17 @@ fun GroupGovernanceSheet(
                         item {
                             Button(
                                 onClick = {
+                                    val finalHandle = if (isPrivate) "" else cleanHandle
+                                    val finalTags = if (isPrivate) "" else tags
+                                    onClearUsernameCheck()
                                     onSaveSettings(
                                         name, about, isBroadcastOnly, slowModeSec,
                                         canSendMedia, canSendLinks, canAddMembers,
-                                        antiSpamEnabled, blockedWords, tags, isChannel
+                                        antiSpamEnabled, blockedWords, finalTags, isChannel,
+                                        finalHandle, isPrivate
                                     )
                                 },
+                                enabled = name.isNotBlank() && !usernameBlocked,
                                 colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier

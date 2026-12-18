@@ -123,6 +123,7 @@ fun ChatInfoSheet(
     messages: List<MessageEntity>,
     mediaMap: Map<String, MediaEntity>,
     hideReportedDefault: Boolean,
+    allowExternalPhoto: Boolean = false,
     onDismiss: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleSecretMode: () -> Unit,
@@ -158,10 +159,14 @@ fun ChatInfoSheet(
         chatMedia.filter { it.mime?.startsWith("image/") != true }
     }
 
-    val peerHandle = remember(isGroup, isSavedMessages, peerProfile?.username) {
-        if (!isGroup && !isSavedMessages) {
-            peerProfile?.username?.takeIf { NostrRepository.isValidUsername(it) }?.let { "@$it" }
-        } else null
+    val peerHandle = remember(isGroup, isSavedMessages, peerProfile?.username, group?.username, group?.isPrivate) {
+        when {
+            isGroup && group != null && !group.isPrivate ->
+                group.username?.takeIf { NostrRepository.isValidUsername(it) }?.let { "@$it" }
+            !isGroup && !isSavedMessages ->
+                peerProfile?.username?.takeIf { NostrRepository.isValidUsername(it) }?.let { "@$it" }
+            else -> null
+        }
     }
     val npubAddress = remember(isGroup, group, peerPubkey) {
         if (isGroup) {
@@ -223,7 +228,8 @@ fun ChatInfoSheet(
                             seed = seed,
                             avatarJson = peerProfile?.avatarJson,
                             size = 76.dp,
-                            isSavedMessages = isSavedMessages
+                            isSavedMessages = isSavedMessages,
+                            allowExternalPhoto = allowExternalPhoto
                         )
                     }
                     Spacer(Modifier.height(10.dp))

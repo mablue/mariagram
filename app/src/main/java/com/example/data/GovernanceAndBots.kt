@@ -329,8 +329,18 @@ object DmSpamShield {
 
     private val GENERAL_LINK = Regex("(?i)(https?://\\S+|www\\.\\S+)")
 
+    private val EXPLICIT_DOMAINS_OR_KEYWORDS = Regex(
+        "(?i)(\\b(porn|porno|pornhub|pornographic|onlyfans|xvideos|xnxx|xhamster|chaturbate|stripchat|camgirl|cam4|bongacams|fansly|escort|nsfw|xxx|nude|nudes|sexting|hookup|sugar\\s*daddy|sugar\\s*baby|adult\\s*video|live\\s*cam|hentai|brazzers|erotica)\\b|سکس|پورن|شهوتی|لختی|صیغه|اسکورت|عکس\\s*لخت|فیلم\\s*سکسی)"
+    )
+
     private val BOT_HANDLE_REGEX = Regex("^[A-Za-z]{4,14}[0-9][A-Za-z0-9]{2,6}$")
     private val ZERO_WIDTH_REGEX = Regex("[\\u200B-\\u200D\\u2060\\uFEFF]")
+
+    fun isExplicitOrUnsafe(vararg fields: String?): Boolean {
+        return fields.any { raw ->
+            !raw.isNullOrBlank() && EXPLICIT_DOMAINS_OR_KEYWORDS.containsMatchIn(raw)
+        }
+    }
 
     fun classify(
         text: String,
@@ -348,6 +358,11 @@ object DmSpamShield {
 
         var score = 0
         val reasons = mutableListOf<String>()
+
+        if (isExplicitOrUnsafe(raw, senderName, senderAbout)) {
+            score += 95
+            reasons.add("Blocked unsafe/explicit content")
+        }
 
         val matchedScam = SCAM_PHRASES.firstOrNull { normalized.contains(it) }
         if (matchedScam != null) {

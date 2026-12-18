@@ -147,7 +147,7 @@ class BleMeshTransport(context: Context) {
                     return
                 }
                 bleScope.launch {
-                    val payload = buildBatchPayload(loadSyncCapsules(6))
+                    val payload = buildBatchPayload(loadSyncCapsules(6)) + FRAME_END.toByteArray(Charsets.UTF_8)
                     val slice = if (offset >= payload.size) {
                         ByteArray(0)
                     } else {
@@ -175,18 +175,17 @@ class BleMeshTransport(context: Context) {
                     return
                 }
                 val buf = writeBuffers.getOrPut(device.address) { ByteArrayOutputStream() }
-                val text = String(value, Charsets.UTF_8)
-                if (text.endsWith(FRAME_END)) {
-                    val cleanChunk = text.removeSuffix(FRAME_END).toByteArray(Charsets.UTF_8)
-                    buf.write(cleanChunk)
-                    val full = buf.toByteArray()
+                if (buf.size() + value.size <= MAX_BLE_BATCH_BYTES) {
+                    buf.write(value)
+                }
+                val currentText = buf.toString(Charsets.UTF_8.name())
+                if (currentText.contains(FRAME_END)) {
+                    val fullJson = currentText.substringBefore(FRAME_END).toByteArray(Charsets.UTF_8)
                     writeBuffers.remove(device.address)
                     bleScope.launch {
-                        val imported = ingestBatchPayload(full, onBlindEventReceived)
+                        val imported = ingestBatchPayload(fullJson, onBlindEventReceived)
                         if (imported > 0) _bleSyncCount.value += imported
                     }
-                } else if (buf.size() + value.size <= MAX_BLE_BATCH_BYTES) {
-                    buf.write(value)
                 }
                 if (responseNeeded) {
                     gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
@@ -264,6 +263,27 @@ class BleMeshTransport(context: Context) {
         loadSyncCapsules: suspend (Int) -> List<MeshCapsuleEntity>,
         onBlindEventReceived: suspend (NostrEvent, Int) -> Boolean
     ) {
+        val readBuf = ByteArrayOutputStream()
+        var outboundBytes: ByteArray = ByteArray(0)
+        var writeOffset = 0
+        val chunkSize = 480
+
+        fun sendNextChunk(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            if (writeOffset >= outboundBytes.size) {
+                gatt.disconnect()
+                return
+            }
+            val end = minOf(outboundBytes.size, writeOffset + chunkSize)
+            val slice = outboundBytes.copyOfRange(writeOffset, end)
+            writeOffset = end
+            @Suppress("DEPRECATION")
+            characteristic.value = slice
+            @Suppress("DEPRECATION")
+            if (!gatt.writeCharacteristic(characteristic)) {
+                gatt.disconnect()
+            }
+        }
+
         device.connectGatt(appContext, false, object : BluetoothGattCallback() {
             override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
@@ -295,14 +315,21 @@ class BleMeshTransport(context: Context) {
                 @Suppress("DEPRECATION")
                 val data = characteristic.value
                 if (status == BluetoothGatt.GATT_SUCCESS && data != null && data.isNotEmpty()) {
-                    bleScope.launch {
-                        val count = ingestBatchPayload(data, onBlindEventReceived)
-                        if (count > 0) _bleSyncCount.value += count
-                        val outbound = buildBatchPayload(loadSyncCapsules(4)) + FRAME_END.toByteArray(Charsets.UTF_8)
-                        @Suppress("DEPRECATION")
-                        characteristic.value = outbound.copyOfRange(0, minOf(outbound.size, 480))
-                        @Suppress("DEPRECATION")
-                        gatt.writeCharacteristic(characteristic)
+                    if (readBuf.size() + data.size <= MAX_BLE_BATCH_BYTES) {
+                        readBuf.write(data)
+                    }
+                    val text = readBuf.toString(Charsets.UTF_8.name())
+                    if (text.contains(FRAME_END) || data.size < chunkSize) {
+                        val jsonBytes = text.substringBefore(FRAME_END).toByteArray(Charsets.UTF_8)
+                        bleScope.launch {
+                            val count = ingestBatchPayload(jsonBytes, onBlindEventReceived)
+                            if (count > 0) _bleSyncCount.value += count
+                            outboundBytes = buildBatchPayload(loadSyncCapsules(4)) + FRAME_END.toByteArray(Charsets.UTF_8)
+                            writeOffset = 0
+                            sendNextChunk(gatt, characteristic)
+                        }
+                    } else {
+                        gatt.readCharacteristic(characteristic)
                     }
                 } else {
                     gatt.disconnect()
@@ -314,7 +341,11 @@ class BleMeshTransport(context: Context) {
                 characteristic: BluetoothGattCharacteristic,
                 status: Int
             ) {
-                gatt.disconnect()
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    sendNextChunk(gatt, characteristic)
+                } else {
+                    gatt.disconnect()
+                }
             }
         })
     }

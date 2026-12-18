@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MeshCapsuleEntity::class,
         KvEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class MariagramDatabase : RoomDatabase() {
@@ -82,13 +82,21 @@ abstract class MariagramDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE groups_ ADD COLUMN username TEXT")
+                db.execSQL("ALTER TABLE groups_ ADD COLUMN isPrivate INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_groups_username ON groups_(username)")
+            }
+        }
+
         fun getInstance(context: Context): MariagramDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     MariagramDatabase::class.java,
                     "mariagram_nostr.db"
-                ).addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                ).addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

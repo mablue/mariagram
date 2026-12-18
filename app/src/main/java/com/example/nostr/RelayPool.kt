@@ -162,6 +162,7 @@ class RelayPool(
             relays.values.forEach { it.stop() }
             relays.clear()
             defaultRelays.clear()
+            ephemeralMeshRelays.clear()
             subscriptions.clear()
         }
         emitStatuses()
@@ -294,7 +295,7 @@ class RelayPool(
                 emitStatuses()
                 return
             }
-            val client = if (url.startsWith("ws://192.168.") || url.startsWith("ws://10.") || url.startsWith("ws://172.") || url.startsWith("ws://127.")) {
+            val client = if (isLocalLanWsUrl(url)) {
                 lanDirectClient
             } else {
                 okHttpClient
@@ -331,10 +332,10 @@ class RelayPool(
         }
 
         private fun onDisconnected() {
+            if (stopped) return
             socket = null
             state = RelayState.DISCONNECTED
             emitStatuses()
-            if (stopped) return
             failures = (failures + 1).coerceAtMost(6)
             val delaySec = 1L shl failures
             connectJob?.cancel()
@@ -428,6 +429,19 @@ class RelayPool(
                 url = url.dropLast(1)
             }
             return url
+        }
+
+        fun isLocalLanWsUrl(url: String): Boolean {
+            if (!url.startsWith("ws://", ignoreCase = true)) return false
+            val host = url.removePrefix("ws://").removePrefix("WS://")
+                .substringBefore('/')
+                .substringBefore(':')
+            if (host == "localhost" || host.endsWith(".local")) return true
+            val parts = host.split('.')
+            if (parts.size != 4) return false
+            val b0 = parts[0].toIntOrNull() ?: return false
+            val b1 = parts[1].toIntOrNull() ?: return false
+            return b0 == 127 || b0 == 10 || (b0 == 192 && b1 == 168) || (b0 == 172 && b1 in 16..31)
         }
 
         fun createDefaultHttpClient(): OkHttpClient = OkHttpClient.Builder()

@@ -28,12 +28,17 @@ data class ProfileEntity(
     val isMariagramUser: Boolean = false
 )
 
-@Entity(tableName = "groups_")
+@Entity(
+    tableName = "groups_",
+    indices = [Index(value = ["username"], name = "index_groups_username")]
+)
 data class GroupEntity(
     @PrimaryKey val chatKey: String,
     val relay: String,
     val groupId: String,
     val name: String? = null,
+    val username: String? = null,
+    val isPrivate: Boolean = false,
     val about: String? = null,
     val picture: String? = null,
     val memberCount: Int = 1,

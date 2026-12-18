@@ -14,7 +14,9 @@ import com.example.mesh.ResilientHttpFactory
 import com.example.mesh.ResilientTransportConfig
 import com.example.nostr.Bech32
 import com.example.nostr.BlossomClient
+import com.example.nostr.EnvelopeVerification
 import com.example.nostr.Geohash
+import com.example.nostr.MariagramEnvelope
 import com.example.nostr.Nip59
 import com.example.nostr.NostrCrypto
 import com.example.nostr.NostrEvent
@@ -130,6 +132,12 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         private const val KV_NSEC_BACKED_UP = "nsec_backed_up"
         private const val KV_PENDING_BACKUP_PROMPT = "pending_new_account_backup"
         private const val USERNAME_TAG_PREFIX = "mariagram-id-"
+        private const val GROUP_USERNAME_TAG_PREFIX = "mariagram-gid-"
+        const val DIRECTORY_TAG = "mariagram-dir"
+        private const val DIRECTORY_CHANNEL_TAG = "mariagram-channel"
+        const val DIRECTORY_KIND = 30078
+        private const val DIRECTORY_PAGE_SIZE = 15
+        private const val KV_STRICT_MARIAGRAM_ONLY = "strict_mariagram_only"
         private val USERNAME_REGEX = Regex("^[a-z0-9_]{4,24}$")
         private const val GIFT_WRAP_BACKDATE_SECONDS = 3L * 24 * 60 * 60
         private const val MAX_PROFILE_AUTHORS = 500
@@ -144,6 +152,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
 
         fun usernameTag(cleanHandle: String): String = "$USERNAME_TAG_PREFIX$cleanHandle"
+        fun groupUsernameTag(cleanHandle: String): String = "$GROUP_USERNAME_TAG_PREFIX$cleanHandle"
 
         fun formatDisplayHandle(username: String?, pubkey: String, nip05: String? = null): String {
             val clean = normalizeUsername(username)
@@ -200,6 +209,9 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         fun botFlagKey(botId: String): String = "bot:$botId"
 
         internal fun isMariagramProfileEvent(event: NostrEvent, meta: JSONObject): Boolean {
+            val proof = MariagramEnvelope.verifyPublicProof(event)
+            if (proof == EnvelopeVerification.INVALID) return false
+            if (proof == EnvelopeVerification.VERIFIED) return true
             if (meta.optBoolean("mariagram_network", false)) return true
             if (meta.has("mariagram_avatar") || meta.has("mariagram_tags") || meta.has("mariagram_username")) return true
             return event.tags.any { tag ->
@@ -212,6 +224,9 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
 
         internal fun isMariagramReportEvent(event: NostrEvent): Boolean {
+            val proof = MariagramEnvelope.verifyPublicProof(event)
+            if (proof == EnvelopeVerification.INVALID) return false
+            if (proof == EnvelopeVerification.VERIFIED) return true
             val hasNamespace = event.tags.any {
                 it.size >= 2 && it[0] == "L" && it[1] == MARIAGRAM_SAFETY_NAMESPACE
             }
@@ -227,14 +242,21 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
 
         internal fun isMariagramAuditEvent(event: NostrEvent): Boolean {
+            val proof = MariagramEnvelope.verifyPublicProof(event)
+            if (proof == EnvelopeVerification.INVALID) return false
             return event.tags.any { it.size >= 2 && it[0] == "L" && it[1] == "mariagram-audit" }
         }
 
         internal fun isMariagramStoryEvent(event: NostrEvent): Boolean {
+            val proof = MariagramEnvelope.verifyPublicProof(event)
+            if (proof == EnvelopeVerification.INVALID) return false
             return event.tags.any { it.size >= 2 && it[0] == "t" && it[1] == "mariagram-story" }
         }
 
         internal fun isMariagramGeoEvent(event: NostrEvent): Boolean {
+            val proof = MariagramEnvelope.verifyPublicProof(event)
+            if (proof == EnvelopeVerification.INVALID) return false
+            if (proof == EnvelopeVerification.VERIFIED) return true
             return event.tags.any {
                 it.size >= 2 && (
                     (it[0] == "t" && (it[1] == "mariagram-map" || it[1] == "mariagram-group" || it[1] == MARIAGRAM_NETWORK_TAG)) ||
@@ -244,10 +266,13 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
 
         internal fun isMariagramGroupDirectoryEvent(event: NostrEvent): Boolean {
+            val proof = MariagramEnvelope.verifyPublicProof(event)
+            if (proof == EnvelopeVerification.INVALID) return false
+            if (proof == EnvelopeVerification.VERIFIED) return true
             if (!event.firstTag("mariagram_perm").isNullOrBlank()) return true
             return event.tags.any {
                 it.size >= 2 && (
-                    (it[0] == "t" && (it[1] == MARIAGRAM_NETWORK_TAG || it[1] == "mariagram-group")) ||
+                    (it[0] == "t" && (it[1] == MARIAGRAM_NETWORK_TAG || it[1] == "mariagram-group" || it[1] == DIRECTORY_TAG || it[1] == DIRECTORY_CHANNEL_TAG)) ||
                         (it[0] == "client" && it[1] == MARIAGRAM_CLIENT)
                     )
             }
@@ -288,7 +313,11 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                         it != "mariagram-bot" &&
                         it != "mariagram-map" &&
                         it != "mariagram-group" &&
-                        it != "mariagram-story"
+                        it != "mariagram-story" &&
+                        it != DIRECTORY_TAG &&
+                        it != DIRECTORY_CHANNEL_TAG &&
+                        !it.startsWith(USERNAME_TAG_PREFIX) &&
+                        !it.startsWith(GROUP_USERNAME_TAG_PREFIX)
                 }
                 .distinct()
                 .take(15)
@@ -361,6 +390,18 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     private val _dmSpamShield = MutableStateFlow(true)
     val dmSpamShield: StateFlow<Boolean> = _dmSpamShield.asStateFlow()
 
+    private val _strictMariagramOnly = MutableStateFlow(true)
+    val strictMariagramOnly: StateFlow<Boolean> = _strictMariagramOnly.asStateFlow()
+
+    private val _directoryLoading = MutableStateFlow(false)
+    val directoryLoading: StateFlow<Boolean> = _directoryLoading.asStateFlow()
+
+    private val _directoryHasMore = MutableStateFlow(true)
+    val directoryHasMore: StateFlow<Boolean> = _directoryHasMore.asStateFlow()
+
+    @Volatile
+    private var oldestDirectoryCursorSec: Long = 0L
+
     private val _appLanguage = MutableStateFlow("system")
     val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
 
@@ -423,7 +464,8 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 DialogItem(
                     dialogKey = row.dialogKey,
                     title = grp?.name?.takeIf { it.isNotBlank() } ?: grp?.groupId ?: chatKey,
-                    subtitle = grp?.relay?.removePrefix("wss://") ?: "Group",
+                    subtitle = grp?.username?.takeIf { !grp.isPrivate && isValidUsername(it) }?.let { "@$it" }
+                        ?: grp?.relay?.removePrefix("wss://") ?: "Group",
                     avatarUrl = grp?.picture,
                     isGroup = true,
                     isChannel = grp?.isChannel == true,
@@ -478,7 +520,8 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 DialogItem(
                     dialogKey = dKey,
                     title = grp.name?.takeIf { it.isNotBlank() } ?: grp.groupId,
-                    subtitle = grp.relay.removePrefix("wss://"),
+                    subtitle = grp.username?.takeIf { !grp.isPrivate && isValidUsername(it) }?.let { "@$it" }
+                        ?: grp.relay.removePrefix("wss://"),
                     avatarUrl = grp.picture,
                     isGroup = true,
                     isChannel = grp.isChannel,
@@ -791,6 +834,19 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     suspend fun setDmSpamShield(enabled: Boolean) = withContext(Dispatchers.IO) {
         _dmSpamShield.value = enabled
         db.kvDao().put(KvEntity("dm_spam_shield", enabled.toString()))
+    }
+
+    suspend fun setStrictMariagramOnly(enabled: Boolean) = withContext(Dispatchers.IO) {
+        _strictMariagramOnly.value = enabled
+        db.kvDao().put(KvEntity(KV_STRICT_MARIAGRAM_ONLY, enabled.toString()))
+    }
+
+    suspend fun requestPeerProfileIfNeeded(dialogKey: String) = withContext(Dispatchers.IO) {
+        val pub = extractDmPubkey(dialogKey) ?: return@withContext
+        val existing = db.profileDao().getByPubkey(pub)
+        if (existing == null || existing.updatedAt == 0L || existing.name.isNullOrBlank()) {
+            requestProfiles(listOf(pub))
+        }
     }
 
     suspend fun setAppLanguage(lang: String) = withContext(Dispatchers.IO) {
@@ -1212,11 +1268,13 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         val savedTheme = _darkTheme.value
         val savedHideReported = _hideReportedContent.value
         val savedSpamShield = _dmSpamShield.value
+        val savedStrictOnly = _strictMariagramOnly.value
         val savedLang = _appLanguage.value
         wipeDatabase()
         db.kvDao().put(KvEntity("dark_theme", savedTheme.toString()))
         db.kvDao().put(KvEntity("hide_reported", savedHideReported.toString()))
         db.kvDao().put(KvEntity("dm_spam_shield", savedSpamShield.toString()))
+        db.kvDao().put(KvEntity(KV_STRICT_MARIAGRAM_ONLY, savedStrictOnly.toString()))
         db.kvDao().put(KvEntity("app_language", savedLang))
         db.kvDao().put(KvEntity(ISOLATION_MIGRATION_KV, "1"))
         db.kvDao().put(KvEntity(KV_NSEC_BACKED_UP, if (isNewIdentity) "0" else "1"))
@@ -1291,6 +1349,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         db.kvDao().put(KvEntity("dark_theme", savedTheme.toString()))
         db.kvDao().put(KvEntity("hide_reported", "true"))
         db.kvDao().put(KvEntity("dm_spam_shield", "true"))
+        db.kvDao().put(KvEntity(KV_STRICT_MARIAGRAM_ONLY, "true"))
         db.kvDao().put(KvEntity("app_language", savedLang))
         db.kvDao().put(KvEntity("mesh_relay_enabled", savedMesh.toString()))
         db.kvDao().put(KvEntity("cover_bridge_enabled", savedBridge.toString()))
@@ -1306,6 +1365,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         db.kvDao().put(KvEntity("transport_config", transportJson))
         _hideReportedContent.value = true
         _dmSpamShield.value = true
+        _strictMariagramOnly.value = true
         _nsecBackedUp.value = true
         _needsNsecBackupPrompt.value = false
         _acceptedDmPubkeys.value = emptySet()
@@ -1415,6 +1475,10 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         if (local != null && local.pubkey != selfPub) {
             return@withContext UsernameAvailability.Taken(clean, local.pubkey)
         }
+        val localGroup = db.groupDao().findByUsername(clean)
+        if (localGroup != null) {
+            return@withContext UsernameAvailability.Taken(clean, localGroup.ownerPubkey ?: localGroup.chatKey)
+        }
         if (relayPool.relayStatuses.value.isEmpty()) {
             relayPool.setRelays(_relays.value)
         }
@@ -1427,6 +1491,45 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                     applyProfile(winner)
                     return@withContext UsernameAvailability.Taken(clean, winner.pubkey)
                 }
+            }
+            val groupWinner = findPublicGroupByUsernameOnRelays(clean)
+            if (groupWinner != null) {
+                return@withContext UsernameAvailability.Taken(clean, groupWinner.ownerPubkey ?: groupWinner.chatKey)
+            }
+        }
+        UsernameAvailability.Available(clean)
+    }
+
+    suspend fun checkGroupUsernameAvailability(
+        rawUsername: String,
+        excludeChatKey: String = ""
+    ): UsernameAvailability = withContext(Dispatchers.IO) {
+        val clean = normalizeUsername(rawUsername)
+        if (clean.isEmpty()) return@withContext UsernameAvailability.Idle
+        if (!isValidUsername(clean)) {
+            return@withContext UsernameAvailability.Invalid("Use 4–24 lowercase letters, digits, or _")
+        }
+        val localUser = db.profileDao().findByUsername(clean)
+        if (localUser != null) {
+            return@withContext UsernameAvailability.Taken(clean, localUser.pubkey)
+        }
+        val localGroup = if (excludeChatKey.isBlank()) {
+            db.groupDao().findByUsername(clean)
+        } else {
+            db.groupDao().findConflictingUsername(clean, excludeChatKey)
+        }
+        if (localGroup != null) {
+            return@withContext UsernameAvailability.Taken(clean, localGroup.ownerPubkey ?: localGroup.chatKey)
+        }
+        if (relayPool.relayStatuses.value.any { it.state == RelayState.CONNECTED }) {
+            val userWinner = findEarliestUsernameClaimantOnRelays(clean)
+            if (userWinner != null) {
+                applyProfile(userWinner)
+                return@withContext UsernameAvailability.Taken(clean, userWinner.pubkey)
+            }
+            val groupWinner = findPublicGroupByUsernameOnRelays(clean)
+            if (groupWinner != null && groupWinner.chatKey != excludeChatKey) {
+                return@withContext UsernameAvailability.Taken(clean, groupWinner.ownerPubkey ?: groupWinner.chatKey)
             }
         }
         UsernameAvailability.Available(clean)
@@ -1694,7 +1797,9 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         antiSpamEnabled: Boolean,
         blockedWords: String,
         tagsRaw: String = "",
-        isChannel: Boolean? = null
+        isChannel: Boolean? = null,
+        usernameRaw: String? = null,
+        isPrivate: Boolean? = null
     ) = withContext(Dispatchers.IO) {
         val existing = db.groupDao().getByKey(chatKey) ?: return@withContext
         val selfPub = _selfPubkey.value
@@ -1704,9 +1809,35 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             _actionNotice.value = "Missing permission to change info & rules"
             return@withContext
         }
+        val finalPrivate = isPrivate ?: existing.isPrivate
+        val finalUsername: String? = if (finalPrivate) {
+            null
+        } else if (usernameRaw != null) {
+            val cleanHandle = normalizeUsername(usernameRaw)
+            if (cleanHandle.isEmpty()) {
+                null
+            } else {
+                when (val check = checkGroupUsernameAvailability(cleanHandle, excludeChatKey = chatKey)) {
+                    is UsernameAvailability.Available -> check.handle
+                    is UsernameAvailability.Taken -> {
+                        _actionNotice.value = "@$cleanHandle is already taken"
+                        return@withContext
+                    }
+                    is UsernameAvailability.Invalid -> {
+                        _actionNotice.value = check.message
+                        return@withContext
+                    }
+                    else -> existing.username
+                }
+            }
+        } else {
+            existing.username
+        }
         val parsedTags = if (tagsRaw.isNotBlank()) parseTagsInput(tagsRaw) else parseTagsInput(existing.tags)
         val updated = existing.copy(
             name = name.trim().take(128).ifEmpty { existing.name },
+            username = finalUsername,
+            isPrivate = finalPrivate,
             about = about.trim().take(1024),
             isChannel = isChannel ?: existing.isChannel,
             isBroadcastOnly = isBroadcastOnly,
@@ -1720,6 +1851,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         )
         db.groupDao().upsert(updated)
         val sec = secretBytes ?: return@withContext
+        val now = NostrEvent.unixNow()
         val tags = mutableListOf(
             listOf("h", existing.groupId),
             listOf("name", updated.name ?: existing.groupId),
@@ -1731,22 +1863,40 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 put("links", canSendLinks)
                 put("add", canAddMembers)
                 put("antispam", antiSpamEnabled)
+                put("private", finalPrivate)
             }.toString())
         )
         if (updated.isChannel) tags.add(listOf("t", "channel"))
+        if (finalPrivate) {
+            tags.add(listOf("private"))
+        } else {
+            tags.add(listOf("public"))
+            if (finalUsername != null) {
+                tags.add(listOf("username", finalUsername))
+                tags.add(listOf("t", groupUsernameTag(finalUsername)))
+            }
+        }
         tags.add(listOf("t", MARIAGRAM_NETWORK_TAG))
         tags.add(listOf("t", "mariagram-group"))
         tags.add(listOf("client", MARIAGRAM_CLIENT))
         parsedTags.forEach { t -> tags.add(listOf("t", t)) }
         if (isBroadcastOnly) tags.add(listOf("closed"))
+        val signedTags = selfPub?.let {
+            MariagramEnvelope.attachPublicProof(tags, it, 9002, now, existing.groupId, "")
+        } ?: tags
         val ev = NostrEvent(
             kind = 9002,
-            createdAt = NostrEvent.unixNow(),
-            tags = tags,
+            createdAt = now,
+            tags = signedTags,
             content = ""
         ).sign(sec)
         if (ev != null) relayPool.publish(ev, listOf(existing.relay))
-        _actionNotice.value = "Group/channel settings updated"
+        publishGroupDirectoryCard(updated)
+        _actionNotice.value = if (finalPrivate) {
+            "Saved as Private (removed from public directory & username cleared)"
+        } else {
+            "Group/channel settings updated"
+        }
     }
 
     suspend fun setGroupMemberRole(chatKey: String, targetPubkey: String, newRole: String) = withContext(Dispatchers.IO) {
@@ -2024,10 +2174,32 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             val chatKey = joinGroup(relay, groupId)
             return@withContext groupDialogKey(chatKey)
         }
-        val pubkey = resolvePubkey(query) ?: return@withContext null
-        ensureProfileExists(pubkey)
-        requestProfiles(listOf(pubkey))
-        dmDialogKey(pubkey)
+        val trimmed = query.trim()
+        if (trimmed.startsWith("@") || (isValidUsername(trimmed) && !trimmed.contains('.') && !trimmed.contains('\''))) {
+            val cleanHandle = normalizeUsername(trimmed)
+            if (isValidUsername(cleanHandle)) {
+                val localGroup = db.groupDao().findByUsername(cleanHandle)
+                if (localGroup != null && !localGroup.isPrivate) {
+                    return@withContext joinPublicGroup(localGroup)
+                }
+            }
+        }
+        val pubkey = resolvePubkey(query)
+        if (pubkey != null) {
+            ensureProfileExists(pubkey)
+            requestProfiles(listOf(pubkey))
+            return@withContext dmDialogKey(pubkey)
+        }
+        if (trimmed.startsWith("@") || (isValidUsername(trimmed) && !trimmed.contains('.') && !trimmed.contains('\''))) {
+            val cleanHandle = normalizeUsername(trimmed)
+            if (isValidUsername(cleanHandle)) {
+                val remoteGroup = findPublicGroupByUsernameOnRelays(cleanHandle)
+                if (remoteGroup != null && !remoteGroup.isPrivate) {
+                    return@withContext joinPublicGroup(remoteGroup)
+                }
+            }
+        }
+        null
     }
 
     suspend fun joinMapGroup(pin: MapPin): String? = withContext(Dispatchers.IO) {
@@ -2057,7 +2229,9 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         isChannel: Boolean = false,
         lat: Double? = null,
         lon: Double? = null,
-        tagsRaw: String = ""
+        tagsRaw: String = "",
+        usernameRaw: String = "",
+        isPrivate: Boolean = false
     ): String? = withContext(Dispatchers.IO) {
         val sec = secretBytes ?: return@withContext null
         val selfPub = _selfPubkey.value ?: return@withContext null
@@ -2066,10 +2240,32 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         val target = listOf(relay)
         val gh = if (lat != null && lon != null) Geohash.encode(lat, lon, precision = 5) else null
         val tagList = parseTagsInput(tagsRaw)
+        val finalUsername: String? = if (isPrivate) {
+            null
+        } else {
+            val clean = normalizeUsername(usernameRaw)
+            if (clean.isEmpty()) {
+                null
+            } else {
+                when (val check = checkGroupUsernameAvailability(clean)) {
+                    is UsernameAvailability.Available -> check.handle
+                    is UsernameAvailability.Taken -> {
+                        _actionNotice.value = "@$clean is already taken"
+                        return@withContext null
+                    }
+                    is UsernameAvailability.Invalid -> {
+                        _actionNotice.value = check.message
+                        return@withContext null
+                    }
+                    else -> null
+                }
+            }
+        }
+        val now = NostrEvent.unixNow()
 
         val createEvent = NostrEvent(
             kind = 9007,
-            createdAt = NostrEvent.unixNow(),
+            createdAt = now,
             tags = listOf(listOf("h", groupId)),
             content = ""
         ).sign(sec) ?: return@withContext null
@@ -2082,57 +2278,77 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             listOf("t", "mariagram-group"),
             listOf("client", MARIAGRAM_CLIENT)
         )
+        if (isPrivate) {
+            metaTags.add(listOf("private"))
+        } else {
+            metaTags.add(listOf("public"))
+            if (finalUsername != null) {
+                metaTags.add(listOf("username", finalUsername))
+                metaTags.add(listOf("t", groupUsernameTag(finalUsername)))
+            }
+        }
         if (gh != null) metaTags.add(listOf("g", gh))
         if (isChannel) metaTags.add(listOf("t", "channel"))
         tagList.forEach { t -> metaTags.add(listOf("t", t)) }
 
+        val signedMetaTags = MariagramEnvelope.attachPublicProof(metaTags, selfPub, 9002, now, groupId, "")
         val metaEvent = NostrEvent(
             kind = 9002,
-            createdAt = NostrEvent.unixNow(),
-            tags = metaTags,
+            createdAt = now,
+            tags = signedMetaTags,
             content = ""
         ).sign(sec)
         if (metaEvent != null) relayPool.publish(metaEvent, target)
 
-        if (gh != null || tagList.isNotEmpty()) {
+        if (!isPrivate && (gh != null || tagList.isNotEmpty())) {
             val announceTags = mutableListOf(
                 listOf("t", MARIAGRAM_NETWORK_TAG),
                 listOf("t", "mariagram-group"),
                 listOf("client", MARIAGRAM_CLIENT),
                 listOf("r", "${relay.removePrefix("wss://")}'$groupId")
             )
+            if (finalUsername != null) {
+                announceTags.add(listOf("username", finalUsername))
+                announceTags.add(listOf("t", groupUsernameTag(finalUsername)))
+            }
             if (gh != null) announceTags.add(listOf("g", gh))
             if (isChannel) announceTags.add(listOf("t", "channel"))
             tagList.forEach { t -> announceTags.add(listOf("t", t)) }
+            val announceContent = "Created local group: ${title.trim()}"
+            val signedAnnounceTags = MariagramEnvelope.attachPublicProof(announceTags, selfPub, 1, now, gh.orEmpty(), announceContent)
             val announce = NostrEvent(
                 kind = 1,
-                createdAt = NostrEvent.unixNow(),
-                tags = announceTags,
-                content = "Created local group: ${title.trim()}"
+                createdAt = now,
+                tags = signedAnnounceTags,
+                content = announceContent
             ).sign(sec)
             if (announce != null) relayPool.publish(announce)
         }
 
         val chatKey = groupChatKey(relay, groupId)
         val members = (listOf(selfPub) + memberPubkeys).distinct()
-        db.groupDao().upsert(
-            GroupEntity(
-                chatKey = chatKey,
-                relay = relay,
-                groupId = groupId,
-                name = title.trim(),
-                memberCount = members.size,
-                isChannel = isChannel,
-                isJoined = true,
-                geohash = gh,
-                latitude = lat,
-                longitude = lon,
-                ownerPubkey = selfPub,
-                isBroadcastOnly = isChannel,
-                tags = serializeTags(tagList),
-                isMariagramGroup = true
-            )
+        val groupEntity = GroupEntity(
+            chatKey = chatKey,
+            relay = relay,
+            groupId = groupId,
+            name = title.trim(),
+            username = finalUsername,
+            isPrivate = isPrivate,
+            memberCount = members.size,
+            isChannel = isChannel,
+            isJoined = true,
+            geohash = gh,
+            latitude = lat,
+            longitude = lon,
+            ownerPubkey = selfPub,
+            isBroadcastOnly = isChannel,
+            tags = serializeTags(tagList),
+            isMariagramGroup = true
         )
+        db.groupDao().upsert(groupEntity)
+        if (!isPrivate) {
+            publishGroupDirectoryCard(groupEntity)
+        }
         db.groupDao().clearMembers(chatKey)
         members.forEach { pub ->
             val role = if (pub == selfPub) GroupRoles.OWNER else GroupRoles.MEMBER
@@ -2408,17 +2624,18 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             if (messageType != "TEXT" && extraJson != null) {
                 tags.add(listOf("mariagram_type", messageType, extraJson))
             }
+            val signedDmTags = MariagramEnvelope.attachDmAuth(tags, sec, peerPub, 14, now, text)
             val rumor = Nip59.makeRumor(
                 senderPublicHex = selfPub,
                 kind = 14,
-                tags = tags,
+                tags = signedDmTags,
                 content = text,
                 createdAt = now
             )
             val pad = _transportConfig.value.coverPaddingEnabled
             val peerWrap = Nip59.wrap(sec, rumor, peerPub, padToUniformBucket = pad, powBits = 4) ?: return false
             relayPool.publish(peerWrap, recipientRelays(peerPub))
-            storeOutgoingBlindCapsule(peerWrap, recipientPubkey = peerPub, powBits = 4)
+            storeOutgoingBlindCapsule(peerWrap, recipientPubkey = peerPub)
             if (peerPub != selfPub) {
                 val selfWrap = Nip59.wrap(sec, rumor, selfPub, padToUniformBucket = pad, powBits = 4)
                 if (selfWrap != null) relayPool.publish(selfWrap, _relays.value)
@@ -2452,10 +2669,11 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             if (messageType != "TEXT" && extraJson != null) {
                 tags.add(listOf("mariagram_type", messageType, extraJson))
             }
+            val signedGroupTags = MariagramEnvelope.attachPublicProof(tags, selfPub, 9, now, group.groupId, text)
             val event = NostrEvent(
                 kind = 9,
                 createdAt = now,
-                tags = tags,
+                tags = signedGroupTags,
                 content = text
             ).sign(sec) ?: return false
             relayPool.publish(event, listOf(group.relay))
@@ -2840,18 +3058,18 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             if (messageType == "VOICE" && extraJson != null) {
                 tags.add(listOf("mariagram_type", "VOICE", extraJson))
             }
-
+            val signedDmTags = MariagramEnvelope.attachDmAuth(tags, sec, peerPub, 15, now, uploaded.url)
             val rumor = Nip59.makeRumor(
                 senderPublicHex = selfPub,
                 kind = 15,
-                tags = tags,
+                tags = signedDmTags,
                 content = uploaded.url,
                 createdAt = now
             )
             val pad = _transportConfig.value.coverPaddingEnabled
             val peerWrap = Nip59.wrap(sec, rumor, peerPub, padToUniformBucket = pad, powBits = 4) ?: return@withContext false
             relayPool.publish(peerWrap, recipientRelays(peerPub))
-            storeOutgoingBlindCapsule(peerWrap, recipientPubkey = peerPub, powBits = 4)
+            storeOutgoingBlindCapsule(peerWrap, recipientPubkey = peerPub)
             if (peerPub != selfPub) {
                 val selfWrap = Nip59.wrap(sec, rumor, selfPub, padToUniformBucket = pad, powBits = 4)
                 if (selfWrap != null) relayPool.publish(selfWrap, _relays.value)
@@ -2867,10 +3085,11 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 tags.add(listOf("mariagram_type", "VOICE", extraJson))
             }
             val content = if (cleanCaption.isEmpty()) uploaded.url else "$cleanCaption\n${uploaded.url}"
+            val signedGroupTags = MariagramEnvelope.attachPublicProof(tags, selfPub, 9, now, group.groupId, content)
             val event = NostrEvent(
                 kind = 9,
                 createdAt = now,
-                tags = tags,
+                tags = signedGroupTags,
                 content = content
             ).sign(sec) ?: return@withContext false
             relayPool.publish(event, listOf(group.relay))
@@ -2959,6 +3178,8 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 applyGroupState(subscriptionId.removePrefix("groups:"), event, defaultJoined = true)
             event.kind == 39000 && subscriptionId.startsWith("directory:") ->
                 applyGroupState(subscriptionId.removePrefix("directory:"), event, defaultJoined = false)
+            event.kind == DIRECTORY_KIND ->
+                applyDirectoryCard(event)
         }
     }
 
@@ -2993,7 +3214,18 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             var spamDetectedBy = ""
 
             val previewText = if (rumor.kind == 15) rumor.firstTag("alt").orEmpty() else rumor.content
+            val isMariagramRumor = rumor.tags.any { it.firstOrNull() == "mariagram_type" }
+            val localSec = secretBytes
+            val dmAuthStatus = if (!isOutgoing && localSec != null) {
+                MariagramEnvelope.verifyDmAuth(localSec, rumor.pubkey, rumor)
+            } else {
+                EnvelopeVerification.VERIFIED
+            }
+
             if (!isOutgoing) {
+                if (!isSenderTrusted && dmAuthStatus == EnvelopeVerification.INVALID) {
+                    return@launch
+                }
                 if (existingFlag?.targetType == "SPAM_AUTO" || existingFlag?.isReported == true) {
                     isQuarantined = true
                     spamReason = existingFlag.reportReason.ifBlank { "Previously flagged as spam/scam" }
@@ -3007,6 +3239,42 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                         spamScore = (collectiveUser.weightedScore * 25).toInt().coerceIn(60, 100)
                         spamDetectedBy = "COLLECTIVE"
                     }
+                }
+                if (!isQuarantined && !isSenderTrusted &&
+                    DmSpamShield.isExplicitOrUnsafe(previewText, existingProf?.name, existingProf?.about)
+                ) {
+                    // Completely hide unsolicited explicit/unsafe content from inbox & notifications
+                    db.moderationDao().upsert(
+                        ModerationFlagEntity(
+                            targetKey = userFlagKey(dialogPubkey),
+                            targetType = "SPAM_AUTO",
+                            displayName = "Blocked Sender",
+                            isHidden = true,
+                            isReported = true,
+                            reportReason = "Blocked unsafe/explicit content",
+                            updatedAt = NostrEvent.unixNow()
+                        )
+                    )
+                    return@launch
+                }
+                if (!isQuarantined && !isSenderTrusted && _strictMariagramOnly.value &&
+                    dmAuthStatus != EnvelopeVerification.VERIFIED && !isMariagramRumor
+                ) {
+                    isQuarantined = true
+                    spamReason = "Unverified external Nostr DM (blocked by Mariagram-Only Mode)"
+                    spamScore = 90
+                    spamDetectedBy = "ENVELOPE_SHIELD"
+                    db.moderationDao().upsert(
+                        ModerationFlagEntity(
+                            targetKey = userFlagKey(dialogPubkey),
+                            targetType = "SPAM_AUTO",
+                            displayName = existingProf?.name ?: Bech32.shortNpub(dialogPubkey),
+                            isHidden = true,
+                            isReported = false,
+                            reportReason = spamReason,
+                            updatedAt = NostrEvent.unixNow()
+                        )
+                    )
                 }
                 if (!isQuarantined && _dmSpamShield.value && !isSenderTrusted) {
                     val verdict = DmSpamShield.classify(
@@ -3035,9 +3303,9 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 }
             }
 
-            val isMariagramRumor = rumor.tags.any { it.firstOrNull() == "mariagram_type" }
-            ensureProfileExists(dialogPubkey, markMariagram = isMariagramRumor)
-            ensureProfileExists(rumor.pubkey, markMariagram = isMariagramRumor)
+            val verifiedMariagram = isMariagramRumor || dmAuthStatus == EnvelopeVerification.VERIFIED
+            ensureProfileExists(dialogPubkey, markMariagram = verifiedMariagram)
+            ensureProfileExists(rumor.pubkey, markMariagram = verifiedMariagram)
 
             val date = rumor.createdAt.coerceAtMost(NostrEvent.unixNow() + 60)
             var text = rumor.content
@@ -3120,6 +3388,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         db.kvDao().get("dark_theme")?.let { _darkTheme.value = it != "false" }
         db.kvDao().get("hide_reported")?.let { _hideReportedContent.value = it != "false" }
         db.kvDao().get("dm_spam_shield")?.let { _dmSpamShield.value = it != "false" }
+        db.kvDao().get(KV_STRICT_MARIAGRAM_ONLY)?.let { _strictMariagramOnly.value = it != "false" }
         db.kvDao().get("app_language")?.let { _appLanguage.value = it.ifBlank { "system" } }
         db.kvDao().get(KV_NSEC_BACKED_UP)?.let { _nsecBackedUp.value = it == "1" }
         db.kvDao().get(KV_PENDING_BACKUP_PROMPT)?.let { _needsNsecBackupPrompt.value = it == "1" }
@@ -3259,12 +3528,179 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         val dirFilter = JSONObject()
             .put("kinds", JSONArray().put(39000))
             .put("#t", JSONArray().put(MARIAGRAM_NETWORK_TAG).put("mariagram-group"))
-            .put("limit", 80)
+            .put("limit", 40)
         relayPool.subscribe(
             id = "directory:$grpRelay",
             filtersJsonArray = JSONArray().put(dirFilter).toString(),
             targetRelays = listOf(grpRelay)
         )
+        // Cross-relay Mariagram public directory (non-location groups & channels, small initial page)
+        val crossRelayDirFilter = JSONObject()
+            .put("kinds", JSONArray().put(DIRECTORY_KIND))
+            .put("#t", JSONArray().put(DIRECTORY_TAG))
+            .put("limit", DIRECTORY_PAGE_SIZE)
+        relayPool.subscribe(
+            id = "directory:global",
+            filtersJsonArray = JSONArray().put(crossRelayDirFilter).toString()
+        )
+    }
+
+    suspend fun refreshPublicDirectory() = withContext(Dispatchers.IO) {
+        if (_directoryLoading.value) return@withContext
+        _directoryLoading.value = true
+        try {
+            oldestDirectoryCursorSec = 0L
+            _directoryHasMore.value = true
+            val filter = JSONObject()
+                .put("kinds", JSONArray().put(DIRECTORY_KIND))
+                .put("#t", JSONArray().put(DIRECTORY_TAG))
+                .put("limit", DIRECTORY_PAGE_SIZE)
+            val events = queryRelaysOnce(JSONArray().put(filter).toString(), timeoutMs = 3000L)
+            events.forEach { applyDirectoryCard(it) }
+            val minTs = events.minOfOrNull { it.createdAt } ?: 0L
+            if (minTs > 0L) oldestDirectoryCursorSec = minTs
+            _directoryHasMore.value = events.size >= DIRECTORY_PAGE_SIZE
+        } finally {
+            _directoryLoading.value = false
+        }
+    }
+
+    suspend fun loadMorePublicDirectory(): Int = withContext(Dispatchers.IO) {
+        if (_directoryLoading.value || !_directoryHasMore.value) return@withContext 0
+        _directoryLoading.value = true
+        try {
+            val cursor = oldestDirectoryCursorSec
+            val filter = JSONObject()
+                .put("kinds", JSONArray().put(DIRECTORY_KIND))
+                .put("#t", JSONArray().put(DIRECTORY_TAG))
+                .put("limit", DIRECTORY_PAGE_SIZE)
+            if (cursor > 1L) {
+                filter.put("until", cursor - 1L)
+            }
+            val events = queryRelaysOnce(JSONArray().put(filter).toString(), timeoutMs = 3000L)
+            var added = 0
+            events.forEach { ev ->
+                if (applyDirectoryCard(ev)) added++
+            }
+            val minTs = events.minOfOrNull { it.createdAt } ?: 0L
+            if (minTs > 0L && (oldestDirectoryCursorSec == 0L || minTs < oldestDirectoryCursorSec)) {
+                oldestDirectoryCursorSec = minTs
+            }
+            if (events.size < DIRECTORY_PAGE_SIZE || (cursor > 0L && minTs >= cursor)) {
+                _directoryHasMore.value = false
+            }
+            added
+        } finally {
+            _directoryLoading.value = false
+        }
+    }
+
+    private fun publishGroupDirectoryCard(group: GroupEntity) {
+        val sec = secretBytes ?: return
+        val selfPub = _selfPubkey.value ?: return
+        val now = NostrEvent.unixNow()
+        val dTag = "mariagram:dir:${group.groupId}"
+        val cleanHandle = group.username?.takeIf { !group.isPrivate && isValidUsername(it) }
+        val payload = JSONObject().apply {
+            put("name", group.name ?: group.groupId)
+            put("about", group.about.orEmpty())
+            put("relay", group.relay)
+            put("groupId", group.groupId)
+            put("isChannel", group.isChannel)
+            put("isPrivate", group.isPrivate)
+            put("memberCount", group.memberCount)
+            if (!group.picture.isNullOrBlank()) put("picture", group.picture)
+            if (cleanHandle != null) put("username", cleanHandle)
+            if (!group.geohash.isNullOrBlank()) put("geohash", group.geohash)
+            val tagArr = JSONArray(parseTagsInput(group.tags))
+            put("tags", tagArr)
+        }.toString()
+        val evTags = mutableListOf(
+            listOf("d", dTag),
+            listOf("client", MARIAGRAM_CLIENT),
+            listOf("t", MARIAGRAM_NETWORK_TAG)
+        )
+        if (!group.isPrivate) {
+            evTags.add(listOf("t", DIRECTORY_TAG))
+            evTags.add(listOf("t", if (group.isChannel) DIRECTORY_CHANNEL_TAG else "mariagram-group"))
+            if (cleanHandle != null) {
+                evTags.add(listOf("username", cleanHandle))
+                evTags.add(listOf("t", groupUsernameTag(cleanHandle)))
+            }
+            parseTagsInput(group.tags).forEach { evTags.add(listOf("t", it)) }
+        }
+        val signedTags = MariagramEnvelope.attachPublicProof(evTags, selfPub, DIRECTORY_KIND, now, dTag, payload)
+        val ev = NostrEvent(
+            kind = DIRECTORY_KIND,
+            createdAt = now,
+            tags = signedTags,
+            content = payload
+        ).sign(sec) ?: return
+        relayPool.publish(ev)
+    }
+
+    private suspend fun applyDirectoryCard(event: NostrEvent): Boolean {
+        if (!isMariagramGroupDirectoryEvent(event)) return false
+        val obj = runCatching { JSONObject(event.content) }.getOrNull() ?: return false
+        val relay = RelayPool.normalizeRelayUrl(obj.optString("relay", "")) ?: _groupRelay.value
+        val groupId = obj.optString("groupId", "").trim()
+        if (groupId.isEmpty() || groupId.length > 64) return false
+        val chatKey = groupChatKey(relay, groupId)
+        val existing = db.groupDao().getByKey(chatKey)
+        val isPrivate = obj.optBoolean("isPrivate", false)
+        if (isPrivate) {
+            if (existing != null && !existing.isJoined && existing.ownerPubkey == event.pubkey) {
+                db.groupDao().deleteByKey(chatKey)
+            }
+            return false
+        }
+        val name = obj.optString("name", groupId).trim().take(128).ifBlank { groupId }
+        val about = obj.optString("about", "").trim().take(1024)
+        val tagList = obj.optJSONArray("tags")?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+        }.orEmpty()
+        if (DmSpamShield.isExplicitOrUnsafe(name, about, tagList.joinToString(" "))) {
+            return false
+        }
+        val candidateHandle = normalizeUsername(obj.optString("username", event.firstTag("username").orEmpty()))
+            .takeIf { isValidUsername(it) }
+        val resolvedHandle = if (candidateHandle != null) {
+            val conflict = db.groupDao().findConflictingUsername(candidateHandle, chatKey)
+            if (conflict == null) candidateHandle else existing?.username
+        } else {
+            null
+        }
+        val isChannel = obj.optBoolean("isChannel", existing?.isChannel ?: false)
+        val picture = obj.optString("picture", "").takeIf { it.startsWith("https://") } ?: existing?.picture
+        val gh = obj.optString("geohash", "").takeIf { it.isNotBlank() } ?: existing?.geohash
+        val pt = gh?.let { Geohash.decode(it) }
+        val memberCount = obj.optInt("memberCount", existing?.memberCount ?: 1).coerceAtLeast(1)
+        if (event.createdAt > 0L && (oldestDirectoryCursorSec == 0L || event.createdAt < oldestDirectoryCursorSec)) {
+            oldestDirectoryCursorSec = event.createdAt
+        }
+        val entity = (existing ?: GroupEntity(
+            chatKey = chatKey,
+            relay = relay,
+            groupId = groupId,
+            isJoined = false,
+            isMariagramGroup = true
+        )).copy(
+            name = name,
+            username = resolvedHandle,
+            isPrivate = false,
+            about = about,
+            picture = picture,
+            isChannel = isChannel,
+            memberCount = maxOf(existing?.memberCount ?: 1, memberCount),
+            ownerPubkey = existing?.ownerPubkey ?: event.pubkey,
+            geohash = gh,
+            latitude = pt?.lat ?: existing?.latitude,
+            longitude = pt?.lon ?: existing?.longitude,
+            tags = if (tagList.isNotEmpty()) serializeTags(tagList) else existing?.tags.orEmpty(),
+            isMariagramGroup = true
+        )
+        db.groupDao().upsert(entity)
+        return existing == null
     }
 
     private fun requestProfiles(pubkeys: List<String>) {
@@ -3344,11 +3780,17 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             evTags.add(listOf("t", usernameTag(cleanHandle)))
         }
         tags.forEach { evTags.add(listOf("t", it)) }
+        val selfPub = _selfPubkey.value
+        val now = NostrEvent.unixNow()
+        val contentJson = meta.toString()
+        val signedTags = selfPub?.let {
+            MariagramEnvelope.attachPublicProof(evTags, it, 0, now, cleanHandle.orEmpty(), contentJson)
+        } ?: evTags
         val ev = NostrEvent(
             kind = 0,
-            createdAt = NostrEvent.unixNow(),
-            tags = evTags,
-            content = meta.toString()
+            createdAt = now,
+            tags = signedTags,
+            content = contentJson
         ).sign(sec) ?: return
         relayPool.publish(ev)
     }
@@ -3399,6 +3841,13 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         val detectedMariagram = existing?.isMariagramUser == true || isMariagramProfileEvent(event, meta)
         val rawName = meta.optString("display_name", "").ifBlank { meta.optString("name", "") }
         val name = rawName.take(64).ifBlank { existing?.name }
+        val about = meta.optString("about", "").take(1024).ifBlank { existing?.about }
+        val nip05 = meta.optString("nip05", "").ifBlank { existing?.nip05 }
+        val isExplicit = DmSpamShield.isExplicitOrUnsafe(name, about, nip05)
+        // Strict Mariagram-Only Mode: ignore unverified external public Nostr profiles unless already a contact/peer
+        if (_strictMariagramOnly.value && !detectedMariagram && existing?.isContact != true && event.pubkey != _selfPubkey.value) {
+            if (existing == null) return
+        }
         val candidateHandle = extractUsernameFromEvent(event, meta)
         val resolvedUsername = if (candidateHandle != null) {
             val conflicting = db.profileDao().findConflictingUsername(candidateHandle, event.pubkey)
@@ -3410,26 +3859,37 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         } else {
             existing?.username
         }
-        val about = meta.optString("about", "").take(1024).ifBlank { existing?.about }
-        val picture = meta.optString("picture", "").takeIf { it.startsWith("https://") } ?: existing?.picture
-        val nip05 = meta.optString("nip05", "").ifBlank { existing?.nip05 }
+        val safePicture = if (isExplicit) null else (meta.optString("picture", "").takeIf { it.startsWith("https://") } ?: existing?.picture)
         val avatarJson = meta.optJSONObject("mariagram_avatar")?.toString() ?: existing?.avatarJson
         val jsonTags = meta.optJSONArray("mariagram_tags")?.let { arr ->
             (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
         }.orEmpty()
         val parsedTags = (jsonTags + extractTagsFromEvent(about, event.tags)).distinct()
         val finalTags = if (parsedTags.isNotEmpty()) serializeTags(parsedTags) else existing?.tags.orEmpty()
+        if (isExplicit && existing?.isContact != true) {
+            db.moderationDao().upsert(
+                ModerationFlagEntity(
+                    targetKey = userFlagKey(event.pubkey),
+                    targetType = "SPAM_AUTO",
+                    displayName = "Hidden Profile",
+                    isHidden = true,
+                    isReported = true,
+                    reportReason = "Blocked unsafe/explicit content",
+                    updatedAt = NostrEvent.unixNow()
+                )
+            )
+        }
         db.profileDao().upsert(
             (existing ?: ProfileEntity(pubkey = event.pubkey)).copy(
-                name = name,
-                username = resolvedUsername,
-                about = about,
-                picture = picture,
+                name = if (isExplicit && existing?.isContact != true) "Hidden Profile" else name,
+                username = if (isExplicit && existing?.isContact != true) null else resolvedUsername,
+                about = if (isExplicit && existing?.isContact != true) "" else about,
+                picture = safePicture,
                 nip05 = nip05,
                 avatarJson = avatarJson,
                 tags = finalTags,
                 updatedAt = event.createdAt,
-                isMariagramUser = detectedMariagram
+                isMariagramUser = detectedMariagram && !isExplicit
             )
         )
     }
@@ -3815,14 +4275,30 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             val permTag = event.firstTag("mariagram_perm")
             val permObj = permTag?.let { runCatching { JSONObject(it) }.getOrNull() }
             val aboutText = event.firstTag("about")?.take(1024) ?: baseGroup.about
+            val groupName = event.firstTag("name")?.take(128) ?: baseGroup.name
+            val isPrivateTag = event.tags.any { it.isNotEmpty() && it[0] == "private" } || (permObj?.optBoolean("private", false) == true)
+            if (!defaultJoined && (isPrivateTag || DmSpamShield.isExplicitOrUnsafe(groupName, aboutText))) {
+                return
+            }
+            val rawGroupHandle = if (isPrivateTag) {
+                null
+            } else {
+                normalizeUsername(
+                    event.firstTag("username")
+                        ?: event.tags.firstOrNull { it.size >= 2 && it[0] == "t" && it[1].startsWith(GROUP_USERNAME_TAG_PREFIX) }
+                            ?.get(1)?.removePrefix(GROUP_USERNAME_TAG_PREFIX)
+                ).takeIf { isValidUsername(it) } ?: baseGroup.username
+            }
             val isChannelTag = event.tags.any { it.size >= 2 && it[0] == "t" && it[1].equals("channel", ignoreCase = true) }
             val parsedTags = extractTagsFromEvent(aboutText, event.tags).filter { it != "channel" }
             val finalTags = if (parsedTags.isNotEmpty()) serializeTags(parsedTags) else baseGroup.tags
             db.groupDao().upsert(
                 baseGroup.copy(
-                    name = event.firstTag("name")?.take(128) ?: baseGroup.name,
+                    name = groupName,
+                    username = rawGroupHandle,
+                    isPrivate = isPrivateTag,
                     about = aboutText,
-                    picture = event.firstTag("picture") ?: baseGroup.picture,
+                    picture = event.firstTag("picture")?.takeIf { it.startsWith("https://") } ?: baseGroup.picture,
                     isChannel = baseGroup.isChannel || isChannelTag || (permObj?.optBoolean("broadcast", false) == true),
                     geohash = gh ?: baseGroup.geohash,
                     latitude = pt?.lat ?: baseGroup.latitude,
@@ -3978,6 +4454,17 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             .firstOrNull()
     }
 
+    private suspend fun findPublicGroupByUsernameOnRelays(cleanHandle: String): GroupEntity? {
+        val filter = JSONObject()
+            .put("kinds", JSONArray().put(DIRECTORY_KIND))
+            .put("#t", JSONArray().put(groupUsernameTag(cleanHandle)))
+            .put("limit", 10)
+        val events = queryRelaysOnce(JSONArray().put(filter).toString())
+        events.sortedWith(compareBy<NostrEvent> { it.createdAt }.thenBy { it.pubkey })
+            .forEach { ev -> applyDirectoryCard(ev) }
+        return db.groupDao().findByUsername(cleanHandle)
+    }
+
     private suspend fun resolvePubkey(query: String): String? {
         val trimmed = query.trim()
         val hex = Bech32.parsePublicKey(trimmed)
@@ -4071,8 +4558,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
 
     private suspend fun storeOutgoingBlindCapsule(
         event: NostrEvent,
-        recipientPubkey: String = "",
-        powBits: Int = 0
+        recipientPubkey: String = ""
     ) {
         if (!_meshRelayEnabled.value) return
         val now = NostrEvent.unixNow()
@@ -4085,7 +4571,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 eventJson = event.toJsonString(includeSignature = true),
                 hopCount = 0,
                 maxHops = MeshMicroRelayServer.MAX_HOPS,
-                powBits = maxOf(powBits, event.leadingZeroBits()),
+                powBits = event.leadingZeroBits(),
                 receivedAtSec = now,
                 expiresAtSec = now + 7L * 24 * 60 * 60,
                 forwardedUpstream = forwardedAlready
@@ -4176,7 +4662,12 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     private suspend fun flushPendingCapsulesUpstream() {
         val upstream = _relays.value
         if (upstream.isEmpty() || !hasConnectedUpstreamRelay()) return
-        val pending = db.meshCapsuleDao().getPendingUpstream(30, NostrEvent.unixNow())
+        val now = NostrEvent.unixNow()
+        val pending = if (_coverBridgeEnabled.value) {
+            db.meshCapsuleDao().getPendingUpstream(30, now)
+        } else {
+            db.meshCapsuleDao().getOwnPendingUpstream(30, now)
+        }
         pending.forEach { cap ->
             val ev = NostrEvent.fromJsonString(cap.eventJson) ?: return@forEach
             if (ev.verify()) {
