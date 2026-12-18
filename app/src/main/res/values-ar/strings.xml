@@ -96,4 +96,18 @@
     <string name="action_cancel">إلغاء</string>
     <string name="action_save">حفظ</string>
     <string name="action_close">إغلاق</string>
+
+    <!-- Unique Username & Secret Key Backup Vault -->
+    <string name="username_label">معرّف فريد @username (اختياري)</string>
+    <string name="username_hint">مثال: ali_nostr (أو اتركه لاستخدام npub)</string>
+    <string name="nsec_vault_title">تحذير هام: نسخ احتياطي للمفتاح السري</string>
+    <string name="nsec_vault_warning">لا يملك مارياغرام خادماً مركزياً أو استعادة كلمة مرور. إذا فقدت هاتفك أو حذفت التطبيق دون حفظ مفتاح nsec أدناه، فسيضيع حسابك للأبد. لا تشارك nsec مع أي شخص.</string>
+    <string name="nsec_vault_copy">نسخ المفتاح</string>
+    <string name="nsec_vault_save_file">حفظ كملف</string>
+    <string name="nsec_vault_share">مشاركة</string>
+    <string name="nsec_vault_ack_checkbox">أدرك أنه بدون مفتاح nsec سأفقد حسابي نهائياً.</string>
+    <string name="nsec_vault_continue_verified">تم حفظ النسخة — دخول</string>
+    <string name="nsec_vault_continue_ack">متابعة بدون نسخة احتياطية</string>
+    <string name="nsec_settings_banner_title">لم يتم نسخ المفتاح السري بعد</string>
+    <string name="nsec_settings_banner_subtitle">اضغط للنسخ أو الحفظ في ملف أو المشاركة قبل فقدان الحساب.</string>
 </resources>

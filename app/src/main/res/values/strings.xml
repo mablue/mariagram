@@ -96,4 +96,18 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_save">Save</string>
     <string name="action_close">Close</string>
+
+    <!-- Unique Username & Secret Key Backup Vault -->
+    <string name="username_label">Unique @username (optional)</string>
+    <string name="username_hint">e.g. ali_nostr (or skip to use npub)</string>
+    <string name="nsec_vault_title">Critical: Back Up Your Secret Key</string>
+    <string name="nsec_vault_warning">Mariagram has NO central server or password recovery. If you lose your phone or uninstall the app without saving your nsec key below, your account and identity are lost FOREVER. Never send your nsec to anyone.</string>
+    <string name="nsec_vault_copy">Copy Key</string>
+    <string name="nsec_vault_save_file">Save File</string>
+    <string name="nsec_vault_share">Share Key</string>
+    <string name="nsec_vault_ack_checkbox">I understand that without my nsec key, my account is permanently lost.</string>
+    <string name="nsec_vault_continue_verified">Backup Saved — Enter Mariagram</string>
+    <string name="nsec_vault_continue_ack">Continue Without Backup (Risky)</string>
+    <string name="nsec_settings_banner_title">Secret Key Not Backed Up Yet</string>
+    <string name="nsec_settings_banner_subtitle">Tap to Copy, Save as File, or Share your nsec key before you lose access.</string>
 </resources>

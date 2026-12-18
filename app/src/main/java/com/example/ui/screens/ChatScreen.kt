@@ -273,6 +273,7 @@ fun ChatScreen(
         isGroup -> group?.name?.takeIf { it.isNotBlank() } ?: group?.groupId ?: "Group"
         else -> peerProfile?.name?.takeIf { it.isNotBlank() } ?: peerPubkey?.let { Bech32.shortNpub(it) } ?: "Chat"
     }
+    val peerHandle = peerProfile?.username?.takeIf { NostrRepository.isValidUsername(it) }?.let { "@$it" }
     val subtitle = when {
         sendingMedia -> "sending encrypted media…"
         isSavedMessages -> "cloud notes & media"
@@ -284,6 +285,7 @@ fun ChatScreen(
         }
         isSecretChat -> "Secret Chat • Auto-delete ${if (autoDeleteSec > 0L) "${autoDeleteSec}s" else "on"}"
         autoDeleteSec > 0L -> "NIP-17 • Auto-delete ${autoDeleteSec}s"
+        peerHandle != null -> "$peerHandle • NIP-17 encrypted"
         else -> peerProfile?.nip05 ?: "NIP-17 encrypted"
     }
 
@@ -623,17 +625,17 @@ fun ChatScreen(
                                         )
                                     }
                                     DropdownMenuItem(
-                                        text = { Text("Copy Address") },
+                                        text = { Text(if (peerHandle != null && !isGroup) "Copy @username" else "Copy Address") },
                                         onClick = {
                                             showOverflowMenu = false
                                             val copyText = if (isGroup) {
                                                 "${group?.relay?.removePrefix("wss://")}'${group?.groupId}"
                                             } else {
-                                                peerPubkey?.let { Bech32.npub(it) ?: it }.orEmpty()
+                                                peerHandle ?: peerPubkey?.let { Bech32.npub(it) ?: it }.orEmpty()
                                             }
                                             if (copyText.isNotEmpty()) {
                                                 clipboard.setText(AnnotatedString(copyText))
-                                                scope.launch { snackbarHostState.showSnackbar("Copied to clipboard") }
+                                                scope.launch { snackbarHostState.showSnackbar("Copied $copyText") }
                                             }
                                         }
                                     )

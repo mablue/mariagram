@@ -116,6 +116,7 @@ import com.example.R
 import com.example.avatar.AvatarConfig
 import com.example.data.BotAppEntity
 import com.example.data.CollectiveSnapshot
+import com.example.data.CollectiveVerdict
 import com.example.data.DialogItem
 import com.example.data.GroupEntity
 import com.example.data.MapPin
@@ -124,6 +125,10 @@ import com.example.data.ModerationFlagEntity
 import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
 import com.example.data.StoryEntity
+import com.example.data.UsernameAvailability
+import com.example.mesh.DiscoveredMeshPeer
+import com.example.mesh.MeshServerStats
+import com.example.mesh.ResilientTransportConfig
 import com.example.nostr.Bech32
 import com.example.nostr.RelayState
 import com.example.nostr.RelayStatus
@@ -182,6 +187,8 @@ fun MainTabsScreen(
     appLanguage: String = LocaleHelper.LANG_SYSTEM,
     quarantinedMessages: List<MessageEntity> = emptyList(),
     collectiveSnapshot: CollectiveSnapshot = CollectiveSnapshot(),
+    nsecBackedUp: Boolean = true,
+    usernameAvailability: UsernameAvailability = UsernameAvailability.Idle,
     resolveBusy: Boolean,
     resolveError: String?,
     onOpenDialog: (String) -> Unit,
@@ -204,7 +211,10 @@ fun MainTabsScreen(
     onRemoveRelay: (String) -> Unit,
     onUpdateBlossomServer: (String) -> Unit,
     onUpdateGroupRelay: (String) -> Unit,
-    onUpdateProfile: (String, String, String) -> Unit,
+    onUpdateProfile: (String, String, String, String?) -> Unit,
+    onCheckUsername: (String) -> Unit = {},
+    onClearUsernameCheck: () -> Unit = {},
+    onMarkNsecBackedUp: () -> Unit = {},
     onUpdateAvatar: (AvatarConfig) -> Unit,
     onCreateBot: (String, String, String, String, String, List<Pair<String, String>>) -> Unit,
     onEditBot: (String, String, String, String, String, String, List<Pair<String, String>>) -> Unit = { _, _, _, _, _, _, _ -> },
@@ -239,7 +249,24 @@ fun MainTabsScreen(
     onExportNsec: () -> String?,
     onExportNpub: () -> String?,
     onLogout: () -> Unit,
-    onForgetEverythingAndVanish: () -> Unit
+    onForgetEverythingAndVanish: () -> Unit,
+    meshRelayEnabled: Boolean = true,
+    coverBridgeEnabled: Boolean = false,
+    bleMeshEnabled: Boolean = false,
+    transportConfig: ResilientTransportConfig = ResilientTransportConfig(),
+    meshServerStats: MeshServerStats = MeshServerStats(),
+    discoveredMeshPeers: List<DiscoveredMeshPeer> = emptyList(),
+    bleMeshStatus: String = "Off",
+    bleSyncCount: Int = 0,
+    meshCapsuleCount: Int = 0,
+    pendingUpstreamCapsuleCount: Int = 0,
+    onToggleMeshRelay: (Boolean) -> Unit = {},
+    onToggleCoverBridge: (Boolean) -> Unit = {},
+    onToggleBleMesh: (Boolean) -> Unit = {},
+    onRefreshBlePermissions: () -> Unit = {},
+    onSaveTransportConfig: (ResilientTransportConfig) -> Unit = {},
+    onAddManualMeshPeer: (String) -> Unit = {},
+    onSyncMeshNow: () -> Unit = {}
 ) {
     val tg = LocalTelegramColors.current
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -258,6 +285,9 @@ fun MainTabsScreen(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val profilesByPubkey = remember(allProfiles) { allProfiles.associateBy { it.pubkey } }
+    val activePeerPubkeys = remember(dialogs, messageRequests) {
+        (dialogs + messageRequests).filter { !it.isGroup }.map { it.pubkeyOrGroupId }.toSet()
+    }
 
     LaunchedEffect(pendingMapFocus) {
         if (pendingMapFocus != null) {
@@ -375,6 +405,7 @@ fun MainTabsScreen(
                                 searchQuery = searchQuery,
                                 resolveBusy = resolveBusy,
                                 allProfiles = allProfiles,
+                                activePeerPubkeys = activePeerPubkeys,
                                 allGroups = allGroups,
                                 mapPins = mapPins,
                                 moderationFlags = moderationFlags,
@@ -499,7 +530,11 @@ fun MainTabsScreen(
                                 2 -> ContactsTab(
                                     selfPubkey = selfPubkey,
                                     contacts = contacts,
-                                    discoveredProfiles = allProfiles.filter { !it.isContact && it.pubkey != selfPubkey },
+                                    discoveredProfiles = allProfiles.filter {
+                                        !it.isContact &&
+                                            it.pubkey != selfPubkey &&
+                                            (it.isMariagramUser || it.pubkey in activePeerPubkeys)
+                                    },
                                     moderationFlags = moderationFlags,
                                     hideReportedContent = hideReportedContent,
                                     onOpenDm = { pub -> onOpenDialog(NostrRepository.dmDialogKey(pub)) },
@@ -533,6 +568,29 @@ fun MainTabsScreen(
                                     onUpdateGroupRelay = {
                                         onUpdateGroupRelay(it)
                                         scope.launch { snackbarHostState.showSnackbar("Group relay updated") }
+                                    },
+                                    meshRelayEnabled = meshRelayEnabled,
+                                    coverBridgeEnabled = coverBridgeEnabled,
+                                    bleMeshEnabled = bleMeshEnabled,
+                                    transportConfig = transportConfig,
+                                    meshServerStats = meshServerStats,
+                                    discoveredMeshPeers = discoveredMeshPeers,
+                                    bleMeshStatus = bleMeshStatus,
+                                    bleSyncCount = bleSyncCount,
+                                    meshCapsuleCount = meshCapsuleCount,
+                                    pendingUpstreamCapsuleCount = pendingUpstreamCapsuleCount,
+                                    onToggleMeshRelay = onToggleMeshRelay,
+                                    onToggleCoverBridge = onToggleCoverBridge,
+                                    onToggleBleMesh = onToggleBleMesh,
+                                    onRefreshBlePermissions = onRefreshBlePermissions,
+                                    onSaveTransportConfig = {
+                                        onSaveTransportConfig(it)
+                                        scope.launch { snackbarHostState.showSnackbar("Resilient transport settings applied") }
+                                    },
+                                    onAddManualMeshPeer = onAddManualMeshPeer,
+                                    onSyncMeshNow = {
+                                        onSyncMeshNow()
+                                        scope.launch { snackbarHostState.showSnackbar("Local peer sync triggered") }
                                     }
                                 )
                                 else -> SettingsTab(
@@ -548,6 +606,16 @@ fun MainTabsScreen(
                                     quarantinedMessages = quarantinedMessages,
                                     collectiveSnapshot = collectiveSnapshot,
                                     allProfiles = profilesByPubkey,
+                                    nsecBackedUp = nsecBackedUp,
+                                    usernameAvailability = usernameAvailability,
+                                    onCheckUsername = onCheckUsername,
+                                    onClearUsernameCheck = onClearUsernameCheck,
+                                    onMarkNsecBackedUp = onMarkNsecBackedUp,
+                                    onCopyUsername = { handle ->
+                                        val formatted = if (handle.startsWith("@")) handle else "@$handle"
+                                        clipboard.setText(AnnotatedString(formatted))
+                                        scope.launch { snackbarHostState.showSnackbar("Copied $formatted to clipboard") }
+                                    },
                                     onToggleTheme = onToggleTheme,
                                     onToggleHideReportedContent = onToggleHideReportedContent,
                                     onToggleDmSpamShield = onToggleDmSpamShield,
@@ -569,9 +637,9 @@ fun MainTabsScreen(
                                         clipboard.setText(AnnotatedString(nsec))
                                         scope.launch { snackbarHostState.showSnackbar("Copied nsec to clipboard") }
                                     },
-                                    onUpdateProfile = { name, about, tags ->
-                                        onUpdateProfile(name, about, tags)
-                                        scope.launch { snackbarHostState.showSnackbar("Profile published to relays") }
+                                    onUpdateProfile = { name, about, tags, username ->
+                                        onUpdateProfile(name, about, tags, username)
+                                        scope.launch { snackbarHostState.showSnackbar("Profile saved & published to relays") }
                                     },
                                     onUpdateAvatar = { cfg ->
                                         onUpdateAvatar(cfg)
@@ -643,7 +711,7 @@ fun MainTabsScreen(
                     icon = Icons.Filled.PersonAdd,
                     iconBg = TgBlue,
                     title = "New Encrypted Chat",
-                    subtitle = "Find by npub, NIP-05 (user@domain), or group ID",
+                    subtitle = "Find by @username, npub, NIP-05, or group ID",
                     onClick = {
                         showNewMessageSheet = false
                         onClearResolveError()
@@ -1060,7 +1128,11 @@ private fun ChatsTab(
 
     val looksResolvable = remember(searchQuery) {
         val q = searchQuery.trim()
-        q.startsWith("npub1") || q.contains("@") || q.contains("'") || q.matches(Regex("[0-9a-fA-F]{64}"))
+        q.startsWith("npub1") ||
+            (q.startsWith("@") && NostrRepository.isValidUsername(q)) ||
+            q.contains("@") ||
+            q.contains("'") ||
+            q.matches(Regex("[0-9a-fA-F]{64}"))
     }
 
     Column(
@@ -1171,11 +1243,14 @@ private fun ChatsTab(
             }
         }
 
+        val hasCollectiveQuarantine = remember(collectiveSnapshot) {
+            collectiveSnapshot.rankedTargets.any { it.verdict == CollectiveVerdict.COLLECTIVE_QUARANTINE }
+        }
         val hasShieldItems = messageRequests.isNotEmpty() ||
             blockedSpamDialogs.isNotEmpty() ||
             blockedSpamCount > 0 ||
             quarantinedMessages.isNotEmpty() ||
-            collectiveSnapshot.rankedTargets.isNotEmpty()
+            hasCollectiveQuarantine
         if (!showArchivedView && hasShieldItems && selectedFolder == ChatFolder.ALL && searchQuery.isBlank()) {
             val onlyCollectiveOrQuarantine = messageRequests.isEmpty() && blockedSpamDialogs.isEmpty() && blockedSpamCount == 0
             Surface(
@@ -1223,8 +1298,9 @@ private fun ChatsTab(
                                     if (isNotEmpty()) append(" • ")
                                     append("${quarantinedMessages.size} Quarantined")
                                 }
-                                if (isEmpty() && collectiveSnapshot.rankedTargets.isNotEmpty()) {
-                                    append("${collectiveSnapshot.rankedTargets.size} Collective Report(s)")
+                                if (isEmpty() && hasCollectiveQuarantine) {
+                                    val qCount = collectiveSnapshot.rankedTargets.count { it.verdict == CollectiveVerdict.COLLECTIVE_QUARANTINE }
+                                    append("$qCount Collective Quarantine Alert(s)")
                                 }
                             }
                             Text(

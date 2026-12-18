@@ -158,12 +158,20 @@ fun ChatInfoSheet(
         chatMedia.filter { it.mime?.startsWith("image/") != true }
     }
 
-    val identifier = remember(isGroup, group, peerPubkey) {
+    val peerHandle = remember(isGroup, isSavedMessages, peerProfile?.username) {
+        if (!isGroup && !isSavedMessages) {
+            peerProfile?.username?.takeIf { NostrRepository.isValidUsername(it) }?.let { "@$it" }
+        } else null
+    }
+    val npubAddress = remember(isGroup, group, peerPubkey) {
         if (isGroup) {
             "${group?.relay?.removePrefix("wss://")}'${group?.groupId}"
         } else {
             peerPubkey?.let { Bech32.npub(it) ?: it }.orEmpty()
         }
+    }
+    val identifier = remember(peerHandle, npubAddress) {
+        peerHandle ?: npubAddress
     }
 
     val tabs = remember(isGroup, groupMembers.size, imageMedia.size, fileMedia.size) {
@@ -222,10 +230,29 @@ fun ChatInfoSheet(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
                         color = tg.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (peerHandle != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Surface(
+                            color = TgBlue.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onCopyAddress(peerHandle) }
+                        ) {
+                            Text(
+                                text = peerHandle,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = tg.accent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodyMedium,
@@ -264,7 +291,17 @@ fun ChatInfoSheet(
                                         type = "text/plain"
                                         putExtra(Intent.EXTRA_TEXT, identifier)
                                     }
-                                    context.startActivity(Intent.createChooser(intent, "Share Nostr address"))
+                                    var c: android.content.Context? = context
+                                    while (c is android.content.ContextWrapper && c !is android.app.Activity) {
+                                        c = c.baseContext
+                                    }
+                                    val activity = c as? android.app.Activity
+                                    val chooser = Intent.createChooser(intent, "Share Nostr address").apply {
+                                        if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    runCatching {
+                                        (activity ?: context).startActivity(chooser)
+                                    }
                                 }
                             },
                             modifier = Modifier.weight(1f)
@@ -297,24 +334,55 @@ fun ChatInfoSheet(
             // Security, Governance, & Self-Destruct Controls
             Surface(color = tg.cardBg, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+                    if (peerHandle != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onCopyAddress(peerHandle) }
+                                .padding(bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = peerHandle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = tg.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Mariagram Unique @username (tap to copy)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tg.textSecondary
+                                )
+                            }
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy username", tint = tg.accent, modifier = Modifier.size(18.dp))
+                        }
+                        HorizontalDivider(color = tg.divider, modifier = Modifier.padding(bottom = 8.dp))
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                if (identifier.isNotEmpty()) onCopyAddress(identifier)
+                                if (npubAddress.isNotEmpty()) onCopyAddress(npubAddress)
                             },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = identifier.ifEmpty { "Unknown" },
+                                text = npubAddress.ifEmpty { "Unknown" },
                                 style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
                                 color = tg.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (isGroup) "NIP-29 Group Address (tap to copy)" else "Nostr Public Key (tap to copy)",
+                                text = when {
+                                    isGroup -> "NIP-29 Group Address (tap to copy)"
+                                    peerHandle != null -> "Nostr Public Key fallback (tap to copy)"
+                                    else -> "Nostr Public Key (tap to copy)"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tg.textSecondary
                             )

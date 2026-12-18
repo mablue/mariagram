@@ -2,7 +2,6 @@ package com.example.avatar
 
 import androidx.compose.ui.graphics.Color
 import org.json.JSONObject
-import kotlin.math.absoluteValue
 import kotlin.random.Random
 
 enum class AvatarSex(val label: String) {
@@ -259,7 +258,7 @@ data class AvatarConfig(
         }
 
         fun fromSeed(seed: String): AvatarConfig {
-            val rnd = Random(seed.hashCode().absoluteValue)
+            val rnd = Random(seed.hashCode() and 0x7FFFFFFF)
             return randomWith(rnd)
         }
 

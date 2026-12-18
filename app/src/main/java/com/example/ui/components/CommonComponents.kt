@@ -64,7 +64,6 @@ import com.example.ui.theme.TgBlue
 import com.example.ui.theme.TgBlueDeep
 import com.example.ui.theme.TgOnlineGreen
 import com.example.ui.theme.TgRoseError
-import kotlin.math.absoluteValue
 
 @Composable
 fun NostrAvatar(
@@ -91,7 +90,7 @@ fun NostrAvatar(
     val pair = if (isSavedMessages) {
         TgBlueDeep to TgBlue
     } else {
-        palette[(seed.hashCode().absoluteValue) % palette.size]
+        palette[(seed.hashCode() and 0x7FFFFFFF) % palette.size]
     }
     val customAvatar = remember(avatarJson) { AvatarConfig.fromJsonString(avatarJson) }
 
@@ -231,15 +230,15 @@ fun ResolveTargetDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Enter a Nostr npub, 64-char hex pubkey, NIP-05 identifier (user@domain), or NIP-29 group address (host'groupId).",
+                    "Enter a unique @username, Nostr npub, NIP-05 (user@domain), or NIP-29 group address (host'groupId).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("Recipient or Group") },
-                    placeholder = { Text("npub1… or groups.0xchat.com'id") },
+                    label = { Text("Username, npub, or Group") },
+                    placeholder = { Text("@username, npub1…, or host'id") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()

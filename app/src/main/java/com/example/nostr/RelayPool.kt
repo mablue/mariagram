@@ -46,7 +46,8 @@ interface RelayPoolListener {
  * event deduplication, NIP-42 AUTH support, and transparent NIP-59 gift-wrap unwrapping.
  */
 class RelayPool(
-    private val okHttpClient: OkHttpClient,
+    @Volatile
+    private var okHttpClient: OkHttpClient,
     private val listener: RelayPoolListener
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -54,7 +55,15 @@ class RelayPool(
     @Volatile
     private var secretBytes: ByteArray? = null
 
+    @Volatile
+    private var lanDirectClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
     private val defaultRelays = linkedSetOf<String>()
+    private val ephemeralMeshRelays = linkedSetOf<String>()
     private val relays = ConcurrentHashMap<String, RelayConnection>()
     private val subscriptions = ConcurrentHashMap<String, Pair<String, Set<String>>>()
 
@@ -71,16 +80,45 @@ class RelayPool(
         secretBytes = secret?.copyOf()
     }
 
+    fun updateHttpClient(newClient: OkHttpClient) {
+        okHttpClient = newClient
+        synchronized(this) {
+            val active = (defaultRelays + ephemeralMeshRelays).toList()
+            relays.values.forEach { it.stop() }
+            relays.clear()
+            active.forEach { ensureRelayLocked(it) }
+        }
+        emitStatuses()
+    }
+
+    fun setEphemeralMeshRelays(urls: List<String>) {
+        val normalized = urls.mapNotNull { normalizeRelayUrl(it) }.toSet()
+        synchronized(this) {
+            val removed = ephemeralMeshRelays - normalized
+            removed.forEach { url ->
+                if (url !in defaultRelays) {
+                    relays.remove(url)?.stop()
+                }
+            }
+            ephemeralMeshRelays.clear()
+            ephemeralMeshRelays.addAll(normalized)
+            normalized.forEach { ensureRelayLocked(it) }
+        }
+        emitStatuses()
+    }
+
     fun setRelays(urls: List<String>) {
         val normalized = urls.mapNotNull { normalizeRelayUrl(it) }.toSet()
         synchronized(this) {
             val removed = defaultRelays - normalized
             removed.forEach { url ->
-                relays.remove(url)?.stop()
+                if (url !in ephemeralMeshRelays) {
+                    relays.remove(url)?.stop()
+                }
             }
             defaultRelays.clear()
             defaultRelays.addAll(normalized)
-            normalized.forEach { ensureRelayLocked(it) }
+            (defaultRelays + ephemeralMeshRelays).forEach { ensureRelayLocked(it) }
         }
         emitStatuses()
     }
@@ -109,7 +147,7 @@ class RelayPool(
         val payload = "[\"EVENT\",${event.toJsonString(includeSignature = true)}]"
         synchronized(this) {
             val targets = if (targetRelays.isEmpty()) {
-                defaultRelays.toList()
+                (defaultRelays + ephemeralMeshRelays).toList()
             } else {
                 targetRelays.mapNotNull { normalizeRelayUrl(it) }
             }
@@ -256,7 +294,12 @@ class RelayPool(
                 emitStatuses()
                 return
             }
-            socket = okHttpClient.newWebSocket(req, object : WebSocketListener() {
+            val client = if (url.startsWith("ws://192.168.") || url.startsWith("ws://10.") || url.startsWith("ws://172.") || url.startsWith("ws://127.")) {
+                lanDirectClient
+            } else {
+                okHttpClient
+            }
+            socket = client.newWebSocket(req, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (stopped) {
                         webSocket.close(1000, "stopped")

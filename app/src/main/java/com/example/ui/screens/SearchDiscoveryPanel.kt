@@ -148,7 +148,8 @@ fun SearchDiscoveryPanel(
     onReportTarget: (targetKey: String, targetType: String, displayName: String, pubkeyOrId: String, reason: String, alsoHide: Boolean) -> Unit,
     onToggleProfileLike: (String) -> Unit = {},
     onToggleGroupLike: (String) -> Unit = {},
-    onDeleteGroup: (String) -> Unit = {}
+    onDeleteGroup: (String) -> Unit = {},
+    activePeerPubkeys: Set<String> = emptySet()
 ) {
     val tg = LocalTelegramColors.current
     var filterType by remember { mutableStateOf(SearchFilterType.ALL) }
@@ -157,12 +158,12 @@ fun SearchDiscoveryPanel(
 
     val flagMap = remember(moderationFlags) { moderationFlags.associateBy { it.targetKey } }
 
-    val allItems = remember(allProfiles, allGroups, mapPins, selfPubkey, flagMap, hideReportedContent) {
+    val allItems = remember(allProfiles, allGroups, mapPins, selfPubkey, flagMap, hideReportedContent, activePeerPubkeys) {
         val list = mutableListOf<DiscoveryItem>()
         val seenGroupKeys = HashSet<String>()
 
-        // 1. Public Groups & Channels from Room (both joined & directory-discovered)
-        allGroups.forEach { g ->
+        // 1. Mariagram Public Groups & Channels from Room (joined or Mariagram-scoped directory)
+        allGroups.filter { it.isJoined || it.isMariagramGroup }.forEach { g ->
             val fKey = NostrRepository.groupFlagKey(g.chatKey)
             val flag = flagMap[fKey]
             val hidden = flag?.isHidden == true || (hideReportedContent && flag?.isReported == true)
@@ -209,14 +210,21 @@ fun SearchDiscoveryPanel(
             }
         }
 
-        // 3. Users from profiles
-        allProfiles.filter { it.pubkey != selfPubkey }.forEach { p ->
+        // 3. Mariagram Users, contacts, and active chat peers
+        allProfiles.filter {
+            it.pubkey != selfPubkey && (it.isContact || it.isMariagramUser || it.pubkey in activePeerPubkeys)
+        }.forEach { p ->
             val fKey = NostrRepository.userFlagKey(p.pubkey)
             val flag = flagMap[fKey]
             val hidden = flag?.isHidden == true || (hideReportedContent && flag?.isReported == true)
             if (!hidden) {
-                val title = p.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(p.pubkey)
-                val sub = p.about?.takeIf { it.isNotBlank() } ?: p.nip05 ?: Bech32.shortNpub(p.pubkey)
+                val title = p.name?.takeIf { it.isNotBlank() } ?: NostrRepository.formatDisplayHandle(p.username, p.pubkey)
+                val handlePrefix = p.username?.takeIf { NostrRepository.isValidUsername(it) }?.let { "@$it" }
+                val sub = listOfNotNull(
+                    handlePrefix,
+                    p.about?.takeIf { it.isNotBlank() },
+                    p.nip05?.takeIf { it.isNotBlank() }
+                ).joinToString(" • ").ifBlank { Bech32.shortNpub(p.pubkey) }
                 list.add(
                     DiscoveryItem.UserItem(
                         profile = p,
@@ -266,6 +274,7 @@ fun SearchDiscoveryPanel(
             else {
                 item.title.lowercase(Locale.US).contains(q) ||
                     item.subtitle.lowercase(Locale.US).contains(q) ||
+                    (item is DiscoveryItem.UserItem && item.profile.username?.contains(q.removePrefix("@"), ignoreCase = true) == true) ||
                     item.tags.any { it.contains(q) } ||
                     item.flagKey.lowercase(Locale.US).contains(q)
             }
@@ -274,7 +283,11 @@ fun SearchDiscoveryPanel(
 
     val looksResolvable = remember(searchQuery) {
         val q = searchQuery.trim()
-        q.startsWith("npub1") || q.contains("@") || q.contains("'") || q.matches(Regex("[0-9a-fA-F]{64}"))
+        q.startsWith("npub1") ||
+            (q.startsWith("@") && NostrRepository.isValidUsername(q)) ||
+            q.contains("@") ||
+            q.contains("'") ||
+            q.matches(Regex("[0-9a-fA-F]{64}"))
     }
 
     Column(
@@ -425,7 +438,7 @@ fun SearchDiscoveryPanel(
                         color = tg.textPrimary
                     )
                     Text(
-                        text = "Try clearing a filter or enter an npub, user@domain, or relay'groupId above.",
+                        text = "Try clearing a filter or enter @username, npub1…, user@domain, or relay'groupId above.",
                         style = MaterialTheme.typography.bodySmall,
                         color = tg.textSecondary
                     )

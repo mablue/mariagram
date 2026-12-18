@@ -29,8 +29,31 @@ object Nip59 {
         ).withAssignedId()
     }
 
-    fun wrap(senderSecret: ByteArray, rumor: NostrEvent, recipientPublicHex: String): NostrEvent? {
-        val sealContent = Nip44.encrypt(senderSecret, recipientPublicHex, rumor.toJsonString(includeSignature = false))
+    fun padRumorToBucket(rumor: NostrEvent): NostrEvent {
+        val cleanTags = rumor.tags.filterNot { it.isNotEmpty() && it[0] == "pad" }
+        val base = rumor.copy(tags = cleanTags).toJsonString(includeSignature = false)
+        val rawLen = base.toByteArray(Charsets.UTF_8).size
+        val targetBucket = when {
+            rawLen <= 460 -> 512
+            rawLen <= 960 -> 1024
+            rawLen <= 1980 -> 2048
+            else -> ((rawLen + 64 + 1023) / 1024) * 1024
+        }
+        val padLen = (targetBucket - rawLen - 12).coerceAtLeast(16)
+        val padChars = CharArray(padLen) { 'a' + random.nextInt(26) }
+        val paddedTags = cleanTags + listOf(listOf("pad", String(padChars)))
+        return rumor.copy(tags = paddedTags).withAssignedId()
+    }
+
+    fun wrap(
+        senderSecret: ByteArray,
+        rumor: NostrEvent,
+        recipientPublicHex: String,
+        padToUniformBucket: Boolean = false,
+        powBits: Int = 0
+    ): NostrEvent? {
+        val finalRumor = if (padToUniformBucket) padRumorToBucket(rumor) else rumor
+        val sealContent = Nip44.encrypt(senderSecret, recipientPublicHex, finalRumor.toJsonString(includeSignature = false))
             ?: return null
         val seal = NostrEvent(
             kind = 13,
@@ -43,12 +66,13 @@ object Nip59 {
         return try {
             val wrapContent = Nip44.encrypt(ephemeral, recipientPublicHex, seal.toJsonString(includeSignature = true))
                 ?: return null
-            NostrEvent(
+            val wrapBase = NostrEvent(
                 kind = 1059,
                 createdAt = randomizedTimestamp(),
                 tags = listOf(listOf("p", recipientPublicHex)),
                 content = wrapContent
-            ).sign(ephemeral)
+            )
+            if (powBits > 0) wrapBase.minePow(ephemeral, powBits) else wrapBase.sign(ephemeral)
         } finally {
             ephemeral.fill(0)
         }

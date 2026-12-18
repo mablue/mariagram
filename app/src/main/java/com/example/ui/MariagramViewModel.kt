@@ -21,10 +21,16 @@ import com.example.data.ModerationFlagEntity
 import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
 import com.example.data.StoryEntity
+import com.example.data.UsernameAvailability
+import com.example.mesh.DiscoveredMeshPeer
+import com.example.mesh.MeshServerStats
+import com.example.mesh.ResilientTransportConfig
 import com.example.nostr.Bech32
 import com.example.nostr.RelayStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +60,20 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     val userLocation: StateFlow<Pair<Double, Double>?> = repo.userLocation
     val nowSec: StateFlow<Long> = repo.nowSec
     val actionNotice: StateFlow<String?> = repo.actionNotice
+    val nsecBackedUp: StateFlow<Boolean> = repo.nsecBackedUp
+    val needsNsecBackupPrompt: StateFlow<Boolean> = repo.needsNsecBackupPrompt
+    val meshRelayEnabled: StateFlow<Boolean> = repo.meshRelayEnabled
+    val coverBridgeEnabled: StateFlow<Boolean> = repo.coverBridgeEnabled
+    val bleMeshEnabled: StateFlow<Boolean> = repo.bleMeshEnabled
+    val transportConfig: StateFlow<ResilientTransportConfig> = repo.transportConfig
+    val meshServerStats: StateFlow<MeshServerStats> = repo.meshServerStats
+    val discoveredMeshPeers: StateFlow<List<DiscoveredMeshPeer>> = repo.discoveredMeshPeers
+    val bleMeshStatus: StateFlow<String> = repo.bleMeshStatus
+    val bleSyncCount: StateFlow<Int> = repo.bleSyncCount
+    val meshCapsuleCount: StateFlow<Int> = repo.meshCapsuleCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    val pendingUpstreamCapsuleCount: StateFlow<Int> = repo.pendingUpstreamCapsuleCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val dialogs: StateFlow<List<DialogItem>> = repo.dialogs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -164,6 +184,10 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _pendingMapFocus = MutableStateFlow<Pair<Double, Double>?>(null)
     val pendingMapFocus: StateFlow<Pair<Double, Double>?> = _pendingMapFocus.asStateFlow()
+
+    private val _usernameAvailability = MutableStateFlow<UsernameAvailability>(UsernameAvailability.Idle)
+    val usernameAvailability: StateFlow<UsernameAvailability> = _usernameAvailability.asStateFlow()
+    private var usernameCheckJob: Job? = null
 
     fun clearActionNotice() {
         repo.clearActionNotice()
@@ -296,10 +320,46 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun login(rawSecret: String, rawName: String) {
+    fun checkUsernameAvailability(rawUsername: String, immediate: Boolean = false) {
+        usernameCheckJob?.cancel()
+        val trimmed = NostrRepository.normalizeUsername(rawUsername)
+        if (trimmed.isEmpty()) {
+            _usernameAvailability.value = UsernameAvailability.Idle
+            return
+        }
+        if (!NostrRepository.isValidUsername(trimmed)) {
+            _usernameAvailability.value = UsernameAvailability.Invalid("Use 4–24 lowercase letters, numbers, or _")
+            return
+        }
+        _usernameAvailability.value = UsernameAvailability.Checking
+        usernameCheckJob = viewModelScope.launch {
+            if (!immediate) delay(320L)
+            _usernameAvailability.value = repo.checkUsernameAvailability(trimmed)
+        }
+    }
+
+    fun clearUsernameAvailability() {
+        usernameCheckJob?.cancel()
+        _usernameAvailability.value = UsernameAvailability.Idle
+    }
+
+    fun markNsecBackedUp() {
+        viewModelScope.launch {
+            repo.markNsecBackedUp()
+        }
+    }
+
+    fun dismissNewAccountBackupPrompt() {
+        viewModelScope.launch {
+            repo.dismissNewAccountBackupPrompt()
+        }
+    }
+
+    fun login(rawSecret: String, rawName: String, rawUsername: String = "") {
         if (_loginBusy.value) return
         val secretTrimmed = rawSecret.trim()
         val name = rawName.trim()
+        val cleanHandle = NostrRepository.normalizeUsername(rawUsername)
         var secretHex: String? = null
         if (secretTrimmed.isNotEmpty()) {
             secretHex = Bech32.parseSecretKey(secretTrimmed)
@@ -307,21 +367,40 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                 _loginError.value = "That doesn't look like a valid nsec or 64-character hex key."
                 return
             }
-        } else if (name.isEmpty()) {
-            _loginError.value = "Choose a display name for your new identity."
+        } else if (name.isEmpty() && cleanHandle.isEmpty()) {
+            _loginError.value = "Choose a display name or @username for your new identity."
             return
         }
         if (name.length > 64) {
             _loginError.value = "Display names can be at most 64 characters."
             return
         }
+        if (cleanHandle.isNotEmpty() && !NostrRepository.isValidUsername(cleanHandle)) {
+            _loginError.value = "Username must be 4–24 characters using a–z, 0–9, or _."
+            return
+        }
         _loginError.value = null
         _loginBusy.value = true
         viewModelScope.launch {
-            val ok = repo.login(secretHex, name)
+            if (cleanHandle.isNotEmpty() && secretHex == null) {
+                val availability = repo.checkUsernameAvailability(cleanHandle)
+                if (availability is UsernameAvailability.Taken) {
+                    _loginBusy.value = false
+                    _usernameAvailability.value = availability
+                    _loginError.value = "@$cleanHandle is already taken. Pick another @username or leave blank to use npub."
+                    return@launch
+                }
+            }
+            val ok = repo.login(secretHex, name, cleanHandle)
             _loginBusy.value = false
             if (!ok) {
-                _loginError.value = "Couldn't store this key securely on the device. Try again."
+                _loginError.value = if (cleanHandle.isNotEmpty()) {
+                    "Could not create account — @$cleanHandle may be taken or key storage failed."
+                } else {
+                    "Couldn't store this key securely on the device. Try again."
+                }
+            } else {
+                _usernameAvailability.value = UsernameAvailability.Idle
             }
         }
     }
@@ -737,9 +816,9 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun updateProfile(name: String, about: String, tags: String = "") {
+    fun updateProfile(name: String, about: String, tags: String = "", username: String? = null) {
         viewModelScope.launch {
-            repo.updateSelfProfile(name, about, tags)
+            repo.updateSelfProfile(name, about, tags, username)
         }
     }
 
@@ -806,6 +885,34 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun updateGroupRelay(url: String) {
         viewModelScope.launch { repo.setGroupRelay(url) }
+    }
+
+    fun setMeshRelayEnabled(enabled: Boolean) {
+        viewModelScope.launch { repo.setMeshRelayEnabled(enabled) }
+    }
+
+    fun setCoverBridgeEnabled(enabled: Boolean) {
+        viewModelScope.launch { repo.setCoverBridgeEnabled(enabled) }
+    }
+
+    fun setBleMeshEnabled(enabled: Boolean) {
+        viewModelScope.launch { repo.setBleMeshEnabled(enabled) }
+    }
+
+    fun refreshBleMeshIfPermitted() {
+        repo.refreshBleMeshIfPermitted()
+    }
+
+    fun setResilientTransportConfig(config: ResilientTransportConfig) {
+        viewModelScope.launch { repo.setResilientTransportConfig(config) }
+    }
+
+    fun addManualMeshPeer(url: String) {
+        viewModelScope.launch { repo.addManualMeshPeer(url) }
+    }
+
+    fun syncMeshNow() {
+        viewModelScope.launch { repo.syncMeshNow() }
     }
 
     fun exportNsec(): String? = repo.exportNsec()

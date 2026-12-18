@@ -5,7 +5,6 @@ import com.example.nostr.NostrCrypto
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
-import kotlin.math.absoluteValue
 import kotlin.random.Random
 
 data class AdminPermissions(
@@ -324,9 +323,11 @@ object DmSpamShield {
         "onlyfans.com"
     )
 
-    private val URL_SHORTENER_OR_LINK = Regex(
-        "(?i)(https?://\\S+|www\\.\\S+|t\\.me/\\S+|telegram\\.me/\\S+|wa\\.me/\\S+|bit\\.ly/\\S+|tinyurl\\.com/\\S+|rb\\.gy/\\S+|goo\\.su/\\S+|clck\\.ru/\\S+|cutt\\.ly/\\S+|is\\.gd/\\S+|[a-z0-9-]+\\.(xyz|top|ru|cc|click|link|vip|club|icu|buzz)/\\S*)"
+    private val SUSPICIOUS_SHORTENER_OR_TLD = Regex(
+        "(?i)(t\\.me/\\S+|telegram\\.me/\\S+|wa\\.me/\\S+|bit\\.ly/\\S+|tinyurl\\.com/\\S+|rb\\.gy/\\S+|goo\\.su/\\S+|clck\\.ru/\\S+|cutt\\.ly/\\S+|is\\.gd/\\S+|[a-z0-9-]+\\.(xyz|top|ru|cc|click|link|vip|club|icu|buzz)/\\S*)"
     )
+
+    private val GENERAL_LINK = Regex("(?i)(https?://\\S+|www\\.\\S+)")
 
     private val BOT_HANDLE_REGEX = Regex("^[A-Za-z]{4,14}[0-9][A-Za-z0-9]{2,6}$")
     private val ZERO_WIDTH_REGEX = Regex("[\\u200B-\\u200D\\u2060\\uFEFF]")
@@ -360,10 +361,14 @@ object DmSpamShield {
             reasons.add("Invisible Unicode obfuscation")
         }
 
-        val hasLink = URL_SHORTENER_OR_LINK.containsMatchIn(normalized)
-        if (hasLink) {
-            score += 65
-            reasons.add("Unsolicited link from stranger")
+        val hasSuspiciousLink = SUSPICIOUS_SHORTENER_OR_TLD.containsMatchIn(normalized)
+        val hasGeneralLink = GENERAL_LINK.containsMatchIn(normalized)
+        if (hasSuspiciousLink) {
+            score += 45
+            reasons.add("Suspicious shortener or promo link")
+        } else if (hasGeneralLink) {
+            score += 20
+            reasons.add("Unsolicited link from unknown sender")
         }
 
         val cleanName = senderName?.trim().orEmpty()
@@ -371,20 +376,23 @@ object DmSpamShield {
         val curiosityLure = normalized.contains("open it") ||
             normalized.contains("delete this") ||
             normalized.contains("only with you") ||
-            normalized.contains("dare") ||
-            normalized.contains("private") ||
+            normalized.contains("claim") ||
             normalized.contains("crypto") ||
             normalized.contains("wallet") ||
             normalized.contains("airdrop")
-        if (looksLikeBotName && (curiosityLure || hasLink || hasMedia)) {
-            score += 75
+        if (curiosityLure && (hasSuspiciousLink || hasGeneralLink || looksLikeBotName)) {
+            score += 25
+            reasons.add("Suspicious lure phrasing")
+        }
+        if (looksLikeBotName && (curiosityLure || hasSuspiciousLink)) {
+            score += 45
             reasons.add("Automated bot profile lure")
         }
 
         if (normalizedAbout.contains("onlyfans") ||
             normalizedAbout.contains("crypto signals") ||
             normalizedAbout.contains("dm for profit") ||
-            normalizedAbout.contains("whatsapp")
+            normalizedAbout.contains("whatsapp me")
         ) {
             score += 70
             reasons.add("Spam bio keywords")
@@ -540,7 +548,7 @@ object BotEngine {
 
     fun generateBotId(name: String): String {
         val slug = name.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "").take(12).ifEmpty { "app" }
-        val suffix = (System.currentTimeMillis().hashCode().absoluteValue % 99999).toString()
+        val suffix = ((System.currentTimeMillis().hashCode() and 0x7FFFFFFF) % 99999).toString()
         return "bot_${slug}_$suffix"
     }
 }

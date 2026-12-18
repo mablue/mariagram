@@ -1,0 +1,588 @@
+package com.example
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSavedStateRegistryOwner
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.test.core.app.ApplicationProvider
+import com.example.avatar.AvatarConfig
+import com.example.data.DialogItem
+import com.example.data.DmSpamRisk
+import com.example.data.DmSpamShield
+import com.example.data.GroupEntity
+import com.example.data.MariagramDatabase
+import com.example.data.MessageEntity
+import com.example.data.ModerationFlagEntity
+import com.example.data.NetworkReportEntity
+import com.example.data.NostrRepository
+import com.example.data.ProfileEntity
+import com.example.data.UsernameAvailability
+import com.example.nostr.NostrEvent
+import com.example.ui.components.NostrAvatar
+import com.example.ui.components.NsecBackupVaultDialog
+import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.LoginScreen
+import com.example.ui.screens.SettingsTab
+import com.example.ui.screens.WorldMapScreen
+import com.example.ui.theme.LocaleHelper
+import com.example.ui.theme.MariagramTheme
+import com.example.ui.theme.rememberLocalizedContextAndConfig
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class MariagramFixesTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun localizedContextPreservesActivityWrapperChain() {
+        val activity = composeRule.activity
+        listOf("system", "en", "fa", "ar").forEach { lang ->
+            val wrapped = LocaleHelper.wrapContext(activity, lang)
+            var current: Context? = wrapped
+            while (current is ContextWrapper && current !is Activity) {
+                current = current.baseContext
+            }
+            assertTrue("Expected Activity in wrapper chain for $lang", current is ComponentActivity)
+        }
+    }
+
+    @Test
+    fun chatScreenAndWorldMapComposeWithLocalizedProvidersWithoutCrash() {
+        val activity = composeRule.activity
+        val selfPub = "a".repeat(64)
+        val peerPub = "b".repeat(64)
+        val dialogKey = NostrRepository.dmDialogKey(peerPub)
+
+        composeRule.setContent {
+            val (locCtx, locCfg, layoutDir) = rememberLocalizedContextAndConfig("fa")
+            CompositionLocalProvider(
+                LocalContext provides locCtx,
+                LocalConfiguration provides locCfg,
+                LocalLayoutDirection provides layoutDir,
+                LocalLifecycleOwner provides activity,
+                LocalSavedStateRegistryOwner provides activity,
+                LocalActivityResultRegistryOwner provides activity,
+                LocalOnBackPressedDispatcherOwner provides activity
+            ) {
+                MariagramTheme(darkTheme = true) {
+                    // Also cover Int.MIN_VALUE hashCode ("polygenelubricants".hashCode() == Int.MIN_VALUE)
+                    NostrAvatar(
+                        title = "Test",
+                        imageUrl = null,
+                        isGroup = false,
+                        seed = "polygenelubricants"
+                    )
+                    AvatarConfig.fromSeed("polygenelubricants")
+
+                    ChatScreen(
+                        dialogKey = dialogKey,
+                        selfPubkey = selfPub,
+                        selfProfile = ProfileEntity(pubkey = selfPub, name = "Me", isMariagramUser = true),
+                        peerProfile = ProfileEntity(pubkey = peerPub, name = "Leoi518d", isMariagramUser = true),
+                        group = null,
+                        groupMembers = emptyList(),
+                        groupMemberEntities = emptyList(),
+                        dialogState = null,
+                        allDialogs = listOf(
+                            DialogItem(
+                                dialogKey = dialogKey,
+                                title = "Leoi518d",
+                                subtitle = "npub",
+                                avatarUrl = null,
+                                isGroup = false,
+                                isSavedMessages = false,
+                                pubkeyOrGroupId = peerPub,
+                                lastText = "Hello",
+                                lastDateSec = 1_700_000_000L,
+                                lastOutgoing = false,
+                                hasMedia = false,
+                                unreadCount = 1
+                            )
+                        ),
+                        allProfiles = emptyMap(),
+                        bots = emptyList(),
+                        messages = emptyList(),
+                        mediaMap = emptyMap(),
+                        userLocation = null,
+                        nowSec = 1_700_000_000L,
+                        actionNotice = null,
+                        onClearActionNotice = {},
+                        sendingMedia = false,
+                        showBackButton = true,
+                        hideReportedDefault = true,
+                        onBack = {},
+                        onSendMessage = { _, _, _ -> },
+                        onScheduleMessage = { _, _, _ -> },
+                        onEditMessage = { _, _ -> },
+                        onPinMessage = { _, _ -> },
+                        onUnpinMessage = {},
+                        onSetAutoDelete = { _, _ -> },
+                        onToggleSecretMode = {},
+                        onSetScreenshotProtected = { _, _ -> },
+                        onNukeChat = {},
+                        onUpdateGroupSettings = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onRemoveGroupMember = { _, _ -> },
+                        onBanSpamMessage = { _, _, _ -> },
+                        onSendVoiceFile = { _, _ -> },
+                        onSendPoll = { _, _ -> },
+                        onVotePoll = { _, _ -> },
+                        onSendLocation = { _, _, _ -> },
+                        onOpenOnMap = { _, _ -> },
+                        onSendAvatarSticker = {},
+                        onSendMiniAppCard = { _, _ -> },
+                        onCreateBot = { _, _, _, _, _, _ -> },
+                        onDeleteBot = {},
+                        onUpdateBotHighScore = { _, _ -> },
+                        onSendAttachment = {},
+                        onDownloadMedia = {},
+                        onToggleReaction = { _, _ -> },
+                        onForwardMessage = { _, _ -> },
+                        onDeleteMessage = {},
+                        onToggleContact = {},
+                        onToggleMute = {},
+                        onSaveDraft = { _, _ -> },
+                        onDeleteDialog = {},
+                        onReportTarget = { _, _, _, _, _, _ -> }
+                    )
+
+                    WorldMapScreen(
+                        selfProfile = ProfileEntity(pubkey = selfPub, name = "Me"),
+                        selfPubkey = selfPub,
+                        mapPins = emptyList(),
+                        userLocation = null,
+                        pendingFocus = null,
+                        hideReportedDefault = true,
+                        mapSearchQuery = "",
+                        onClearFocus = {},
+                        onUpdateViewportLocation = { _, _ -> },
+                        onBroadcastLocation = { _, _, _, _ -> },
+                        onCreateLocalGroup = { _, _, _, _ -> },
+                        onOpenMapPin = {},
+                        onReportTarget = { _, _, _, _, _, _ -> }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun dmSpamShieldDoesNotFalseFlagNormalUsersOrPlainLinks() {
+        val handleGreeting = DmSpamShield.classify(
+            text = "Salam, how are you?",
+            senderName = "Leoi518d",
+            hasMedia = true
+        )
+        assertEquals(DmSpamRisk.UNKNOWN_STRANGER, handleGreeting.risk)
+
+        val plainLink = DmSpamShield.classify(
+            text = "Check out https://nostr.com when you have time",
+            senderName = "Leoi518d"
+        )
+        assertEquals(DmSpamRisk.UNKNOWN_STRANGER, plainLink.risk)
+
+        val realScam = DmSpamShield.classify(
+            text = "Claim your airdrop right now at bit.ly/free-btc",
+            senderName = "Bot9123a"
+        )
+        assertEquals(DmSpamRisk.SPAM_SCAM, realScam.risk)
+    }
+
+    @Test
+    fun networkIsolationRejectsGlobalNoiseAndCleansLegacyPollution() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val db = MariagramDatabase.getInstance(ctx)
+        val repo = NostrRepository(ctx)
+
+        val selfPub = "1".repeat(64)
+        val contactPub = "2".repeat(64)
+        val strangerWithDmPub = "3".repeat(64)
+        val globalSpamStrangerPub = "4".repeat(64)
+        val randomReporterPub = "5".repeat(64)
+
+        // Seed legacy polluted database before migration cleanup
+        db.profileDao().upsert(ProfileEntity(pubkey = selfPub, name = "Self", isMariagramUser = true))
+        db.profileDao().upsert(ProfileEntity(pubkey = contactPub, name = "Contact", isContact = true))
+        db.profileDao().upsert(ProfileEntity(pubkey = strangerWithDmPub, name = "Leoi518d", isMariagramUser = false))
+        db.profileDao().upsert(ProfileEntity(pubkey = globalSpamStrangerPub, name = "RandomNostrUser", isMariagramUser = false))
+        db.messageDao().insertIgnore(
+            MessageEntity(
+                eventId = "dm_msg_1",
+                dialogKey = NostrRepository.dmDialogKey(strangerWithDmPub),
+                senderPubkey = strangerWithDmPub,
+                isOutgoing = false,
+                dateSec = 1000L,
+                text = "Hey"
+            )
+        )
+        db.moderationDao().upsert(
+            ModerationFlagEntity(
+                targetKey = NostrRepository.userFlagKey(strangerWithDmPub),
+                targetType = "SPAM_AUTO",
+                isHidden = true
+            )
+        )
+        db.networkReportDao().upsert(
+            NetworkReportEntity(
+                reportId = "global_noise_report",
+                targetKey = "user:$globalSpamStrangerPub",
+                targetType = "USER",
+                targetRef = globalSpamStrangerPub,
+                reporterPubkey = randomReporterPub,
+                reason = "Unrelated global report",
+                createdAt = 1000L,
+                isLocal = false
+            )
+        )
+        db.groupDao().upsert(
+            GroupEntity(
+                chatKey = "wss://groups.0xchat.com'foreignroom",
+                relay = "wss://groups.0xchat.com",
+                groupId = "foreignroom",
+                isJoined = false,
+                isMariagramGroup = false
+            )
+        )
+
+        repo.runOneTimeNetworkIsolationCleanup(selfPub)
+
+        // Legacy remote reports, SPAM_AUTO flags, unjoined non-Mariagram rooms & strangers are purged
+        assertTrue(db.networkReportDao().observeAll().first().isEmpty())
+        assertNull(db.moderationDao().getByKey(NostrRepository.userFlagKey(strangerWithDmPub)))
+        assertNull(db.groupDao().getByKey("wss://groups.0xchat.com'foreignroom"))
+        assertNull(db.profileDao().getByPubkey(globalSpamStrangerPub))
+        // Contacts and active DM peers are preserved
+        assertNotNull(db.profileDao().getByPubkey(contactPub))
+        assertNotNull(db.profileDao().getByPubkey(strangerWithDmPub))
+
+        // Incoming global kind:1984 report WITHOUT Mariagram namespace is rejected
+        val foreignReport = NostrEvent(
+            id = "foreign_rep_1",
+            pubkey = randomReporterPub,
+            createdAt = 2000L,
+            kind = 1984,
+            tags = listOf(listOf("p", globalSpamStrangerPub, "spam")),
+            content = "spam on another client",
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("safety", foreignReport)
+        assertTrue(db.networkReportDao().observeAll().first().isEmpty())
+
+        // Incoming Mariagram-scoped kind:1984 report IS accepted
+        val mariagramReport = NostrEvent(
+            id = "mg_rep_1",
+            pubkey = randomReporterPub,
+            createdAt = 2001L,
+            kind = 1984,
+            tags = listOf(
+                listOf("p", globalSpamStrangerPub, "spam"),
+                listOf("L", NostrRepository.MARIAGRAM_SAFETY_NAMESPACE),
+                listOf("l", "spam", NostrRepository.MARIAGRAM_SAFETY_NAMESPACE),
+                listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG)
+            ),
+            content = "Mariagram spam report",
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("safety", mariagramReport)
+        val storedReports = db.networkReportDao().observeAll().first()
+        assertEquals(1, storedReports.size)
+        assertEquals("mg_rep_1", storedReports.first().reportId)
+
+        // Foreign directory room without Mariagram tags is rejected; Mariagram room is accepted
+        val foreignDirRoom = NostrEvent(
+            id = "dir_foreign",
+            pubkey = randomReporterPub,
+            createdAt = 2002L,
+            kind = 39000,
+            tags = listOf(listOf("d", "other_client_room"), listOf("name", "0xChat Lobby")),
+            content = "",
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("directory:wss://groups.0xchat.com", foreignDirRoom)
+        assertNull(db.groupDao().getByKey("wss://groups.0xchat.com'other_client_room"))
+
+        val mariagramDirRoom = NostrEvent(
+            id = "dir_mg",
+            pubkey = randomReporterPub,
+            createdAt = 2003L,
+            kind = 39000,
+            tags = listOf(
+                listOf("d", "mg_room"),
+                listOf("name", "Mariagram Lounge"),
+                listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG)
+            ),
+            content = "",
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("directory:wss://groups.0xchat.com", mariagramDirRoom)
+        val storedRoom = db.groupDao().getByKey("wss://groups.0xchat.com'mg_room")
+        assertNotNull(storedRoom)
+        assertFalse(storedRoom!!.isJoined)
+        assertTrue(storedRoom.isMariagramGroup)
+
+        // Foreign story without mariagram-story tag is ignored
+        val foreignNote = NostrEvent(
+            id = "note_foreign",
+            pubkey = contactPub,
+            createdAt = 2004L,
+            kind = 1,
+            tags = emptyList(),
+            content = "Regular Nostr note",
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("stories", foreignNote)
+        assertNull(db.storyDao().getById("note_foreign"))
+
+        val mariagramStory = NostrEvent(
+            id = "story_mg",
+            pubkey = contactPub,
+            createdAt = 2005L,
+            kind = 1,
+            tags = listOf(listOf("t", "mariagram-story")),
+            content = "Hello Mariagram!",
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("stories", mariagramStory)
+        assertNotNull(db.storyDao().getById("story_mg"))
+    }
+
+    @Test
+    fun uniqueUsernameValidationConflictGuardAndBackupTracking() = runBlocking {
+        assertEquals("ali_nostr99", NostrRepository.normalizeUsername("  @Ali_Nostr99 "))
+        assertTrue(NostrRepository.isValidUsername("@ali_nostr99"))
+        assertFalse(NostrRepository.isValidUsername("@ab"))
+        assertFalse(NostrRepository.isValidUsername("@ali-nostr!"))
+
+        val fakePub = "6".repeat(64)
+        assertEquals("@ali_nostr", NostrRepository.formatDisplayHandle("ali_nostr", fakePub, "ali@example.com"))
+        assertTrue(NostrRepository.formatDisplayHandle(null, fakePub, null).startsWith("npub1"))
+
+        val backupBlock = NostrRepository.buildRecoveryBackupText(
+            nsec = "nsec1exampletestkey",
+            npub = "npub1exampletestkey",
+            username = "ali_nostr",
+            displayName = "Ali"
+        )
+        assertTrue(backupBlock.contains("nsec1exampletestkey"))
+        assertTrue(backupBlock.contains("@ali_nostr"))
+
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val db = MariagramDatabase.getInstance(ctx)
+        val repo = NostrRepository(ctx)
+
+        val firstOwner = "7".repeat(64)
+        val lateClaimant = "8".repeat(64)
+
+        // Earliest claimant registers @aria_dev first
+        val firstEvent = NostrEvent(
+            id = "prof_first",
+            pubkey = firstOwner,
+            createdAt = 5000L,
+            kind = 0,
+            tags = listOf(
+                listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG),
+                listOf("t", NostrRepository.usernameTag("aria_dev"))
+            ),
+            content = """{"name":"Aria","mariagram_username":"aria_dev"}""",
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("profiles", firstEvent)
+
+        // Later user tries to claim the same @aria_dev handle
+        val conflictingEvent = NostrEvent(
+            id = "prof_conflict",
+            pubkey = lateClaimant,
+            createdAt = 6000L,
+            kind = 0,
+            tags = listOf(
+                listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG),
+                listOf("t", NostrRepository.usernameTag("aria_dev"))
+            ),
+            content = """{"name":"Copycat","mariagram_username":"aria_dev"}""",
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("profiles", conflictingEvent)
+
+        assertEquals("aria_dev", db.profileDao().getByPubkey(firstOwner)?.username)
+        assertNull(db.profileDao().getByPubkey(lateClaimant)?.username)
+
+        val availability = repo.checkUsernameAvailability("@aria_dev")
+        assertTrue(availability is UsernameAvailability.Taken)
+        assertTrue(repo.checkUsernameAvailability("fresh_handle_7") is UsernameAvailability.Available)
+
+        val resolved = repo.resolveTarget("@aria_dev")
+        assertEquals(NostrRepository.dmDialogKey(firstOwner), resolved)
+
+        repo.markNsecBackedUp()
+        assertTrue(repo.nsecBackedUp.value)
+        assertFalse(repo.needsNsecBackupPrompt.value)
+    }
+
+    @Test
+    fun backupVaultDialogRequiresBackupOrAckBeforeContinue() {
+        val activity = composeRule.activity
+        var backupCompletedCount = 0
+        var dismissed = false
+
+        composeRule.setContent {
+            val (locCtx, locCfg, layoutDir) = rememberLocalizedContextAndConfig("en")
+            CompositionLocalProvider(
+                LocalContext provides locCtx,
+                LocalConfiguration provides locCfg,
+                LocalLayoutDirection provides layoutDir,
+                LocalLifecycleOwner provides activity,
+                LocalSavedStateRegistryOwner provides activity,
+                LocalActivityResultRegistryOwner provides activity,
+                LocalOnBackPressedDispatcherOwner provides activity
+            ) {
+                MariagramTheme(darkTheme = true) {
+                    NsecBackupVaultDialog(
+                        nsec = "nsec1testsecretkey1234567890abcdef1234567890",
+                        npub = "npub1testpublickey1234567890abcdef1234567890",
+                        username = "sara_dev",
+                        displayName = "Sara",
+                        isOnboarding = true,
+                        initiallyBackedUp = false,
+                        onBackupCompleted = { backupCompletedCount += 1 },
+                        onDismiss = { dismissed = true }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nsec_backup_vault_dialog").assertExists()
+        composeRule.onNodeWithTag("nsec_vault_copy_button").performScrollTo().assertExists()
+        composeRule.onNodeWithTag("nsec_vault_save_file_button").performScrollTo().assertExists()
+        composeRule.onNodeWithTag("nsec_vault_share_button").performScrollTo().assertExists()
+        composeRule.onNodeWithTag("nsec_vault_continue_button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("nsec_vault_ack_checkbox").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nsec_vault_continue_button").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("nsec_vault_copy_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, backupCompletedCount)
+        composeRule.onNodeWithTag("nsec_vault_continue_button").performScrollTo().performClick()
+        assertTrue(dismissed)
+    }
+
+    @Test
+    fun loginScreenComposesWithUsernameField() {
+        val activity = composeRule.activity
+        composeRule.setContent {
+            val (locCtx, locCfg, layoutDir) = rememberLocalizedContextAndConfig("en")
+            CompositionLocalProvider(
+                LocalContext provides locCtx,
+                LocalConfiguration provides locCfg,
+                LocalLayoutDirection provides layoutDir,
+                LocalLifecycleOwner provides activity,
+                LocalSavedStateRegistryOwner provides activity,
+                LocalActivityResultRegistryOwner provides activity,
+                LocalOnBackPressedDispatcherOwner provides activity
+            ) {
+                MariagramTheme(darkTheme = false) {
+                    LoginScreen(
+                        busy = false,
+                        error = null,
+                        darkTheme = false,
+                        usernameAvailability = UsernameAvailability.Available("ali_nostr"),
+                        onCheckUsername = {},
+                        onToggleTheme = {},
+                        onLogin = { _, _, _ -> }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("login_username_input").performScrollTo().performTextInput("ali_nostr")
+    }
+
+    @Test
+    fun settingsTabShowsUnbackedWarningAndUsernamePill() {
+        val activity = composeRule.activity
+        val selfPub = "9".repeat(64)
+        composeRule.setContent {
+            val (locCtx, locCfg, layoutDir) = rememberLocalizedContextAndConfig("en")
+            CompositionLocalProvider(
+                LocalContext provides locCtx,
+                LocalConfiguration provides locCfg,
+                LocalLayoutDirection provides layoutDir,
+                LocalLifecycleOwner provides activity,
+                LocalSavedStateRegistryOwner provides activity,
+                LocalActivityResultRegistryOwner provides activity,
+                LocalOnBackPressedDispatcherOwner provides activity
+            ) {
+                MariagramTheme(darkTheme = true) {
+                    SettingsTab(
+                        selfPubkey = selfPub,
+                        selfProfile = ProfileEntity(
+                            pubkey = selfPub,
+                            name = "Sara",
+                            username = "sara_dev",
+                            isMariagramUser = true
+                        ),
+                        bots = emptyList(),
+                        moderationFlags = emptyList(),
+                        hideReportedContent = true,
+                        dmSpamShield = true,
+                        darkTheme = true,
+                        hasPasscode = false,
+                        nsecBackedUp = false,
+                        onToggleTheme = {},
+                        onToggleHideReportedContent = {},
+                        onToggleDmSpamShield = {},
+                        onUnhideFlag = {},
+                        onOpenSavedMessages = {},
+                        onOpenRelaysTab = {},
+                        onCopyNpub = {},
+                        onExportNsec = { "nsec1test" },
+                        onCopyNsec = {},
+                        onUpdateProfile = { _, _, _, _ -> },
+                        onUpdateAvatar = {},
+                        onCreateBot = { _, _, _, _, _, _ -> },
+                        onDeleteBot = {},
+                        onUpdateBotHighScore = { _, _ -> },
+                        onSetPasscode = {},
+                        onLogout = {},
+                        onForgetEverythingAndVanish = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_unbacked_nsec_banner").assertExists()
+        composeRule.onNodeWithTag("settings_username_pill").assertExists()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_backup_nsec_row"))
+        composeRule.onNodeWithTag("settings_backup_nsec_row").assertExists()
+    }
+}

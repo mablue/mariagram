@@ -1,7 +1,10 @@
 package com.example.ui.theme
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.AssetManager
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.LocaleList
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -51,7 +54,16 @@ object LocaleHelper {
 
     fun wrapContext(baseContext: Context, appLanguage: String): Context {
         val config = createLocalizedConfiguration(baseContext, appLanguage)
-        return baseContext.createConfigurationContext(config)
+        val localizedBase = baseContext.createConfigurationContext(config)
+        return object : ContextWrapper(baseContext) {
+            override fun getResources(): Resources = localizedBase.resources
+
+            override fun getAssets(): AssetManager = localizedBase.assets
+
+            override fun createConfigurationContext(overrideConfiguration: Configuration): Context {
+                return baseContext.createConfigurationContext(overrideConfiguration)
+            }
+        }
     }
 }
 
@@ -60,7 +72,7 @@ fun rememberLocalizedContextAndConfig(appLanguage: String): Triple<Context, Conf
     val base = LocalContext.current
     return remember(base, appLanguage) {
         val config = LocaleHelper.createLocalizedConfiguration(base, appLanguage)
-        val wrapped = base.createConfigurationContext(config)
+        val wrapped = LocaleHelper.wrapContext(base, appLanguage)
         val dir = LocaleHelper.layoutDirectionFor(appLanguage)
         Triple(wrapped, config, dir)
     }

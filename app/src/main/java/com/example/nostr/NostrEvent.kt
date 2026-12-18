@@ -48,6 +48,38 @@ data class NostrEvent(
         return withPub.copy(id = idHex, sig = Bech32.toHex(signature))
     }
 
+    fun leadingZeroBits(): Int {
+        val bytes = Bech32.fromHex(id) ?: return 0
+        var bits = 0
+        for (b in bytes) {
+            val unsigned = b.toInt() and 0xFF
+            if (unsigned == 0) {
+                bits += 8
+            } else {
+                bits += Integer.numberOfLeadingZeros(unsigned) - 24
+                break
+            }
+        }
+        return bits
+    }
+
+    fun minePow(secret: ByteArray, targetBits: Int, maxAttempts: Int = 8192): NostrEvent? {
+        if (targetBits <= 0) return sign(secret)
+        val pubBytes = NostrCrypto.derivePublicKey(secret) ?: return null
+        val pubHex = Bech32.toHex(pubBytes)
+        val baseTags = tags.filterNot { it.isNotEmpty() && it[0] == "nonce" }
+        for (nonce in 0 until maxAttempts) {
+            val candidate = copy(
+                pubkey = pubHex,
+                tags = baseTags + listOf(listOf("nonce", nonce.toString(), targetBits.toString()))
+            ).withAssignedId()
+            if (candidate.leadingZeroBits() >= targetBits) {
+                return candidate.sign(secret)
+            }
+        }
+        return sign(secret)
+    }
+
     fun verify(): Boolean {
         val pubBytes = Bech32.fromHex(pubkey) ?: return false
         val claimedId = Bech32.fromHex(id) ?: return false

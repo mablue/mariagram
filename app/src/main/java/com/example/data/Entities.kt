@@ -4,10 +4,14 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "profiles")
+@Entity(
+    tableName = "profiles",
+    indices = [Index(value = ["username"], name = "index_profiles_username")]
+)
 data class ProfileEntity(
     @PrimaryKey val pubkey: String,
     val name: String? = null,
+    val username: String? = null,
     val about: String? = null,
     val picture: String? = null,
     val nip05: String? = null,
@@ -20,7 +24,8 @@ data class ProfileEntity(
     val longitude: Double? = null,
     val tags: String = "",
     val likeCount: Int = 0,
-    val isLikedByMe: Boolean = false
+    val isLikedByMe: Boolean = false,
+    val isMariagramUser: Boolean = false
 )
 
 @Entity(tableName = "groups_")
@@ -47,7 +52,8 @@ data class GroupEntity(
     val blockedWords: String = "",
     val tags: String = "",
     val likeCount: Int = 0,
-    val isLikedByMe: Boolean = false
+    val isLikedByMe: Boolean = false,
+    val isMariagramGroup: Boolean = true
 )
 
 @Entity(
@@ -207,6 +213,26 @@ data class CommunityAuditVoteEntity(
 data class KvEntity(
     @PrimaryKey val k: String,
     val v: String
+)
+
+@Entity(
+    tableName = "mesh_capsules",
+    indices = [
+        Index(value = ["expiresAtSec"]),
+        Index(value = ["hopCount", "receivedAtSec"])
+    ]
+)
+data class MeshCapsuleEntity(
+    @PrimaryKey val eventId: String,
+    val kind: Int,
+    val recipientPubkey: String = "",
+    val eventJson: String,
+    val hopCount: Int = 0,
+    val maxHops: Int = 8,
+    val powBits: Int = 0,
+    val receivedAtSec: Long,
+    val expiresAtSec: Long,
+    val forwardedUpstream: Boolean = false
 )
 
 data class DialogSummaryRow(

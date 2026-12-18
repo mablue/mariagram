@@ -12,7 +12,13 @@ import java.io.File
  * Blossom media client with kind 24242 Nostr authorization,
  * optional AES-256-GCM end-to-end encryption for private chats, and SHA-256 verification.
  */
-class BlossomClient(private val httpClient: OkHttpClient) {
+class BlossomClient(
+    @Volatile
+    private var httpClient: OkHttpClient
+) {
+    fun updateHttpClient(client: OkHttpClient) {
+        httpClient = client
+    }
 
     data class UploadResult(
         val url: String,

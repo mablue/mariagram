@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,16 +22,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -42,17 +50,22 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.PhonelinkLock
+import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.VpnLock
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,12 +89,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
 import com.example.R
 import com.example.avatar.AvatarConfig
 import com.example.avatar.AvatarStudioDialog
@@ -92,11 +110,17 @@ import com.example.data.MessageEntity
 import com.example.data.ModerationFlagEntity
 import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
+import com.example.data.UsernameAvailability
+import com.example.mesh.BleMeshTransport
+import com.example.mesh.DiscoveredMeshPeer
+import com.example.mesh.MeshServerStats
+import com.example.mesh.ResilientTransportConfig
 import com.example.nostr.Bech32
 import com.example.nostr.RelayState
 import com.example.nostr.RelayStatus
 import com.example.ui.components.HiddenAndReportedDialog
 import com.example.ui.components.NostrAvatar
+import com.example.ui.components.NsecBackupVaultDialog
 import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.ReportRequest
 import com.example.ui.components.TagPillRow
@@ -204,7 +228,7 @@ fun ContactsTab(
                 }
                 Spacer(Modifier.width(14.dp))
                 Text(
-                    text = "Invite or Find via npub / NIP-05",
+                    text = "Invite or Find via @username, npub, or NIP-05",
                     style = MaterialTheme.typography.titleMedium,
                     color = tg.accent
                 )
@@ -230,7 +254,7 @@ fun ContactsTab(
         if (visibleContacts.isEmpty()) {
             item {
                 Text(
-                    text = "No contacts yet. Tap above to resolve an npub or NIP-05 identifier.",
+                    text = "No contacts yet. Tap above to resolve a @username, npub, or NIP-05 identifier.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = tg.textSecondary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -370,9 +394,9 @@ private fun TelegramContactRow(
                     }
                 }
                 Text(
-                    text = profile.nip05 ?: Bech32.shortNpub(profile.pubkey),
+                    text = NostrRepository.formatDisplayHandle(profile.username, profile.pubkey, profile.nip05),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = tg.textSecondary,
+                    color = if (!profile.username.isNullOrBlank()) tg.accent else tg.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -456,18 +480,58 @@ fun RelaysTab(
     onAddRelay: (String) -> Unit,
     onRemoveRelay: (String) -> Unit,
     onUpdateBlossomServer: (String) -> Unit,
-    onUpdateGroupRelay: (String) -> Unit
+    onUpdateGroupRelay: (String) -> Unit,
+    meshRelayEnabled: Boolean = true,
+    coverBridgeEnabled: Boolean = false,
+    bleMeshEnabled: Boolean = false,
+    transportConfig: ResilientTransportConfig = ResilientTransportConfig(),
+    meshServerStats: MeshServerStats = MeshServerStats(),
+    discoveredMeshPeers: List<DiscoveredMeshPeer> = emptyList(),
+    bleMeshStatus: String = "Off",
+    bleSyncCount: Int = 0,
+    meshCapsuleCount: Int = 0,
+    pendingUpstreamCapsuleCount: Int = 0,
+    onToggleMeshRelay: (Boolean) -> Unit = {},
+    onToggleCoverBridge: (Boolean) -> Unit = {},
+    onToggleBleMesh: (Boolean) -> Unit = {},
+    onRefreshBlePermissions: () -> Unit = {},
+    onSaveTransportConfig: (ResilientTransportConfig) -> Unit = {},
+    onAddManualMeshPeer: (String) -> Unit = {},
+    onSyncMeshNow: () -> Unit = {}
 ) {
     val tg = LocalTelegramColors.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var newRelay by remember { mutableStateOf("") }
     var blossomInput by remember(blossomServer) { mutableStateOf(blossomServer) }
     var groupRelayInput by remember(groupRelay) { mutableStateOf(groupRelay) }
+    var manualPeerInput by remember { mutableStateOf("") }
+
+    var dohDraft by remember(transportConfig) { mutableStateOf(transportConfig.dohEnabled) }
+    var paddingDraft by remember(transportConfig) { mutableStateOf(transportConfig.coverPaddingEnabled) }
+    var proxyEnabledDraft by remember(transportConfig) { mutableStateOf(transportConfig.proxyEnabled) }
+    var proxyTypeDraft by remember(transportConfig) { mutableStateOf(transportConfig.proxyType) }
+    var proxyHostDraft by remember(transportConfig) { mutableStateOf(transportConfig.proxyHost) }
+    var proxyPortDraft by remember(transportConfig) { mutableStateOf(transportConfig.proxyPort.toString()) }
+
+    val blePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        if (results.values.all { it }) {
+            onToggleBleMesh(true)
+            onRefreshBlePermissions()
+        } else {
+            onToggleBleMesh(false)
+        }
+    }
+
     val statusMap = remember(relayStatuses) { relayStatuses.associateBy { it.url } }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(tg.groupedBg),
+            .background(tg.groupedBg)
+            .testTag("relays_tab_list"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -608,6 +672,373 @@ fun RelaysTab(
                 }
             }
         }
+
+        item {
+            Text(
+                text = "PEER MICRO-RELAY & OFFLINE SYNC",
+                style = MaterialTheme.typography.labelMedium,
+                color = tg.accent,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                color = tg.cardBg,
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TelegramSettingsIcon(Icons.Filled.Router, Color(0xFF00897B))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Local Micro-Relay", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                            Text(
+                                text = "Store & carry encrypted NIP-59 capsules on LAN & hotspot without inspecting payloads",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tg.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = meshRelayEnabled,
+                            onCheckedChange = onToggleMeshRelay
+                        )
+                    }
+
+                    val primaryLocalUrl = meshServerStats.localUrls.firstOrNull()
+                    if (meshRelayEnabled) {
+                        Surface(
+                            color = tg.composerFieldBg,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.7.dp, tg.divider)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (meshServerStats.running && primaryLocalUrl != null) {
+                                            primaryLocalUrl
+                                        } else {
+                                            "Micro-Relay port ${meshServerStats.port.takeIf { it > 0 } ?: 18080}"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
+                                        color = tg.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "$meshCapsuleCount blind capsules • $pendingUpstreamCapsuleCount pending upstream • ${meshServerStats.relayedEvents} relayed",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tg.textSecondary
+                                    )
+                                }
+                                if (primaryLocalUrl != null) {
+                                    IconButton(onClick = { clipboard.setText(AnnotatedString(primaryLocalUrl)) }) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy micro-relay URL", tint = tg.accent)
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = onSyncMeshNow,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("mesh_sync_now_button")
+                            ) {
+                                Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Sync Now")
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = tg.divider)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TelegramSettingsIcon(Icons.Filled.Hub, Color(0xFF5C6BC0))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Upstream Cover Bridge", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                            Text(
+                                text = "When connected to upstream relays, blindly forward peer capsules to keep connectivity alive",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tg.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = coverBridgeEnabled,
+                            onCheckedChange = onToggleCoverBridge
+                        )
+                    }
+
+                    HorizontalDivider(color = tg.divider)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TelegramSettingsIcon(Icons.Filled.Bluetooth, Color(0xFF1E88E5))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Bluetooth Peer Sync", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                            Text(
+                                text = "Proximity BLE capsule exchange ($bleMeshStatus • $bleSyncCount synced)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tg.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = bleMeshEnabled,
+                            onCheckedChange = { wantEnable ->
+                                if (!wantEnable) {
+                                    onToggleBleMesh(false)
+                                } else {
+                                    val perms = BleMeshTransport.requiredPermissions()
+                                    val granted = perms.all { p ->
+                                        ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
+                                    }
+                                    if (granted) {
+                                        onToggleBleMesh(true)
+                                        onRefreshBlePermissions()
+                                    } else {
+                                        blePermissionLauncher.launch(perms)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "NEARBY PEER BRIDGES (${discoveredMeshPeers.size})",
+                style = MaterialTheme.typography.labelMedium,
+                color = tg.accent,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                color = tg.cardBg,
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = manualPeerInput,
+                            onValueChange = { manualPeerInput = it },
+                            placeholder = { Text("ws://192.168.43.1:18080") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("mesh_add_peer_input")
+                        )
+                        Button(
+                            onClick = {
+                                onAddManualMeshPeer(manualPeerInput)
+                                manualPeerInput = ""
+                            },
+                            enabled = manualPeerInput.isNotBlank(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Add local peer bridge")
+                        }
+                    }
+
+                    if (discoveredMeshPeers.isEmpty()) {
+                        Text(
+                            text = "No dynamic peers discovered yet on this Wi-Fi or hotspot. Devices running Local Micro-Relay announce automatically via mDNS/UDP or can be added above.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tg.textSecondary
+                        )
+                    } else {
+                        discoveredMeshPeers.forEachIndexed { idx, peer ->
+                            if (idx > 0) HorizontalDivider(color = tg.divider)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(if (peer.isBridge) TgOnlineGreen else TgBlue)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = peer.wsUrl,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
+                                        color = tg.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(peer.transport)
+                                            if (peer.isBridge) append(" • Cover Bridge")
+                                            if (peer.capsuleCount > 0) append(" • ${peer.capsuleCount} relayed")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tg.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "RESILIENT TRANSPORT",
+                style = MaterialTheme.typography.labelMedium,
+                color = tg.accent,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                color = tg.cardBg,
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TelegramSettingsIcon(Icons.Filled.Dns, Color(0xFF8E24AA))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("DNS-over-HTTPS Fallback", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                            Text(
+                                text = "Detect invalid local DNS sinkholes and resolve public relays via DoH",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tg.textSecondary
+                            )
+                        }
+                        Switch(checked = dohDraft, onCheckedChange = { dohDraft = it })
+                    }
+
+                    HorizontalDivider(color = tg.divider)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TelegramSettingsIcon(Icons.Filled.Shield, Color(0xFF00897B))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Uniform Envelope Padding", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                            Text(
+                                text = "Pad blind gift-wrapped packets to fixed bucket sizes with anti-flood PoW",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tg.textSecondary
+                            )
+                        }
+                        Switch(checked = paddingDraft, onCheckedChange = { paddingDraft = it })
+                    }
+
+                    HorizontalDivider(color = tg.divider)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TelegramSettingsIcon(Icons.Filled.VpnLock, Color(0xFFF59E0B))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("SOCKS5 / HTTP Proxy Tunnel", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                            Text(
+                                text = "Route public relays through Orbot or a local tunnel while keeping LAN peers direct",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tg.textSecondary
+                            )
+                        }
+                        Switch(checked = proxyEnabledDraft, onCheckedChange = { proxyEnabledDraft = it })
+                    }
+
+                    if (proxyEnabledDraft) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("SOCKS", "HTTP").forEach { kind ->
+                                FilterChip(
+                                    selected = proxyTypeDraft.equals(kind, ignoreCase = true),
+                                    onClick = { proxyTypeDraft = kind },
+                                    label = { Text(kind) }
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = proxyHostDraft,
+                                onValueChange = { proxyHostDraft = it },
+                                label = { Text("Proxy Host") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1.6f)
+                            )
+                            OutlinedTextField(
+                                value = proxyPortDraft,
+                                onValueChange = { proxyPortDraft = it.filter { ch -> ch.isDigit() }.take(5) },
+                                label = { Text("Port") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            val parsedPort = proxyPortDraft.toIntOrNull()?.coerceIn(1, 65535) ?: 9050
+                            onSaveTransportConfig(
+                                ResilientTransportConfig(
+                                    dohEnabled = dohDraft,
+                                    proxyEnabled = proxyEnabledDraft,
+                                    proxyType = proxyTypeDraft,
+                                    proxyHost = proxyHostDraft.trim().ifBlank { "127.0.0.1" },
+                                    proxyPort = parsedPort,
+                                    coverPaddingEnabled = paddingDraft
+                                )
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("transport_save_button")
+                    ) {
+                        Text("Apply Transport Settings")
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -625,6 +1056,12 @@ fun SettingsTab(
     quarantinedMessages: List<MessageEntity> = emptyList(),
     collectiveSnapshot: CollectiveSnapshot = CollectiveSnapshot(),
     allProfiles: Map<String, ProfileEntity> = emptyMap(),
+    nsecBackedUp: Boolean = true,
+    usernameAvailability: UsernameAvailability = UsernameAvailability.Idle,
+    onCheckUsername: (String) -> Unit = {},
+    onClearUsernameCheck: () -> Unit = {},
+    onMarkNsecBackedUp: () -> Unit = {},
+    onCopyUsername: (String) -> Unit = {},
     onToggleTheme: () -> Unit,
     onToggleHideReportedContent: (Boolean) -> Unit,
     onToggleDmSpamShield: (Boolean) -> Unit,
@@ -639,7 +1076,7 @@ fun SettingsTab(
     onCopyNpub: () -> Unit,
     onExportNsec: () -> String?,
     onCopyNsec: (String) -> Unit,
-    onUpdateProfile: (String, String, String) -> Unit,
+    onUpdateProfile: (String, String, String, String?) -> Unit,
     onUpdateAvatar: (AvatarConfig) -> Unit,
     onCreateBot: (String, String, String, String, String, List<Pair<String, String>>) -> Unit,
     onEditBot: (String, String, String, String, String, String, List<Pair<String, String>>) -> Unit = { _, _, _, _, _, _, _ -> },
@@ -673,95 +1110,239 @@ fun SettingsTab(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(tg.groupedBg),
+            .background(tg.groupedBg)
+            .testTag("settings_list"),
         contentPadding = PaddingValues(bottom = 112.dp)
     ) {
-        // Telegram 2025/2026 Centered Profile Banner with Full-Body Funny Avatar
+        if (!nsecBackedUp) {
+            item(key = "unbacked_nsec_warning") {
+                Surface(
+                    onClick = { revealedNsec = onExportNsec() },
+                    color = TgRoseError.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, TgRoseError.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("settings_unbacked_nsec_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(TgRoseError),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.WarningAmber,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.nsec_settings_banner_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TgRoseError
+                            )
+                            Text(
+                                text = stringResource(R.string.nsec_settings_banner_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tg.textPrimary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = null,
+                            tint = TgRoseError
+                        )
+                    }
+                }
+            }
+        }
+
+        // Elevated Profile Hero Card with Ambient Gradient, @username Pill, Full-Body Avatar & npub Fallback
         item {
             Surface(
                 color = tg.windowBg,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
                     Box(
                         modifier = Modifier
-                            .size(width = 128.dp, height = 148.dp)
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(Brush.verticalGradient(listOf(TgBlueDeep, TgBlue)))
-                            .clickable { showAvatarStudio = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        FunnyAvatarCanvas(
-                            config = currentAvatar,
-                            headOnly = false,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = { showAvatarStudio = true },
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Icon(Icons.Filled.Style, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Customize Full-Body Avatar")
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = selfProfile?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(selfPubkey),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = tg.textPrimary
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = selfProfile?.about?.takeIf { it.isNotBlank() } ?: "Nostr End-to-End Encrypted Identity",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tg.textSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val selfTags = remember(selfProfile?.tags) {
-                        NostrRepository.parseTagsInput(selfProfile?.tags.orEmpty())
-                    }
-                    if (selfTags.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        TagPillRow(tags = selfTags)
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Surface(
-                        color = tg.composerFieldBg,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = npub,
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
-                                color = tg.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        tg.accent.copy(alpha = 0.16f),
+                                        Color.Transparent
+                                    )
+                                )
                             )
-                            IconButton(onClick = onCopyNpub) {
-                                Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.copy_npub), tint = tg.accent)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Surface(
+                            onClick = { showAvatarStudio = true },
+                            shape = RoundedCornerShape(28.dp),
+                            border = BorderStroke(2.dp, Color.White.copy(alpha = 0.28f)),
+                            shadowElevation = 6.dp,
+                            color = Color.Transparent,
+                            modifier = Modifier.size(width = 128.dp, height = 148.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Brush.verticalGradient(listOf(TgBlueDeep, TgBlue))),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                FunnyAvatarCanvas(
+                                    config = currentAvatar,
+                                    headOnly = false,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             }
-                            IconButton(onClick = {
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, npub)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { showAvatarStudio = true },
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Icon(Icons.Filled.Style, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Customize Full-Body Avatar")
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = selfProfile?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(selfPubkey),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tg.textPrimary
+                        )
+                        Spacer(Modifier.height(6.dp))
+
+                        val handle = selfProfile?.username?.takeIf { it.isNotBlank() }
+                        if (handle != null) {
+                            Surface(
+                                onClick = { onCopyUsername(handle) },
+                                color = TgBlue.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, TgBlue.copy(alpha = 0.35f)),
+                                modifier = Modifier.testTag("settings_username_pill")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "@$handle",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = tg.accent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = "Copy @username",
+                                        tint = tg.accent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                 }
-                                context.startActivity(Intent.createChooser(intent, "Share Nostr npub"))
-                            }) {
-                                Icon(Icons.Filled.Share, contentDescription = "Share npub", tint = tg.accent)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    onClearUsernameCheck()
+                                    showEditProfile = true
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.testTag("settings_claim_username_button")
+                            ) {
+                                Icon(Icons.Filled.AlternateEmail, contentDescription = null, modifier = Modifier.size(16.dp), tint = tg.accent)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Claim unique @username", color = tg.accent)
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = selfProfile?.about?.takeIf { it.isNotBlank() } ?: "Nostr End-to-End Encrypted Identity",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = tg.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val selfTags = remember(selfProfile?.tags) {
+                            NostrRepository.parseTagsInput(selfProfile?.tags.orEmpty())
+                        }
+                        if (selfTags.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            TagPillRow(tags = selfTags)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Surface(
+                            color = tg.composerFieldBg,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(0.7.dp, tg.divider)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 4.dp)
+                            ) {
+                                Text(
+                                    text = "PUBLIC ID (npub • always works)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tg.textSecondary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = npub,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                                        color = tg.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = onCopyNpub) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.copy_npub), tint = tg.accent)
+                                    }
+                                    IconButton(onClick = {
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, npub)
+                                        }
+                                        var c: android.content.Context? = context
+                                        while (c is android.content.ContextWrapper && c !is android.app.Activity) {
+                                            c = c.baseContext
+                                        }
+                                        val activity = c as? android.app.Activity
+                                        val chooser = Intent.createChooser(intent, "Share Nostr npub").apply {
+                                            if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        runCatching {
+                                            (activity ?: context).startActivity(chooser)
+                                        }
+                                    }) {
+                                        Icon(Icons.Filled.Share, contentDescription = "Share npub", tint = tg.accent)
+                                    }
+                                }
                             }
                         }
                     }
@@ -783,9 +1364,16 @@ fun SettingsTab(
                     TelegramSettingsRow(
                         icon = Icons.Filled.Edit,
                         iconBg = Color(0xFF3390EC),
-                        title = "Edit Profile",
-                        subtitle = "Display name & Nostr kind-0 bio",
-                        onClick = { showEditProfile = true }
+                        title = "Edit Profile & @username",
+                        subtitle = if (selfProfile?.username.isNullOrBlank()) {
+                            "Set display name, @username & bio"
+                        } else {
+                            "@${selfProfile.username} • Display name & bio"
+                        },
+                        onClick = {
+                            onClearUsernameCheck()
+                            showEditProfile = true
+                        }
                     )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
@@ -798,9 +1386,14 @@ fun SettingsTab(
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
                         icon = Icons.Filled.Key,
-                        iconBg = Color(0xFF8E44AD),
+                        iconBg = if (nsecBackedUp) Color(0xFF00897B) else TgRoseError,
                         title = stringResource(R.string.export_nsec),
-                        subtitle = "Backup your private Nostr key",
+                        subtitle = if (nsecBackedUp) {
+                            "Backed up ✓ • Copy, Save File, or Share"
+                        } else {
+                            "NOT BACKED UP • Tap to save your nsec now"
+                        },
+                        modifier = Modifier.testTag("settings_backup_nsec_row"),
                         onClick = { revealedNsec = onExportNsec() }
                     )
                 }
@@ -1051,11 +1644,22 @@ fun SettingsTab(
 
     if (showEditProfile) {
         var name by remember { mutableStateOf(selfProfile?.name.orEmpty()) }
+        var usernameInput by remember { mutableStateOf(selfProfile?.username.orEmpty()) }
         var about by remember { mutableStateOf(selfProfile?.about.orEmpty()) }
         var tags by remember { mutableStateOf(selfProfile?.tags.orEmpty()) }
+        val normalizedInput = NostrRepository.normalizeUsername(usernameInput)
+        val currentHandle = NostrRepository.normalizeUsername(selfProfile?.username)
+        val isUnchangedHandle = normalizedInput.isNotEmpty() && normalizedInput == currentHandle
+        val canSave = normalizedInput.isEmpty() ||
+            isUnchangedHandle ||
+            (NostrRepository.isValidUsername(normalizedInput) && usernameAvailability !is UsernameAvailability.Taken && usernameAvailability !is UsernameAvailability.Invalid)
+
         AlertDialog(
-            onDismissRequest = { showEditProfile = false },
-            title = { Text("Edit Profile") },
+            onDismissRequest = {
+                onClearUsernameCheck()
+                showEditProfile = false
+            },
+            title = { Text("Edit Profile & @username") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -1065,6 +1669,44 @@ fun SettingsTab(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = usernameInput,
+                        onValueChange = { raw ->
+                            val clean = NostrRepository.normalizeUsername(raw).take(24)
+                            usernameInput = clean
+                            if (clean == currentHandle && clean.isNotEmpty()) {
+                                onClearUsernameCheck()
+                            } else {
+                                onCheckUsername(clean)
+                            }
+                        },
+                        label = { Text(stringResource(R.string.username_label)) },
+                        placeholder = { Text(stringResource(R.string.username_hint)) },
+                        prefix = { Text("@", color = tg.accent, fontWeight = FontWeight.Bold) },
+                        singleLine = true,
+                        trailingIcon = {
+                            if (isUnchangedHandle || usernameAvailability is UsernameAvailability.Available) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = "Available", tint = TgOnlineGreen)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_profile_username_input")
+                    )
+                    if (normalizedInput.isNotEmpty() && !isUnchangedHandle) {
+                        val (statusText, statusColor) = when (usernameAvailability) {
+                            UsernameAvailability.Checking -> "Checking relay availability…" to tg.textSecondary
+                            is UsernameAvailability.Available -> "@${usernameAvailability.handle} is available" to TgOnlineGreen
+                            is UsernameAvailability.Taken -> "@${usernameAvailability.handle} is already taken" to TgRoseError
+                            is UsernameAvailability.Invalid -> usernameAvailability.message to TgRoseError
+                            UsernameAvailability.Idle -> "Unique handle checked across Nostr relays" to tg.textSecondary
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusColor
+                        )
+                    }
                     OutlinedTextField(
                         value = about,
                         onValueChange = { about = it },
@@ -1083,15 +1725,25 @@ fun SettingsTab(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    onUpdateProfile(name, about, tags)
-                    showEditProfile = false
-                }) {
-                    Text("Save")
+                Button(
+                    enabled = canSave,
+                    onClick = {
+                        onUpdateProfile(name, about, tags, normalizedInput)
+                        onClearUsernameCheck()
+                        showEditProfile = false
+                    },
+                    modifier = Modifier.testTag("edit_profile_save_button")
+                ) {
+                    Text(stringResource(R.string.action_save))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showEditProfile = false }) { Text("Cancel") }
+                TextButton(onClick = {
+                    onClearUsernameCheck()
+                    showEditProfile = false
+                }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }
@@ -1123,36 +1775,15 @@ fun SettingsTab(
     }
 
     revealedNsec?.let { nsec ->
-        AlertDialog(
-            onDismissRequest = { revealedNsec = null },
-            title = { Text("Secret Key (nsec)") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Keep this secret key private. Anyone with it controls your Nostr identity.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp)) {
-                        Text(
-                            text = nsec,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onCopyNsec(nsec)
-                    revealedNsec = null
-                }) {
-                    Text("Copy")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { revealedNsec = null }) { Text("Close") }
-            }
+        NsecBackupVaultDialog(
+            nsec = nsec,
+            npub = npub,
+            username = selfProfile?.username,
+            displayName = selfProfile?.name,
+            isOnboarding = false,
+            initiallyBackedUp = nsecBackedUp,
+            onBackupCompleted = onMarkNsecBackedUp,
+            onDismiss = { revealedNsec = null }
         )
     }
 
@@ -1329,11 +1960,12 @@ private fun TelegramSettingsRow(
     iconBg: Color,
     title: String,
     subtitle: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val tg = LocalTelegramColors.current
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,12 +28,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -54,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -62,15 +68,21 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.NostrRepository
+import com.example.data.UsernameAvailability
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalTelegramColors
+import com.example.ui.theme.TgAmberConnecting
 import com.example.ui.theme.TgBlue
 import com.example.ui.theme.TgBlueDeep
+import com.example.ui.theme.TgOnlineGreen
+import com.example.ui.theme.TgRoseError
 
 private data class IntroSlide(
     val title: String,
@@ -84,43 +96,58 @@ fun LoginScreen(
     busy: Boolean,
     error: String?,
     darkTheme: Boolean,
+    usernameAvailability: UsernameAvailability = UsernameAvailability.Idle,
+    onCheckUsername: (String) -> Unit = {},
     onToggleTheme: () -> Unit,
-    onLogin: (secret: String, displayName: String) -> Unit
+    onLogin: (secret: String, displayName: String, username: String) -> Unit
 ) {
     val tg = LocalTelegramColors.current
     var authMode by remember { mutableIntStateOf(0) } // 0 = New Identity, 1 = Sign In with nsec
     var secret by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
     var showSecret by remember { mutableStateOf(false) }
 
     val slides = remember {
         listOf(
             IntroSlide(
                 title = "Mariagram",
-                subtitle = "The speed and clean UI of Telegram, powered by decentralized Nostr relays.",
+                subtitle = "Ultra-clean encrypted messaging with unique @usernames, Stories, Maps & zero central servers.",
                 icon = Icons.AutoMirrored.Filled.Send,
-                gradient = listOf(TgBlueDeep, TgBlue)
+                gradient = listOf(Color(0xFF0EA5E9), TgBlueDeep, Color(0xFF4F46E5))
             ),
             IntroSlide(
-                title = "Private & Encrypted",
-                subtitle = "NIP-17 & NIP-59 gift-wrapped DMs keep messages and metadata sealed with NIP-44.",
+                title = "Private & Uncensorable",
+                subtitle = "NIP-17 & NIP-59 gift-wrapped DMs seal both messages and metadata with NIP-44.",
                 icon = Icons.Filled.Lock,
-                gradient = listOf(Color(0xFF43A047), Color(0xFF00897B))
+                gradient = listOf(Color(0xFF10B981), Color(0xFF0D9488), Color(0xFF0F766E))
             ),
             IntroSlide(
-                title = "NIP-29 Groups & Blossom",
-                subtitle = "Join relay-hosted communities and share AES-GCM encrypted media seamlessly.",
+                title = "Groups, Channels & Mini-Apps",
+                subtitle = "Relay communities, interactive arcade bots, World Map rooms & encrypted Blossom media.",
                 icon = Icons.Filled.Groups,
-                gradient = listOf(Color(0xFF7C4DFF), Color(0xFF3949AB))
+                gradient = listOf(Color(0xFF8B5CF6), Color(0xFF6366F1), Color(0xFF3B82F6))
             )
         )
     }
     val pagerState = rememberPagerState(pageCount = { slides.size })
 
+    val bgBrush = remember(darkTheme) {
+        if (darkTheme) {
+            Brush.verticalGradient(
+                listOf(Color(0xFF0B131E), Color(0xFF111D2B), Color(0xFF0E1621))
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(Color(0xFFEAF4FF), Color(0xFFF6FAFF), Color(0xFFFFFFFF))
+            )
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(tg.windowBg)
+            .background(bgBrush)
             .systemBarsPadding()
             .imePadding()
     ) {
@@ -129,6 +156,7 @@ fun LoginScreen(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(8.dp)
+                .testTag("login_theme_toggle")
         ) {
             Icon(
                 imageVector = if (darkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
@@ -143,7 +171,7 @@ fun LoginScreen(
                 .fillMaxSize()
                 .align(Alignment.Center)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -161,25 +189,27 @@ fun LoginScreen(
                     Box(
                         modifier = Modifier
                             .size(96.dp)
+                            .shadow(16.dp, CircleShape, ambientColor = slide.gradient.first(), spotColor = slide.gradient.last())
                             .clip(CircleShape)
-                            .background(Brush.verticalGradient(slide.gradient)),
+                            .background(Brush.linearGradient(slide.gradient)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = slide.icon,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(46.dp)
+                            modifier = Modifier.size(44.dp)
                         )
                     }
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(16.dp))
                     Text(
                         text = slide.title,
                         style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
                         color = tg.textPrimary,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = slide.subtitle,
                         style = MaterialTheme.typography.bodyMedium,
@@ -197,150 +227,258 @@ fun LoginScreen(
                     Box(
                         modifier = Modifier
                             .height(6.dp)
-                            .width(if (selected) 18.dp else 6.dp)
+                            .width(if (selected) 22.dp else 6.dp)
                             .clip(CircleShape)
-                            .background(if (selected) tg.accent else tg.textSecondary.copy(alpha = 0.35f))
+                            .background(if (selected) tg.accent else tg.textSecondary.copy(alpha = 0.32f))
                     )
                 }
-            }
-
-            Spacer(Modifier.height(26.dp))
-
-            // Mode switcher pill
-            Surface(
-                color = tg.composerFieldBg,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(modifier = Modifier.padding(4.dp)) {
-                    listOf("Create Identity", "Import nsec").forEachIndexed { index, label ->
-                        val active = authMode == index
-                        Surface(
-                            color = if (active) tg.windowBg else Color.Transparent,
-                            shape = RoundedCornerShape(10.dp),
-                            shadowElevation = if (active) 1.dp else 0.dp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { authMode = index }
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (active) tg.textPrimary else tg.textSecondary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 10.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-
-            val fieldColors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = tg.accent,
-                unfocusedBorderColor = tg.divider,
-                focusedContainerColor = tg.composerFieldBg.copy(alpha = 0.5f),
-                unfocusedContainerColor = tg.composerFieldBg.copy(alpha = 0.35f)
-            )
-
-            AnimatedVisibility(visible = authMode == 1) {
-                Column {
-                    OutlinedTextField(
-                        value = secret,
-                        onValueChange = { secret = it },
-                        label = { Text(stringResource(R.string.login_secret_label)) },
-                        placeholder = { Text(stringResource(R.string.login_secret_hint)) },
-                        leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null, tint = tg.accent) },
-                        trailingIcon = {
-                            IconButton(onClick = { showSecret = !showSecret }) {
-                                Icon(
-                                    imageVector = if (showSecret) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = if (showSecret) "Hide secret key" else "Show secret key"
-                                )
-                            }
-                        },
-                        visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMonoFamily),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = fieldColors,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("login_secret_input")
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
-            }
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = {
-                    Text(
-                        if (authMode == 0) stringResource(R.string.login_name_label)
-                        else "Display name (optional)"
-                    )
-                },
-                placeholder = { Text(stringResource(R.string.login_name_hint)) },
-                leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null, tint = tg.accent) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = fieldColors,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Words,
-                    imeAction = ImeAction.Done
-                ),
-                keyboardActions = KeyboardActions(
-                    onDone = { onLogin(if (authMode == 0) "" else secret, name) }
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("login_name_input")
-            )
-
-            AnimatedVisibility(visible = error != null) {
-                Text(
-                    text = error.orEmpty(),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp)
-                        .testTag("login_error_text")
-                )
             }
 
             Spacer(Modifier.height(22.dp))
 
-            Button(
-                onClick = { onLogin(if (authMode == 0) "" else secret, name) },
-                enabled = !busy,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = TgBlue,
-                    contentColor = Color.White
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("login_continue_button")
+            Surface(
+                color = tg.cardBg.copy(alpha = if (darkTheme) 0.92f else 0.96f),
+                shape = RoundedCornerShape(24.dp),
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, tg.divider.copy(alpha = 0.8f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                if (busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.dp,
-                        color = Color.White
+                Column(modifier = Modifier.padding(18.dp)) {
+                    // Mode switcher pill
+                    Surface(
+                        color = tg.composerFieldBg,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(modifier = Modifier.padding(4.dp)) {
+                            listOf("Create Identity", "Import nsec").forEachIndexed { index, label ->
+                                val active = authMode == index
+                                Surface(
+                                    color = if (active) tg.windowBg else Color.Transparent,
+                                    shape = RoundedCornerShape(11.dp),
+                                    shadowElevation = if (active) 2.dp else 0.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .clickable { authMode = index }
+                                        .testTag("login_mode_$index")
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (active) tg.accent else tg.textSecondary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    val fieldColors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = tg.accent,
+                        unfocusedBorderColor = tg.divider,
+                        focusedContainerColor = tg.composerFieldBg.copy(alpha = 0.45f),
+                        unfocusedContainerColor = tg.composerFieldBg.copy(alpha = 0.30f)
                     )
-                } else {
-                    Text(
-                        text = stringResource(R.string.login_continue),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
+
+                    AnimatedVisibility(visible = authMode == 1) {
+                        Column {
+                            OutlinedTextField(
+                                value = secret,
+                                onValueChange = { secret = it },
+                                label = { Text(stringResource(R.string.login_secret_label)) },
+                                placeholder = { Text(stringResource(R.string.login_secret_hint)) },
+                                leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null, tint = tg.accent) },
+                                trailingIcon = {
+                                    IconButton(onClick = { showSecret = !showSecret }) {
+                                        Icon(
+                                            imageVector = if (showSecret) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                            contentDescription = if (showSecret) "Hide secret key" else "Show secret key"
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMonoFamily),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("login_secret_input")
+                            )
+                            Spacer(Modifier.height(12.dp))
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = {
+                            Text(
+                                if (authMode == 0) stringResource(R.string.login_name_label)
+                                else "Display name (optional)"
+                            )
+                        },
+                        placeholder = { Text(stringResource(R.string.login_name_hint)) },
+                        leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null, tint = tg.accent) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Words,
+                            imeAction = if (authMode == 0) ImeAction.Next else ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { onLogin(if (authMode == 0) "" else secret, name, if (authMode == 0) username else "") }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("login_name_input")
                     )
+
+                    AnimatedVisibility(visible = authMode == 0) {
+                        Column {
+                            Spacer(Modifier.height(12.dp))
+                            OutlinedTextField(
+                                value = username,
+                                onValueChange = { raw ->
+                                    val filtered = raw.removePrefix("@").lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == '_' }.take(24)
+                                    username = filtered
+                                    onCheckUsername(filtered)
+                                },
+                                label = { Text(stringResource(R.string.username_label)) },
+                                placeholder = { Text(stringResource(R.string.username_hint)) },
+                                prefix = { Text("@", color = tg.accent, fontWeight = FontWeight.Bold) },
+                                leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null, tint = tg.accent) },
+                                trailingIcon = {
+                                    when (usernameAvailability) {
+                                        is UsernameAvailability.Checking -> CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        is UsernameAvailability.Available -> Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = "Available",
+                                            tint = TgOnlineGreen
+                                        )
+                                        is UsernameAvailability.Taken, is UsernameAvailability.Invalid -> Icon(
+                                            imageVector = Icons.Filled.ErrorOutline,
+                                            contentDescription = "Unavailable",
+                                            tint = TgRoseError
+                                        )
+                                        else -> Unit
+                                    }
+                                },
+                                supportingText = {
+                                    val (txt, color) = when {
+                                        username.isEmpty() -> "Skip to use your npub public key instead — you can claim an @id anytime." to tg.textSecondary
+                                        usernameAvailability is UsernameAvailability.Checking -> "Checking uniqueness on Nostr relays…" to tg.accent
+                                        usernameAvailability is UsernameAvailability.Available -> "@${usernameAvailability.handle} is available!" to TgOnlineGreen
+                                        usernameAvailability is UsernameAvailability.Taken -> "@${usernameAvailability.handle} is already taken. Try another." to TgRoseError
+                                        usernameAvailability is UsernameAvailability.Invalid -> usernameAvailability.message to TgRoseError
+                                        NostrRepository.isValidUsername(username) -> "Share @$username instead of npub" to TgOnlineGreen
+                                        else -> "4–24 characters: a-z, 0-9, _" to tg.textSecondary
+                                    }
+                                    Text(text = txt, color = color, style = MaterialTheme.typography.labelSmall)
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Ascii,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { onLogin("", name, username) }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("login_username_input")
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = error != null) {
+                        Surface(
+                            color = TgRoseError.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp)
+                        ) {
+                            Text(
+                                text = error.orEmpty(),
+                                color = TgRoseError,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .testTag("login_error_text")
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(18.dp))
+
+                    Button(
+                        onClick = { onLogin(if (authMode == 0) "" else secret, name, if (authMode == 0) username else "") },
+                        enabled = !busy && (authMode == 1 || username.isEmpty() || usernameAvailability !is UsernameAvailability.Taken),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = TgBlue,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("login_continue_button")
+                    ) {
+                        if (busy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(R.string.login_continue),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    if (authMode == 0) {
+                        Spacer(Modifier.height(12.dp))
+                        Surface(
+                            color = TgAmberConnecting.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, TgAmberConnecting.copy(alpha = 0.32f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Shield,
+                                    contentDescription = null,
+                                    tint = TgAmberConnecting,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Next step: You'll back up your secret nsec key via Copy, File, or Share so you never lose your account.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tg.textPrimary
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

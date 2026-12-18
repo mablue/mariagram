@@ -96,4 +96,18 @@
     <string name="action_cancel">انصراف</string>
     <string name="action_save">ذخیره</string>
     <string name="action_close">بستن</string>
+
+    <!-- Unique Username & Secret Key Backup Vault -->
+    <string name="username_label">آیدی یکتا @username (اختیاری)</string>
+    <string name="username_hint">مثلاً ali_nostr (یا خالی بگذارید و از npub استفاده کنید)</string>
+    <string name="nsec_vault_title">هشدار جدی: پشتیبان‌گیری از کلید خصوصی</string>
+    <string name="nsec_vault_warning">ماریاگرام هیچ سرور مرکزی یا بازیابی رمز ندارد. اگر بدون ذخیره کلید nsec زیر گوشی خود را گم کنید یا برنامه را حذف کنید، حساب شما برای همیشه از دست می‌رود و قابل بازگشت نیست. کلید nsec را هرگز برای کسی نفرستید.</string>
+    <string name="nsec_vault_copy">کپی کلید</string>
+    <string name="nsec_vault_save_file">ذخیره فایل</string>
+    <string name="nsec_vault_share">اشتراک‌گذاری</string>
+    <string name="nsec_vault_ack_checkbox">می‌پذیرم که بدون کلید nsec حسابم برای همیشه غیرقابل بازیابی خواهد شد.</string>
+    <string name="nsec_vault_continue_verified">پشتیبان ذخیره شد — ورود به ماریاگرام</string>
+    <string name="nsec_vault_continue_ack">ادامه بدون بکاپ (پرخطر)</string>
+    <string name="nsec_settings_banner_title">کلید خصوصی هنوز پشتیبان‌گیری نشده است</string>
+    <string name="nsec_settings_banner_subtitle">برای کپی، ذخیره در فایل یا اشتراک‌گذاری کلید nsec قبل از از دست رفتن حساب بزنید.</string>
 </resources>

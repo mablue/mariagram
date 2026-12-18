@@ -20,6 +20,12 @@ interface ProfileDao {
     @Query("SELECT * FROM profiles WHERE pubkey = :pubkey LIMIT 1")
     suspend fun getByPubkey(pubkey: String): ProfileEntity?
 
+    @Query("SELECT * FROM profiles WHERE LOWER(username) = LOWER(:handle) LIMIT 1")
+    suspend fun findByUsername(handle: String): ProfileEntity?
+
+    @Query("SELECT * FROM profiles WHERE LOWER(username) = LOWER(:handle) AND pubkey != :excludePubkey ORDER BY updatedAt ASC LIMIT 1")
+    suspend fun findConflictingUsername(handle: String, excludePubkey: String): ProfileEntity?
+
     @Query("SELECT pubkey FROM profiles")
     suspend fun getAllPubkeys(): List<String>
 
@@ -46,6 +52,12 @@ interface ProfileDao {
 
     @Query("UPDATE profiles SET likeCount = :likeCount, isLikedByMe = :isLikedByMe WHERE pubkey = :pubkey")
     suspend fun setLikeState(pubkey: String, likeCount: Int, isLikedByMe: Boolean)
+
+    @Query("UPDATE profiles SET isMariagramUser = :isMariagram WHERE pubkey = :pubkey")
+    suspend fun setMariagramUser(pubkey: String, isMariagram: Boolean)
+
+    @Query("DELETE FROM profiles WHERE pubkey != :selfPub AND isContact = 0 AND isMariagramUser = 0 AND ('dm:' || pubkey) NOT IN (SELECT DISTINCT dialogKey FROM messages) AND pubkey NOT IN (SELECT DISTINCT pubkey FROM group_members)")
+    suspend fun deleteNonMariagramStrangers(selfPub: String)
 
     @Query("DELETE FROM profiles")
     suspend fun deleteAll()
@@ -106,6 +118,9 @@ interface GroupDao {
 
     @Query("UPDATE groups_ SET memberCount = :count WHERE chatKey = :chatKey")
     suspend fun updateMemberCount(chatKey: String, count: Int)
+
+    @Query("DELETE FROM groups_ WHERE isJoined = 0 AND isMariagramGroup = 0")
+    suspend fun deleteUnjoinedNonMariagram()
 
     @Query("DELETE FROM groups_")
     suspend fun deleteAll()
@@ -177,6 +192,9 @@ interface MessageDao {
 
     @Query("UPDATE messages SET isSpamQuarantined = 0, spamReason = '', spamScore = 0, spamDetectedBy = '' WHERE eventId = :eventId")
     suspend fun restoreFromQuarantine(eventId: String)
+
+    @Query("UPDATE messages SET isSpamQuarantined = 0, spamReason = '', spamScore = 0, spamDetectedBy = '' WHERE isSpamQuarantined = 1 AND spamDetectedBy = 'COLLECTIVE'")
+    suspend fun restoreCollectiveQuarantined()
 
     @Query("UPDATE messages SET isSpamQuarantined = 1, spamReason = :reason, spamScore = :score, spamDetectedBy = :detectedBy, unread = 0 WHERE eventId = :eventId")
     suspend fun moveToQuarantine(eventId: String, reason: String, score: Int, detectedBy: String)
@@ -307,6 +325,9 @@ interface ModerationDao {
     @Query("DELETE FROM moderation_flags WHERE targetKey = :targetKey")
     suspend fun deleteByKey(targetKey: String)
 
+    @Query("DELETE FROM moderation_flags WHERE targetType = 'SPAM_AUTO'")
+    suspend fun deleteAutoSpamFlags()
+
     @Query("DELETE FROM moderation_flags")
     suspend fun deleteAll()
 }
@@ -322,6 +343,9 @@ interface NetworkReportDao {
     @Query("DELETE FROM network_reports WHERE targetKey = :targetKey AND reporterPubkey = :reporterPubkey")
     suspend fun deleteByTargetAndReporter(targetKey: String, reporterPubkey: String)
 
+    @Query("DELETE FROM network_reports WHERE isLocal = 0")
+    suspend fun deleteRemoteReports()
+
     @Query("DELETE FROM network_reports")
     suspend fun deleteAll()
 }
@@ -334,7 +358,54 @@ interface CommunityAuditVoteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(vote: CommunityAuditVoteEntity)
 
+    @Query("DELETE FROM community_audit_votes WHERE voterPubkey != :selfPub")
+    suspend fun deleteRemoteVotes(selfPub: String)
+
     @Query("DELETE FROM community_audit_votes")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface MeshCapsuleDao {
+    @Query("SELECT COUNT(*) FROM mesh_capsules")
+    fun observeCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM mesh_capsules WHERE forwardedUpstream = 0")
+    fun observePendingUpstreamCount(): Flow<Int>
+
+    @Query("SELECT * FROM mesh_capsules WHERE eventId = :eventId LIMIT 1")
+    suspend fun getById(eventId: String): MeshCapsuleEntity?
+
+    @Query("SELECT eventId FROM mesh_capsules WHERE expiresAtSec > :nowSec")
+    suspend fun getActiveIds(nowSec: Long): List<String>
+
+    @Query("SELECT * FROM mesh_capsules WHERE expiresAtSec > :nowSec ORDER BY hopCount ASC, powBits DESC, receivedAtSec DESC LIMIT :limit")
+    suspend fun getForSync(limit: Int, nowSec: Long): List<MeshCapsuleEntity>
+
+    @Query("SELECT * FROM mesh_capsules WHERE forwardedUpstream = 0 AND expiresAtSec > :nowSec ORDER BY receivedAtSec ASC LIMIT :limit")
+    suspend fun getPendingUpstream(limit: Int, nowSec: Long): List<MeshCapsuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(capsule: MeshCapsuleEntity): Long
+
+    @Query("UPDATE mesh_capsules SET forwardedUpstream = 1 WHERE eventId = :eventId")
+    suspend fun markForwardedUpstream(eventId: String)
+
+    @Query("DELETE FROM mesh_capsules WHERE expiresAtSec <= :nowSec")
+    suspend fun purgeExpired(nowSec: Long)
+
+    @Query(
+        """
+        DELETE FROM mesh_capsules WHERE eventId IN (
+            SELECT eventId FROM mesh_capsules
+            ORDER BY hopCount DESC, powBits ASC, receivedAtSec ASC
+            LIMIT MAX(0, (SELECT COUNT(*) FROM mesh_capsules) - :maxRows)
+        )
+        """
+    )
+    suspend fun trimToCapacity(maxRows: Int)
+
+    @Query("DELETE FROM mesh_capsules")
     suspend fun deleteAll()
 }
 

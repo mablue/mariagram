@@ -3,6 +3,8 @@ package com.example
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -28,10 +30,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSavedStateRegistryOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.nostr.Bech32
 import com.example.ui.MariagramViewModel
+import com.example.ui.components.NsecBackupVaultDialog
 import com.example.ui.components.TelegramChatWallpaper
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.LoginScreen
@@ -57,6 +63,10 @@ class MainActivity : ComponentActivity() {
             val passcode by vm.passcode.collectAsStateWithLifecycle()
             val unlocked by vm.unlocked.collectAsStateWithLifecycle()
             val appLanguage by vm.appLanguage.collectAsStateWithLifecycle()
+            val usernameAvailability by vm.usernameAvailability.collectAsStateWithLifecycle()
+            val nsecBackedUp by vm.nsecBackedUp.collectAsStateWithLifecycle()
+            val needsNsecBackupPrompt by vm.needsNsecBackupPrompt.collectAsStateWithLifecycle()
+            val selfProfile by vm.selfProfile.collectAsStateWithLifecycle()
 
             val shouldSecureScreen = activeDialogKey != null &&
                 (activeDialogState?.isSecretChat == true || activeDialogState?.screenshotProtected == true)
@@ -74,7 +84,11 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(
                 LocalContext provides locCtx,
                 LocalConfiguration provides locCfg,
-                LocalLayoutDirection provides layoutDir
+                LocalLayoutDirection provides layoutDir,
+                LocalLifecycleOwner provides this@MainActivity,
+                LocalSavedStateRegistryOwner provides this@MainActivity,
+                LocalActivityResultRegistryOwner provides this@MainActivity,
+                LocalOnBackPressedDispatcherOwner provides this@MainActivity
             ) {
                 MariagramTheme(darkTheme = darkTheme) {
                     val tg = LocalTelegramColors.current
@@ -90,6 +104,8 @@ class MainActivity : ComponentActivity() {
                                     busy = loginBusy,
                                     error = loginError,
                                     darkTheme = darkTheme,
+                                    usernameAvailability = usernameAvailability,
+                                    onCheckUsername = vm::checkUsernameAvailability,
                                     onToggleTheme = vm::toggleTheme,
                                     onLogin = vm::login
                                 )
@@ -150,6 +166,23 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                     }
+
+                                    if (needsNsecBackupPrompt) {
+                                        val onboardingNsec = remember(currentSelfPubkey) { vm.exportNsec() }
+                                        val onboardingNpub = remember(currentSelfPubkey) { Bech32.npub(currentSelfPubkey) ?: currentSelfPubkey }
+                                        if (onboardingNsec != null) {
+                                            NsecBackupVaultDialog(
+                                                nsec = onboardingNsec,
+                                                npub = onboardingNpub,
+                                                username = selfProfile?.username,
+                                                displayName = selfProfile?.name,
+                                                isOnboarding = true,
+                                                initiallyBackedUp = nsecBackedUp,
+                                                onBackupCompleted = vm::markNsecBackedUp,
+                                                onDismiss = vm::dismissNewAccountBackupPrompt
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -190,8 +223,20 @@ private fun MariagramMainTabsHost(
     val appLanguage by vm.appLanguage.collectAsStateWithLifecycle()
     val quarantinedMessages by vm.quarantinedMessages.collectAsStateWithLifecycle()
     val collectiveSnapshot by vm.collectiveSnapshot.collectAsStateWithLifecycle()
+    val nsecBackedUp by vm.nsecBackedUp.collectAsStateWithLifecycle()
+    val usernameAvailability by vm.usernameAvailability.collectAsStateWithLifecycle()
     val resolveBusy by vm.resolveBusy.collectAsStateWithLifecycle()
     val resolveError by vm.resolveError.collectAsStateWithLifecycle()
+    val meshRelayEnabled by vm.meshRelayEnabled.collectAsStateWithLifecycle()
+    val coverBridgeEnabled by vm.coverBridgeEnabled.collectAsStateWithLifecycle()
+    val bleMeshEnabled by vm.bleMeshEnabled.collectAsStateWithLifecycle()
+    val transportConfig by vm.transportConfig.collectAsStateWithLifecycle()
+    val meshServerStats by vm.meshServerStats.collectAsStateWithLifecycle()
+    val discoveredMeshPeers by vm.discoveredMeshPeers.collectAsStateWithLifecycle()
+    val bleMeshStatus by vm.bleMeshStatus.collectAsStateWithLifecycle()
+    val bleSyncCount by vm.bleSyncCount.collectAsStateWithLifecycle()
+    val meshCapsuleCount by vm.meshCapsuleCount.collectAsStateWithLifecycle()
+    val pendingUpstreamCapsuleCount by vm.pendingUpstreamCapsuleCount.collectAsStateWithLifecycle()
 
     MainTabsScreen(
         selfPubkey = selfPubkey,
@@ -220,6 +265,8 @@ private fun MariagramMainTabsHost(
         appLanguage = appLanguage,
         quarantinedMessages = quarantinedMessages,
         collectiveSnapshot = collectiveSnapshot,
+        nsecBackedUp = nsecBackedUp,
+        usernameAvailability = usernameAvailability,
         resolveBusy = resolveBusy,
         resolveError = resolveError,
         onOpenDialog = vm::openDialog,
@@ -243,6 +290,9 @@ private fun MariagramMainTabsHost(
         onUpdateBlossomServer = vm::updateBlossomServer,
         onUpdateGroupRelay = vm::updateGroupRelay,
         onUpdateProfile = vm::updateProfile,
+        onCheckUsername = vm::checkUsernameAvailability,
+        onClearUsernameCheck = vm::clearUsernameAvailability,
+        onMarkNsecBackedUp = vm::markNsecBackedUp,
         onUpdateAvatar = vm::updateAvatar,
         onCreateBot = vm::createBotOrApp,
         onEditBot = vm::editBotOrApp,
@@ -277,7 +327,24 @@ private fun MariagramMainTabsHost(
         onExportNsec = vm::exportNsec,
         onExportNpub = vm::exportNpub,
         onLogout = vm::logout,
-        onForgetEverythingAndVanish = vm::forgetEverythingAndVanish
+        onForgetEverythingAndVanish = vm::forgetEverythingAndVanish,
+        meshRelayEnabled = meshRelayEnabled,
+        coverBridgeEnabled = coverBridgeEnabled,
+        bleMeshEnabled = bleMeshEnabled,
+        transportConfig = transportConfig,
+        meshServerStats = meshServerStats,
+        discoveredMeshPeers = discoveredMeshPeers,
+        bleMeshStatus = bleMeshStatus,
+        bleSyncCount = bleSyncCount,
+        meshCapsuleCount = meshCapsuleCount,
+        pendingUpstreamCapsuleCount = pendingUpstreamCapsuleCount,
+        onToggleMeshRelay = vm::setMeshRelayEnabled,
+        onToggleCoverBridge = vm::setCoverBridgeEnabled,
+        onToggleBleMesh = vm::setBleMeshEnabled,
+        onRefreshBlePermissions = vm::refreshBleMeshIfPermitted,
+        onSaveTransportConfig = vm::setResilientTransportConfig,
+        onAddManualMeshPeer = vm::addManualMeshPeer,
+        onSyncMeshNow = vm::syncMeshNow
     )
 }
 
