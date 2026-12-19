@@ -14,6 +14,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -122,6 +123,7 @@ import com.example.ui.components.TagPillRow
 import com.example.ui.theme.LocalTelegramColors
 import com.example.ui.theme.TgBlue
 import com.example.ui.theme.TgOnlineGreen
+import com.example.ui.components.SnugPillButton
 import com.example.ui.theme.TgRoseError
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -723,27 +725,25 @@ fun WorldMapScreen(
             ) {
                 MapFilter.entries.forEach { f ->
                     val selected = activeFilter == f
-                    Surface(
+                    SnugPillButton(
                         onClick = { activeFilter = f },
                         color = if (selected) TgBlue else tg.glassNavBg,
-                        shape = RoundedCornerShape(999.dp),
-                        shadowElevation = 4.dp,
-                        modifier = Modifier.border(
+                        shadowElevation = 3.dp,
+                        border = BorderStroke(
                             width = 1.dp,
-                            color = if (selected) TgBlue else tg.glassNavBorder,
-                            shape = RoundedCornerShape(999.dp)
+                            color = if (selected) TgBlue else tg.glassNavBorder
                         )
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 imageVector = f.icon,
                                 contentDescription = null,
                                 tint = if (selected) Color.White else tg.textPrimary,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = f.label,
@@ -756,19 +756,17 @@ fun WorldMapScreen(
                 }
 
                 val hasActiveTag = selectedTagFilter != null
-                Surface(
+                SnugPillButton(
                     onClick = { showTagBar = !showTagBar },
                     color = if (hasActiveTag || showTagBar) TgBlue else tg.glassNavBg,
-                    shape = RoundedCornerShape(999.dp),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier.border(
+                    shadowElevation = 3.dp,
+                    border = BorderStroke(
                         width = 1.dp,
-                        color = if (hasActiveTag || showTagBar) TgBlue else tg.glassNavBorder,
-                        shape = RoundedCornerShape(999.dp)
+                        color = if (hasActiveTag || showTagBar) TgBlue else tg.glassNavBorder
                     )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -776,7 +774,7 @@ fun WorldMapScreen(
                             imageVector = Icons.Filled.Tag,
                             contentDescription = "Filter by #tags",
                             tint = if (hasActiveTag || showTagBar) Color.White else tg.accent,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = selectedTagFilter?.let { "#$it" } ?: "Tags",
@@ -798,14 +796,13 @@ fun WorldMapScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (selectedTagFilter != null) {
-                        Surface(
+                        SnugPillButton(
                             onClick = { selectedTagFilter = null },
                             color = TgBlue,
-                            shape = RoundedCornerShape(999.dp),
-                            shadowElevation = 3.dp
+                            shadowElevation = 2.dp
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -816,19 +813,18 @@ fun WorldMapScreen(
                     }
                     availableMapTags.forEach { (tag, count) ->
                         if (!selectedTagFilter.equals(tag, ignoreCase = true)) {
-                            Surface(
+                            SnugPillButton(
                                 onClick = { selectedTagFilter = tag },
                                 color = tg.glassNavBg,
-                                shape = RoundedCornerShape(999.dp),
-                                shadowElevation = 3.dp,
-                                modifier = Modifier.border(0.8.dp, tg.glassNavBorder, RoundedCornerShape(999.dp))
+                                shadowElevation = 2.dp,
+                                border = BorderStroke(0.8.dp, tg.glassNavBorder)
                             ) {
                                 Text(
                                     text = "#$tag ($count)",
                                     color = tg.textPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
                         }
@@ -984,13 +980,12 @@ fun WorldMapScreen(
                         modifier = Modifier.weight(1f)
                     )
                     if (stripPins.isEmpty()) {
-                        Surface(
+                        SnugPillButton(
                             onClick = { showBroadcastDialog = true },
-                            color = TgBlue.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(999.dp)
+                            color = TgBlue.copy(alpha = 0.16f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -999,13 +994,12 @@ fun WorldMapScreen(
                             }
                         }
                         Spacer(Modifier.width(6.dp))
-                        Surface(
+                        SnugPillButton(
                             onClick = { showCreateGroupDialog = true },
-                            color = TgOnlineGreen.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(999.dp)
+                            color = TgOnlineGreen.copy(alpha = 0.16f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {

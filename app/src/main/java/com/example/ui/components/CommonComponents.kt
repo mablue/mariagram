@@ -1,9 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +40,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -54,6 +59,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -238,6 +244,48 @@ fun TelegramSettingsIcon(
     }
 }
 
+/**
+ * Compact pill button whose visible background/border hugs its content tightly
+ * while preserving a full 48.dp accessible touch target on the outer wrapper.
+ */
+@Composable
+fun SnugPillButton(
+    onClick: () -> Unit,
+    color: Color,
+    modifier: Modifier = Modifier,
+    border: BorderStroke? = null,
+    shadowElevation: Dp = 0.dp,
+    content: @Composable () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = color,
+            shape = shape,
+            border = border,
+            shadowElevation = shadowElevation
+        ) {
+            Box(
+                modifier = Modifier.indication(interactionSource, ripple()),
+                contentAlignment = Alignment.Center
+            ) {
+                content()
+            }
+        }
+    }
+}
+
 @Composable
 fun RelayStatusBadge(statuses: List<RelayStatus>, onClick: () -> Unit) {
     val tg = LocalTelegramColors.current
@@ -249,14 +297,13 @@ fun RelayStatusBadge(statuses: List<RelayStatus>, onClick: () -> Unit) {
         connecting -> TgAmberConnecting
         else -> TgRoseError
     }
-    Surface(
+    SnugPillButton(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
         color = tg.composerFieldBg,
-        modifier = Modifier.border(1.dp, tg.divider, RoundedCornerShape(999.dp))
+        border = BorderStroke(1.dp, tg.divider)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {

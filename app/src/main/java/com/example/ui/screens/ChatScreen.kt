@@ -145,6 +145,7 @@ import com.example.nostr.Bech32
 import com.example.ui.components.NostrAvatar
 import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.ReportRequest
+import com.example.ui.components.SnugPillButton
 import com.example.ui.components.TelegramChatWallpaper
 import com.example.ui.components.TelegramSettingsIcon
 import com.example.ui.theme.LocalTelegramColors
@@ -2136,11 +2137,9 @@ private fun TelegramMessageBubble(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 reactions.forEach { (emoji, count) ->
-                    Surface(
+                    SnugPillButton(
                         onClick = { onToggleReaction(emoji) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = tg.accent.copy(alpha = 0.22f),
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                        color = tg.accent.copy(alpha = 0.22f)
                     ) {
                         Text(
                             text = "$emoji $count",
@@ -2151,13 +2150,10 @@ private fun TelegramMessageBubble(
                     }
                 }
                 if (reactions.none { it.first == "❤️" }) {
-                    Surface(
+                    SnugPillButton(
                         onClick = { onToggleReaction("❤️") },
-                        shape = RoundedCornerShape(999.dp),
                         color = tg.composerFieldBg.copy(alpha = 0.7f),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("msg_like_${message.eventId}")
+                        modifier = Modifier.testTag("msg_like_${message.eventId}")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

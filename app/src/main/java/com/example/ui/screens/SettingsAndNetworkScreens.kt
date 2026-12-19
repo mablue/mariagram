@@ -123,6 +123,7 @@ import com.example.ui.components.NostrAvatar
 import com.example.ui.components.NsecBackupVaultDialog
 import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.ReportRequest
+import com.example.ui.components.SnugPillButton
 import com.example.ui.components.TagPillRow
 import com.example.ui.components.TelegramSettingsIcon
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -1237,15 +1238,14 @@ fun SettingsTab(
 
                         val handle = selfProfile?.username?.takeIf { it.isNotBlank() }
                         if (handle != null) {
-                            Surface(
+                            SnugPillButton(
                                 onClick = { onCopyUsername(handle) },
                                 color = TgBlue.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(999.dp),
                                 border = BorderStroke(1.dp, TgBlue.copy(alpha = 0.35f)),
                                 modifier = Modifier.testTag("settings_username_pill")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
