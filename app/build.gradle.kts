@@ -29,7 +29,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -41,8 +42,7 @@ android {
         }
     }
 
-    val enableAbiSplits = project.findProperty("enableAbiSplits")?.toString()?.toBoolean() == true ||
-        System.getenv("GITHUB_ACTIONS")?.equals("true", ignoreCase = true) == true
+    val enableAbiSplits = project.findProperty("enableAbiSplits")?.toString()?.toBoolean() == true
 
     if (enableAbiSplits) {
         splits {

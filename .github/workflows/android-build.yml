@@ -1,4 +1,4 @@
-name: Android Split APK Build
+name: Android Release Universal APK (R8)
 
 on:
   push:
@@ -10,7 +10,7 @@ on:
 
 jobs:
   build:
-    name: Build Split APKs (All ABIs)
+    name: Build Universal Release APK (R8)
     runs-on: ubuntu-latest
 
     steps:
@@ -30,18 +30,22 @@ jobs:
             yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
           fi
 
-      - name: Ensure debug keystore exists
+      - name: Ensure temporary debug keystore exists for Gradle compilation
         run: |
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
 
       - name: Set up Gradle
@@ -49,35 +53,93 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Split APKs (armeabi-v7a, arm64-v8a, x86, x86_64)
+      - name: Build R8-minified Universal Release APK
         run: |
-          gradle assembleDebug assembleRelease -PenableAbiSplits=true --no-daemon
+          gradle assembleRelease -PenableAbiSplits=false --no-daemon
 
-      - name: Verify split APKs and ensure no universal APK
+      - name: Locate release APK and Android build-tools
+        id: build_info
         run: |
-          echo "=== Debug APKs ==="
-          ls -lh app/build/outputs/apk/debug/*.apk
-          echo "=== Release APKs ==="
-          ls -lh app/build/outputs/apk/release/*.apk
-          if ls app/build/outputs/apk/*/*universal*.apk 1> /dev/null 2>&1; then
-            echo "Error: Universal APK should not be generated!"
+          APK_PATH=$(find app/build/outputs/apk/release -maxdepth 1 -name "*-release.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "Error: Release APK not found!"
             exit 1
           fi
-          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
-            ls app/build/outputs/apk/release/*-${abi}-release.apk >/dev/null
-            ls app/build/outputs/apk/debug/*-${abi}-debug.apk >/dev/null
-          done
+          BUILD_TOOLS_DIR=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
+          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "build_tools=$BUILD_TOOLS_DIR" >> "$GITHUB_OUTPUT"
+          ls -lh "$APK_PATH"
 
-      - name: Upload Release Split APKs
+      - name: Sign Universal Release APK with permanent keystore
+        id: sign
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist
+          INPUT_APK="${{ steps.build_info.outputs.apk_path }}"
+          APKSIGNER="${{ steps.build_info.outputs.build_tools }}/apksigner"
+          ZIPALIGN="${{ steps.build_info.outputs.build_tools }}/zipalign"
+          KS_PATH=""
+          TEMP_KS=false
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            KS_PATH="${RUNNER_TEMP}/mariagram-release.jks"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
+            TEMP_KS=true
+          elif [ -f "keystore/mariagram-release.jks" ]; then
+            KS_PATH="keystore/mariagram-release.jks"
+          fi
+
+          if [ -n "$KS_PATH" ] && [ -n "$RELEASE_STORE_PASSWORD" ] && [ -n "$RELEASE_KEY_ALIAS" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
+            ALIGNED_APK="${RUNNER_TEMP}/aligned-release.apk"
+            FINAL_APK="dist/mariagram-release-universal-r8.apk"
+            "$ZIPALIGN" -p -f 4 "$INPUT_APK" "$ALIGNED_APK"
+            "$APKSIGNER" sign \
+              --ks "$KS_PATH" \
+              --ks-key-alias "$RELEASE_KEY_ALIAS" \
+              --ks-pass env:RELEASE_STORE_PASSWORD \
+              --key-pass env:RELEASE_KEY_PASSWORD \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --out "$FINAL_APK" \
+              "$ALIGNED_APK"
+            rm -f "$ALIGNED_APK"
+            if [ "$TEMP_KS" = "true" ]; then
+              rm -f "$KS_PATH"
+            fi
+            "$APKSIGNER" verify --verbose --print-certs "$FINAL_APK"
+            "$ZIPALIGN" -c 4 "$FINAL_APK"
+            ls -lh "$FINAL_APK"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "final_apk=$FINAL_APK" >> "$GITHUB_OUTPUT"
+          else
+            if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+              echo "::error::Missing permanent release signing secrets (RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD). Refusing to publish a debug-signed release tag to CafeBazaar/Myket."
+              exit 1
+            fi
+            echo "::warning::Release signing secrets not configured yet (see keystore/README.md). Uploading build-verification APK only — DO NOT upload a debug-signed APK to CafeBazaar or Myket."
+            FALLBACK_APK="dist/mariagram-r8-verification-unsigned-release-key.apk"
+            cp "$INPUT_APK" "$FALLBACK_APK"
+            ls -lh "$FALLBACK_APK"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "final_apk=$FALLBACK_APK" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Universal Release APK (R8)
         uses: actions/upload-artifact@v4
         with:
-          name: mariagram-release-split-apks
-          path: app/build/outputs/apk/release/*-release.apk
+          name: mariagram-universal-r8-apk
+          path: ${{ steps.sign.outputs.final_apk }}
           if-no-files-found: error
 
-      - name: Upload Debug Split APKs
+      - name: Upload R8 mapping file (for crash deobfuscation)
         uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: mariagram-debug-split-apks
-          path: app/build/outputs/apk/debug/*-debug.apk
-          if-no-files-found: error
+          name: mariagram-r8-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: warn

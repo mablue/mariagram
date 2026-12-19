@@ -19,47 +19,55 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-// Authentic Telegram Android Day & Night Blue Palette
-val TgBlue = Color(0xFF3390EC)
-val TgBlueDeep = Color(0xFF2AABEE)
-val TgNightBlueAccent = Color(0xFF64B5EF)
-val TgNightBlueButton = Color(0xFF5288C1)
+// Mariagram Origami Flamingo Brand Palette (sampled from launcher vector icon)
+val MariagramRoyalBlue = Color(0xFF0068FD)
+val MariagramLightPink = Color(0xFFFCB8DD)
+val MariagramBlushPink = Color(0xFFFFE0F2)
+val MariagramMagenta = Color(0xFFDF196C)
+val MariagramRosePink = Color(0xFFFA4F9B)
+val MariagramBeakNavy = Color(0xFF1E1B54)
 
-val TgOnlineGreen = Color(0xFF4FAE4E)
+// Primary semantic aliases kept for smooth cross-screen adoption
+val TgBlue = MariagramMagenta
+val TgBlueDeep = MariagramRosePink
+val TgNightBlueAccent = MariagramLightPink
+val TgNightBlueButton = MariagramMagenta
+
+val TgOnlineGreen = Color(0xFF34C77B)
 val TgAmberConnecting = Color(0xFFF59E0B)
-val TgRoseError = Color(0xFFE53935)
+val TgRoseError = Color(0xFFE53955)
 
-// Day Palette
-val TgDayWindowBg = Color(0xFFFFFFFF)
-val TgDayGroupedBg = Color(0xFFF1F3F6)
-val TgDayTopBar = Color(0xFFFFFFFF)
-val TgDayDivider = Color(0xFFE5E8EC)
-val TgDayTextPrimary = Color(0xFF1C2733)
-val TgDayTextSecondary = Color(0xFF707579)
-val TgDayOutBubble = Color(0xFFEEFFDE)
+// Day Blush Palette (airy white + flamingo light pink)
+val TgDayWindowBg = Color(0xFFFFFCFE)
+val TgDayGroupedBg = Color(0xFFF8EEF4)
+val TgDayTopBar = Color(0xFFFFFCFE)
+val TgDayDivider = Color(0xFFEFDDE8)
+val TgDayTextPrimary = Color(0xFF1E1B3A)
+val TgDayTextSecondary = Color(0xFF756782)
+val TgDayOutBubble = Color(0xFFFFE0F0)
 val TgDayInBubble = Color(0xFFFFFFFF)
-val TgDayOutMeta = Color(0xFF5FA85B)
-val TgDayInMeta = Color(0xFF8E959B)
-val TgDayWallpaperStart = Color(0xFFD5E4C3)
-val TgDayWallpaperMid = Color(0xFFBBD7B2)
-val TgDayWallpaperEnd = Color(0xFF96C29D)
+val TgDayOutMeta = Color(0xFFC22067)
+val TgDayInMeta = Color(0xFF9487A1)
+val TgDayWallpaperStart = Color(0xFFFDE6F2)
+val TgDayWallpaperMid = Color(0xFFF6E2F6)
+val TgDayWallpaperEnd = Color(0xFFE6ECFF)
 
-// Night Blue Palette (Telegram Night Blue)
-val TgNightWindowBg = Color(0xFF17212B)
-val TgNightGroupedBg = Color(0xFF0E1621)
-val TgNightTopBar = Color(0xFF17212B)
-val TgNightCard = Color(0xFF1E2C3A)
-val TgNightCardHigh = Color(0xFF243447)
-val TgNightDivider = Color(0xFF0E1621)
-val TgNightTextPrimary = Color(0xFFF5F7FA)
-val TgNightTextSecondary = Color(0xFF7F91A4)
-val TgNightOutBubble = Color(0xFF2B5278)
-val TgNightInBubble = Color(0xFF182533)
-val TgNightOutMeta = Color(0xFF7FB3E0)
-val TgNightInMeta = Color(0xFF6E8296)
-val TgNightWallpaperStart = Color(0xFF0C141E)
-val TgNightWallpaperMid = Color(0xFF101B28)
-val TgNightWallpaperEnd = Color(0xFF0D1723)
+// Night Flamingo Palette (deep beak-tip indigo + signature light-pink accents)
+val TgNightWindowBg = Color(0xFF151632)
+val TgNightGroupedBg = Color(0xFF0E0F24)
+val TgNightTopBar = Color(0xFF151632)
+val TgNightCard = Color(0xFF1D1F42)
+val TgNightCardHigh = Color(0xFF262854)
+val TgNightDivider = Color(0xFF282B54)
+val TgNightTextPrimary = Color(0xFFFDF6FA)
+val TgNightTextSecondary = Color(0xFFB3A9CC)
+val TgNightOutBubble = Color(0xFF472053)
+val TgNightInBubble = Color(0xFF1E2144)
+val TgNightOutMeta = Color(0xFFFCB8DD)
+val TgNightInMeta = Color(0xFF978FB5)
+val TgNightWallpaperStart = Color(0xFF0E0F24)
+val TgNightWallpaperMid = Color(0xFF1A1638)
+val TgNightWallpaperEnd = Color(0xFF12122A)
 
 @Immutable
 data class TelegramColors(
@@ -99,7 +107,7 @@ private val TelegramDarkColors = TelegramColors(
     groupedBg = TgNightGroupedBg,
     cardBg = TgNightCard,
     topBarBg = TgNightTopBar,
-    divider = Color(0xFF101923),
+    divider = Color(0xFF25274D),
     textPrimary = TgNightTextPrimary,
     textSecondary = TgNightTextSecondary,
     outBubble = TgNightOutBubble,
@@ -108,18 +116,18 @@ private val TelegramDarkColors = TelegramColors(
     inText = TgNightTextPrimary,
     outMeta = TgNightOutMeta,
     inMeta = TgNightInMeta,
-    checkmarkTint = TgNightBlueAccent,
+    checkmarkTint = MariagramLightPink,
     unreadBadgeActive = TgNightBlueButton,
-    unreadBadgeMuted = Color(0xFF3E5063),
-    pinnedBg = Color(0xFF1B2734),
-    glassNavBg = Color(0xEA1D2A38),
-    glassNavBorder = Color(0xFF2B3E52),
+    unreadBadgeMuted = Color(0xFF474368),
+    pinnedBg = Color(0xFF1A1B3D),
+    glassNavBg = Color(0xEA1C1E40),
+    glassNavBorder = Color(0xFF3E3568),
     composerBg = TgNightWindowBg,
-    composerFieldBg = Color(0xFF212F3D),
+    composerFieldBg = Color(0xFF22244A),
     wallpaperColors = listOf(TgNightWallpaperStart, TgNightWallpaperMid, TgNightWallpaperEnd),
-    wallpaperPatternTint = Color(0xFF64B5EF).copy(alpha = 0.06f),
-    datePillBg = Color(0x9917212B),
-    datePillText = Color.White
+    wallpaperPatternTint = MariagramLightPink.copy(alpha = 0.065f),
+    datePillBg = Color(0x991E1B54),
+    datePillText = MariagramBlushPink
 )
 
 private val TelegramLightColors = TelegramColors(
@@ -134,37 +142,37 @@ private val TelegramLightColors = TelegramColors(
     textSecondary = TgDayTextSecondary,
     outBubble = TgDayOutBubble,
     inBubble = TgDayInBubble,
-    outText = Color(0xFF111B21),
+    outText = Color(0xFF1E1B3A),
     inText = TgDayTextPrimary,
     outMeta = TgDayOutMeta,
     inMeta = TgDayInMeta,
-    checkmarkTint = TgOnlineGreen,
+    checkmarkTint = MariagramMagenta,
     unreadBadgeActive = TgBlue,
-    unreadBadgeMuted = Color(0xFFB4BCC4),
-    pinnedBg = Color(0xFFF6F8FA),
-    glassNavBg = Color(0xF2FFFFFF),
-    glassNavBorder = Color(0xFFE0E5EB),
-    composerBg = Color.White,
-    composerFieldBg = Color(0xFFF1F3F6),
+    unreadBadgeMuted = Color(0xFFCBBBC7),
+    pinnedBg = Color(0xFFFFF2F8),
+    glassNavBg = Color(0xF2FFFDFE),
+    glassNavBorder = Color(0xFFF0D5E4),
+    composerBg = Color(0xFFFFFCFE),
+    composerFieldBg = Color(0xFFF7EBF2),
     wallpaperColors = listOf(TgDayWallpaperStart, TgDayWallpaperMid, TgDayWallpaperEnd),
-    wallpaperPatternTint = Color(0xFF2F5E44).copy(alpha = 0.09f),
-    datePillBg = Color(0x661C2733),
+    wallpaperPatternTint = MariagramMagenta.copy(alpha = 0.075f),
+    datePillBg = Color(0x991E1B54),
     datePillText = Color.White
 )
 
 val LocalTelegramColors = staticCompositionLocalOf { TelegramDarkColors }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = TgNightBlueAccent,
-    onPrimary = Color(0xFF061B2E),
+    primary = MariagramLightPink,
+    onPrimary = MariagramBeakNavy,
     primaryContainer = TgNightOutBubble,
-    onPrimaryContainer = Color.White,
-    secondary = TgNightBlueButton,
+    onPrimaryContainer = MariagramBlushPink,
+    secondary = MariagramMagenta,
     onSecondary = Color.White,
     secondaryContainer = TgNightCardHigh,
-    onSecondaryContainer = Color(0xFFD6EAFF),
-    tertiary = TgOnlineGreen,
-    onTertiary = Color(0xFF03281B),
+    onSecondaryContainer = MariagramBlushPink,
+    tertiary = MariagramRoyalBlue,
+    onTertiary = Color.White,
     background = TgNightWindowBg,
     onBackground = TgNightTextPrimary,
     surface = TgNightWindowBg,
@@ -175,23 +183,23 @@ private val DarkColorScheme = darkColorScheme(
     surfaceContainerLow = TgNightWindowBg,
     surfaceContainer = TgNightCard,
     surfaceContainerHigh = TgNightCardHigh,
-    surfaceContainerHighest = Color(0xFF2A3D52),
-    outline = Color(0xFF2D4054),
-    outlineVariant = Color(0xFF101923),
+    surfaceContainerHighest = Color(0xFF303366),
+    outline = Color(0xFF3A3568),
+    outlineVariant = Color(0xFF25274D),
     error = TgRoseError,
     onError = Color.White
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = TgBlue,
+    primary = MariagramMagenta,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE3F2FD),
-    onPrimaryContainer = Color(0xFF0D3C61),
-    secondary = TgBlueDeep,
+    primaryContainer = MariagramBlushPink,
+    onPrimaryContainer = MariagramBeakNavy,
+    secondary = MariagramRoyalBlue,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD7EEFC),
-    onSecondaryContainer = Color(0xFF0A4766),
-    tertiary = TgOnlineGreen,
+    secondaryContainer = Color(0xFFDDEBFF),
+    onSecondaryContainer = Color(0xFF003285),
+    tertiary = MariagramRosePink,
     onTertiary = Color.White,
     background = TgDayWindowBg,
     onBackground = TgDayTextPrimary,
@@ -200,12 +208,12 @@ private val LightColorScheme = lightColorScheme(
     surfaceVariant = TgDayGroupedBg,
     onSurfaceVariant = TgDayTextSecondary,
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF8F9FB),
+    surfaceContainerLow = Color(0xFFFFF7FB),
     surfaceContainer = Color.White,
     surfaceContainerHigh = TgDayGroupedBg,
-    surfaceContainerHighest = Color(0xFFE7EBEF),
+    surfaceContainerHighest = Color(0xFFF2E2EC),
     outline = TgDayDivider,
-    outlineVariant = Color(0xFFECEFF3),
+    outlineVariant = Color(0xFFF3E4EE),
     error = TgRoseError,
     onError = Color.White
 )

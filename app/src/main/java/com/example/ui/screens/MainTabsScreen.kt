@@ -133,6 +133,7 @@ import com.example.nostr.Bech32
 import com.example.nostr.RelayState
 import com.example.nostr.RelayStatus
 import com.example.ui.components.CreateGroupDialog
+import com.example.ui.components.MariagramBrandLogo
 import com.example.ui.components.NostrAvatar
 import com.example.ui.components.RelayStatusBadge
 import com.example.ui.components.ReportContentDialog
@@ -977,6 +978,12 @@ private fun TelegramMainTopBar(
                         IconButton(onClick = onBackArchived) {
                             Icon(Icons.Filled.Close, contentDescription = "Close archive", tint = tg.textPrimary)
                         }
+                    } else if (selectedTab == 0) {
+                        MariagramBrandLogo(
+                            size = 30.dp,
+                            showRing = true
+                        )
+                        Spacer(Modifier.width(10.dp))
                     } else {
                         Spacer(Modifier.width(6.dp))
                     }

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,17 +46,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.avatar.AvatarConfig
 import com.example.avatar.FunnyAvatarCanvas
 import com.example.data.NostrRepository
@@ -65,11 +70,64 @@ import com.example.nostr.Bech32
 import com.example.nostr.RelayState
 import com.example.nostr.RelayStatus
 import com.example.ui.theme.LocalTelegramColors
+import com.example.ui.theme.MariagramLightPink
+import com.example.ui.theme.MariagramRoyalBlue
 import com.example.ui.theme.TgAmberConnecting
 import com.example.ui.theme.TgBlue
 import com.example.ui.theme.TgBlueDeep
 import com.example.ui.theme.TgOnlineGreen
 import com.example.ui.theme.TgRoseError
+
+/**
+ * Displays Mariagram's signature origami flamingo vector mark inside its royal-blue badge
+ * with an optional soft flamingo-pink halo ring.
+ */
+@Composable
+fun MariagramBrandLogo(
+    size: Dp = 96.dp,
+    showRing: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val ringWidth = if (size >= 64.dp) 2.5.dp else 1.5.dp
+    Box(
+        modifier = modifier
+            .size(size)
+            .then(
+                if (showRing) {
+                    Modifier.shadow(
+                        elevation = if (size >= 64.dp) 18.dp else 6.dp,
+                        shape = CircleShape,
+                        ambientColor = MariagramLightPink,
+                        spotColor = MariagramRoyalBlue
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clip(CircleShape)
+            .background(MariagramRoyalBlue)
+            .then(
+                if (showRing) {
+                    Modifier.border(ringWidth, MariagramLightPink.copy(alpha = 0.85f), CircleShape)
+                } else {
+                    Modifier
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.ic_launcher_foreground),
+            contentDescription = "Mariagram logo",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .size(size)
+                .graphicsLayer {
+                    scaleX = 1.24f
+                    scaleY = 1.24f
+                }
+        )
+    }
+}
 
 @Composable
 fun NostrAvatar(

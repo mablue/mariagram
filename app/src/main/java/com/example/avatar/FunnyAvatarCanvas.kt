@@ -386,7 +386,7 @@ private fun DrawScope.drawHandProp(prop: HandPropStyle, hand: Offset, armW: Floa
         }
         HandPropStyle.PHONE -> {
             drawRoundRect(Color(0xFF263238), Offset(hand.x - armW * 0.5f, hand.y - armW * 1.7f), Size(armW * 1.1f, armW * 1.8f), CornerRadius(6f, 6f))
-            drawRoundRect(Color(0xFF64B5EF), Offset(hand.x - armW * 0.35f, hand.y - armW * 1.5f), Size(armW * 0.8f, armW * 1.4f), CornerRadius(4f, 4f))
+            drawRoundRect(Color(0xFFFCB8DD), Offset(hand.x - armW * 0.35f, hand.y - armW * 1.5f), Size(armW * 0.8f, armW * 1.4f), CornerRadius(4f, 4f))
         }
     }
 }

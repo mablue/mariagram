@@ -162,14 +162,14 @@ object AvatarPalettes {
     )
 
     val outfitColors = listOf(
-        Color(0xFF3390EC), // Telegram Blue
-        Color(0xFFE53935), // Crimson
+        Color(0xFF0068FD), // Mariagram Royal Blue
+        Color(0xFFE53955), // Crimson
         Color(0xFF43A047), // Emerald
         Color(0xFF8E24AA), // Royal Purple
         Color(0xFFFB8C00), // Tangerine
         Color(0xFF00ACC1), // Cyan
-        Color(0xFFF06292), // Hot Pink
-        Color(0xFF263238)  // Stealth Charcoal
+        Color(0xFFFA4F9B), // Flamingo Pink
+        Color(0xFF1E1B54)  // Deep Indigo Navy
     )
 }
 

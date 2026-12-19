@@ -29,7 +29,6 @@ import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +66,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.ProfileEntity
 import com.example.data.StoryEntity
 import com.example.nostr.Bech32
+import com.example.ui.components.MariagramBrandLogo
 import com.example.ui.components.NostrAvatar
 import com.example.ui.theme.LocalTelegramColors
 import com.example.ui.theme.TgBlue
@@ -267,7 +267,7 @@ fun AddStoryDialog(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = TgBlue)
-                Text(if (isEdit) "Edit Story" else "Post Telegram Story")
+                Text(if (isEdit) "Edit Story" else "Post Mariagram Story")
             }
         },
         text = {
@@ -325,7 +325,7 @@ private fun StoryViewerDialog(
 
     val authorName = profile?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(pubkey)
     val gradColors = remember(pubkey) {
-        listOf(Color(0xFF102A43), Color(0xFF243B53), Color(0xFF3390EC).copy(alpha = 0.7f))
+        listOf(Color(0xFF1E1B54), Color(0xFF4B1E5C), Color(0xFFDF196C).copy(alpha = 0.85f))
     }
 
     Dialog(
@@ -598,20 +598,10 @@ fun PasscodeLockScreen(
             verticalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier.padding(horizontal = 32.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(TgBlue.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Lock,
-                    contentDescription = "Locked",
-                    tint = TgBlue,
-                    modifier = Modifier.size(34.dp)
-                )
-            }
+            MariagramBrandLogo(
+                size = 76.dp,
+                showRing = true
+            )
             Text(
                 text = "Enter Mariagram Passcode",
                 style = MaterialTheme.typography.titleLarge,
@@ -625,7 +615,7 @@ fun PasscodeLockScreen(
                         modifier = Modifier
                             .size(16.dp)
                             .clip(CircleShape)
-                            .background(if (filled) TgBlue else tg.divider)
+                            .background(if (filled) tg.accent else tg.divider)
                     )
                 }
             }

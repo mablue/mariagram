@@ -654,7 +654,7 @@ fun RelaysTab(
                     }
                     HorizontalDivider(color = tg.divider)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TelegramSettingsIcon(Icons.Filled.Groups, Color(0xFF3390EC))
+                        TelegramSettingsIcon(Icons.Filled.Groups, TgBlue)
                         Text("Default NIP-29 Group Relay", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1365,7 +1365,7 @@ fun SettingsTab(
                 Column {
                     TelegramSettingsRow(
                         icon = Icons.Filled.Edit,
-                        iconBg = Color(0xFF3390EC),
+                        iconBg = TgBlue,
                         title = "Edit Profile & @username",
                         subtitle = if (selfProfile?.username.isNullOrBlank()) {
                             "Set display name, @username & bio"
@@ -1422,17 +1422,17 @@ fun SettingsTab(
                     ) {
                         TelegramSettingsIcon(
                             icon = Icons.Filled.DarkMode,
-                            containerColor = Color(0xFF5C6BC0)
+                            containerColor = Color(0xFF1E1B54)
                         )
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Night Blue Theme",
+                                text = "Night Flamingo Theme",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = tg.textPrimary
                             )
                             Text(
-                                text = if (darkTheme) "Telegram Night Blue active" else "Telegram Day Classic active",
+                                text = if (darkTheme) "Mariagram Night Flamingo active" else "Mariagram Day Blush active",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = tg.textSecondary
                             )

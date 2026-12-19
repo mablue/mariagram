@@ -19,7 +19,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Draws Telegram's signature gradient + subtle vector doodle pattern behind chat messages.
+ * Draws Mariagram's gradient + subtle origami flamingo wing & encryption doodle pattern behind chat messages.
  */
 @Composable
 fun TelegramChatWallpaper(
@@ -48,7 +48,7 @@ fun TelegramChatWallpaper(
                     val cx = c * step + if (r % 2 == 1) step * 0.5f else 0f
                     val cy = r * step
                     when ((r * 5 + c) % 4) {
-                        0 -> drawPaperPlane(cx, cy, 13.dp.toPx(), tint, stroke)
+                        0 -> drawFlamingoWing(cx, cy, 14.dp.toPx(), tint, stroke)
                         1 -> drawLockDoodle(cx, cy, 11.dp.toPx(), tint, stroke)
                         2 -> drawSparkle(cx, cy, 10.dp.toPx(), tint, stroke)
                         else -> drawChatBubbleDoodle(cx, cy, 12.dp.toPx(), tint, stroke)
@@ -60,21 +60,26 @@ fun TelegramChatWallpaper(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPaperPlane(
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFlamingoWing(
     cx: Float,
     cy: Float,
     r: Float,
     color: Color,
     stroke: Stroke
 ) {
-    val path = Path().apply {
-        moveTo(cx - r, cy + r * 0.1f)
-        lineTo(cx + r, cy - r * 0.65f)
-        lineTo(cx + r * 0.35f, cy + r * 0.85f)
-        lineTo(cx - r * 0.1f, cy + r * 0.25f)
+    val wing = Path().apply {
+        moveTo(cx - r, cy + r * 0.12f)
+        lineTo(cx + r * 0.48f, cy - r * 0.48f)
+        lineTo(cx + r * 0.15f, cy + r * 0.48f)
         close()
     }
-    drawPath(path, color = color, style = stroke)
+    val neck = Path().apply {
+        moveTo(cx + r * 0.48f, cy - r * 0.48f)
+        lineTo(cx + r * 0.85f, cy - r * 0.72f)
+        lineTo(cx + r, cy - r * 0.35f)
+    }
+    drawPath(wing, color = color, style = stroke)
+    drawPath(neck, color = color, style = stroke)
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLockDoodle(

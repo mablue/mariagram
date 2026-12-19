@@ -27,7 +27,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
@@ -76,19 +75,23 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.NostrRepository
 import com.example.data.UsernameAvailability
+import com.example.ui.components.MariagramBrandLogo
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalTelegramColors
+import com.example.ui.theme.MariagramLightPink
+import com.example.ui.theme.MariagramMagenta
+import com.example.ui.theme.MariagramRosePink
+import com.example.ui.theme.MariagramRoyalBlue
 import com.example.ui.theme.TgAmberConnecting
-import com.example.ui.theme.TgBlue
-import com.example.ui.theme.TgBlueDeep
 import com.example.ui.theme.TgOnlineGreen
 import com.example.ui.theme.TgRoseError
 
 private data class IntroSlide(
     val title: String,
     val subtitle: String,
-    val icon: ImageVector,
-    val gradient: List<Color>
+    val icon: ImageVector?,
+    val gradient: List<Color>,
+    val isBrandLogo: Boolean = false
 )
 
 @Composable
@@ -113,20 +116,21 @@ fun LoginScreen(
             IntroSlide(
                 title = "Mariagram",
                 subtitle = "Ultra-clean encrypted messaging with unique @usernames, Stories, Maps & zero central servers.",
-                icon = Icons.AutoMirrored.Filled.Send,
-                gradient = listOf(Color(0xFF0EA5E9), TgBlueDeep, Color(0xFF4F46E5))
+                icon = null,
+                gradient = listOf(MariagramLightPink, MariagramRosePink, MariagramRoyalBlue),
+                isBrandLogo = true
             ),
             IntroSlide(
                 title = "Private & Uncensorable",
                 subtitle = "NIP-17 & NIP-59 gift-wrapped DMs seal both messages and metadata with NIP-44.",
                 icon = Icons.Filled.Lock,
-                gradient = listOf(Color(0xFF10B981), Color(0xFF0D9488), Color(0xFF0F766E))
+                gradient = listOf(MariagramRosePink, MariagramMagenta, Color(0xFF6D28D9))
             ),
             IntroSlide(
                 title = "Groups, Channels & Mini-Apps",
                 subtitle = "Relay communities, interactive arcade bots, World Map rooms & encrypted Blossom media.",
                 icon = Icons.Filled.Groups,
-                gradient = listOf(Color(0xFF8B5CF6), Color(0xFF6366F1), Color(0xFF3B82F6))
+                gradient = listOf(MariagramMagenta, MariagramRosePink, MariagramRoyalBlue)
             )
         )
     }
@@ -135,11 +139,11 @@ fun LoginScreen(
     val bgBrush = remember(darkTheme) {
         if (darkTheme) {
             Brush.verticalGradient(
-                listOf(Color(0xFF0B131E), Color(0xFF111D2B), Color(0xFF0E1621))
+                listOf(Color(0xFF0E0F24), Color(0xFF1A1638), Color(0xFF111229))
             )
         } else {
             Brush.verticalGradient(
-                listOf(Color(0xFFEAF4FF), Color(0xFFF6FAFF), Color(0xFFFFFFFF))
+                listOf(Color(0xFFFFE6F3), Color(0xFFFBF1F8), Color(0xFFFFFFFF))
             )
         }
     }
@@ -186,20 +190,50 @@ fun LoginScreen(
                         .padding(horizontal = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(96.dp)
-                            .shadow(16.dp, CircleShape, ambientColor = slide.gradient.first(), spotColor = slide.gradient.last())
-                            .clip(CircleShape)
-                            .background(Brush.linearGradient(slide.gradient)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = slide.icon,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(44.dp)
-                        )
+                    if (slide.isBrandLogo) {
+                        Box(
+                            modifier = Modifier
+                                .size(116.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            MariagramLightPink.copy(alpha = if (darkTheme) 0.28f else 0.55f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MariagramBrandLogo(
+                                size = 96.dp,
+                                showRing = true,
+                                modifier = Modifier.testTag("login_brand_logo")
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(96.dp)
+                                .shadow(
+                                    16.dp,
+                                    CircleShape,
+                                    ambientColor = slide.gradient.first(),
+                                    spotColor = slide.gradient.last()
+                                )
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(slide.gradient)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            slide.icon?.let { iconVector ->
+                                Icon(
+                                    imageVector = iconVector,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                            }
+                        }
                     }
                     Spacer(Modifier.height(16.dp))
                     Text(
@@ -237,10 +271,13 @@ fun LoginScreen(
             Spacer(Modifier.height(22.dp))
 
             Surface(
-                color = tg.cardBg.copy(alpha = if (darkTheme) 0.92f else 0.96f),
+                color = tg.cardBg.copy(alpha = if (darkTheme) 0.94f else 0.97f),
                 shape = RoundedCornerShape(24.dp),
                 shadowElevation = 6.dp,
-                border = BorderStroke(1.dp, tg.divider.copy(alpha = 0.8f)),
+                border = BorderStroke(
+                    1.dp,
+                    if (darkTheme) MariagramLightPink.copy(alpha = 0.16f) else tg.divider
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -429,8 +466,10 @@ fun LoginScreen(
                         enabled = !busy && (authMode == 1 || username.isEmpty() || usernameAvailability !is UsernameAvailability.Taken),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = TgBlue,
-                            contentColor = Color.White
+                            containerColor = MariagramMagenta,
+                            contentColor = Color.White,
+                            disabledContainerColor = MariagramMagenta.copy(alpha = 0.4f),
+                            disabledContentColor = Color.White.copy(alpha = 0.7f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
