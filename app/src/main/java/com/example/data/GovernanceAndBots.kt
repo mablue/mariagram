@@ -451,6 +451,37 @@ object SecretChatSecurity {
 }
 
 object BotEngine {
+    const val KIND_CHANNEL_MANAGER = "CHANNEL_MANAGER"
+    const val KIND_GROUP_ADMIN = "GROUP_ADMIN"
+    const val KIND_DUEL_RPS = "DUEL_RPS"
+    const val KIND_TICTACTOE = "TICTACTOE"
+    const val KIND_QUIZ = "QUIZ"
+    const val KIND_TAPPER = "TAPPER"
+    const val KIND_DICE = "DICE"
+    const val KIND_CUSTOM_APP = "CUSTOM_APP"
+
+    fun engineLabel(gameKind: String): String = when (gameKind) {
+        KIND_CHANNEL_MANAGER -> "Channel Manager"
+        KIND_GROUP_ADMIN -> "Group Admin"
+        KIND_DUEL_RPS -> "RPS Group Duel"
+        KIND_TICTACTOE -> "XO Group Duel"
+        KIND_QUIZ -> "Quiz Duel"
+        KIND_TAPPER -> "10s Tapper"
+        KIND_DICE -> "Dice Duel"
+        else -> "Command Bot"
+    }
+
+    fun roleBadge(appType: String, gameKind: String): String = when (gameKind) {
+        KIND_CHANNEL_MANAGER -> "CHANNEL MGR"
+        KIND_GROUP_ADMIN -> "GROUP ADMIN"
+        KIND_DUEL_RPS, KIND_TICTACTOE, KIND_QUIZ, KIND_DICE -> "GROUP DUEL"
+        KIND_TAPPER -> "ARCADE"
+        else -> appType
+    }
+
+    fun isDuelBot(gameKind: String): Boolean =
+        gameKind in setOf(KIND_DUEL_RPS, KIND_TICTACTOE, KIND_QUIZ, KIND_DICE)
+
     fun buildCommandsJson(pairs: List<Pair<String, String>>): String {
         val arr = JSONArray()
         pairs.forEach { (cmd, reply) ->
@@ -473,6 +504,33 @@ object BotEngine {
         }.getOrDefault(emptyList())
     }
 
+    fun templateCommandsFor(gameKind: String): List<Pair<String, String>> = when (gameKind) {
+        KIND_CHANNEL_MANAGER -> listOf(
+            "/post" to "Ready to publish broadcast post with auto-signature & CTA button.",
+            "/schedule" to "Post queued for scheduled delivery to channel subscribers.",
+            "/signature" to "Auto-signature enabled: — Sent via @channel_mgr_bot",
+            "/autopin" to "Auto-pin enabled for important announcements & updates.",
+            "/cta" to "Inline CTA button attached: [Open Channel] [Share]"
+        )
+        KIND_GROUP_ADMIN -> listOf(
+            "/welcome" to "Welcome to the group! Read /rules before posting.",
+            "/rules" to "No spam, no unsolicited links, keep discussions respectful.",
+            "/antiflood" to "Anti-flood armed: max 4 messages / 10s • auto-mute 1h.",
+            "/warn" to "Member warned (1/3). Next violation triggers temporary mute.",
+            "/mute" to "Member muted for 60 minutes by Group Admin Bot.",
+            "/filter" to "Link & forbidden-word filter active for non-admin members."
+        )
+        KIND_DUEL_RPS -> listOf(
+            "/duel" to "⚔️ Group RPS Duel started! Share this card in a group to challenge a friend.",
+            "/score" to "🏆 Current duel streak record updated."
+        )
+        KIND_TICTACTOE -> listOf(
+            "/duel" to "⚔️ Tic-Tac-Toe Duel challenge! Send to a group to play.",
+            "/score" to "🏆 Best duel score recorded."
+        )
+        else -> listOf("/info" to "Powered by Mariagram Bot Studio")
+    }
+
     fun evaluateSlashCommand(bot: BotAppEntity, rawInput: String): String {
         val clean = rawInput.trim()
         val cmds = parseCommands(bot.commandsJson)
@@ -483,20 +541,22 @@ object BotEngine {
 
         return when {
             clean.startsWith("/start", ignoreCase = true) ->
-                "Welcome to ${bot.name} (@${bot.username})! ${bot.description}\nCommands: ${cmds.joinToString(", ") { it.first }.ifEmpty { "/help, /roll, /flip" }}"
+                "Welcome to ${bot.name} (@${bot.username}) — ${engineLabel(bot.gameKind)}.\n${bot.description}\nCommands: ${cmds.joinToString(", ") { it.first }.ifEmpty { "/help, /duel, /score" }}"
             clean.startsWith("/help", ignoreCase = true) ->
                 "Available commands for ${bot.name}:\n" +
-                    (cmds.map { "• ${it.first} — ${it.second.take(40)}" } +
-                        listOf("• /roll — Roll 1..100", "• /flip — Coin flip", "• /score — Best game score"))
+                    (cmds.map { "• ${it.first} — ${it.second.take(48)}" } +
+                        listOf("• /duel — Launch group challenge", "• /roll — Roll 1..100", "• /score — Best score"))
                         .joinToString("\n")
+            clean.startsWith("/duel", ignoreCase = true) || clean.startsWith("/challenge", ignoreCase = true) ->
+                "⚔️ ${bot.name} duel invite ready! Tap 'Send to Chat' inside any group to start a match."
             clean.startsWith("/roll", ignoreCase = true) ->
                 "🎲 ${bot.name} rolled: ${Random.nextInt(1, 101)}"
             clean.startsWith("/flip", ignoreCase = true) ->
                 if (Random.nextBoolean()) "🪙 Heads!" else "🪙 Tails!"
             clean.startsWith("/score", ignoreCase = true) ->
-                "🏆 Current high score in ${bot.name}: ${bot.highScore}"
+                "🏆 High score in ${bot.name}: ${bot.highScore}"
             else ->
-                "🤖 ${bot.name} received \"$clean\". Try /help or launch the Mini-App UI!"
+                "🤖 ${bot.name} received \"$clean\". Try /help or tap Launch."
         }
     }
 
@@ -509,54 +569,63 @@ object BotEngine {
         val (p1, s1) = makePair()
         val (p2, s2) = makePair()
         val (p3, s3) = makePair()
+        val (p4, s4) = makePair()
         return listOf(
             BotAppEntity(
-                botId = "preset_botfather_helper",
-                name = "Mariagram Assistant Bot",
-                username = "helper_bot",
-                description = "Automated group & DM command bot with slash triggers",
+                botId = "preset_channel_manager",
+                name = "Channel Manager Pro",
+                username = "channel_mgr_bot",
+                description = "Broadcast scheduler, auto-signature, auto-pin, inline CTA buttons & link filter for channels.",
                 botPubkey = p1,
                 botSecretHex = s1,
                 appType = "BOT",
-                gameKind = "CUSTOM_APP",
-                commandsJson = buildCommandsJson(
-                    listOf(
-                        "/rules" to "Be respectful, no spam links, and keep Nostr keys safe!",
-                        "/status" to "All relays operational • Anti-Spam Shield Armed",
-                        "/ping" to "Pong! ⚡ 12ms response from Mariagram Bot Engine"
-                    )
-                ),
+                gameKind = KIND_CHANNEL_MANAGER,
+                commandsJson = buildCommandsJson(templateCommandsFor(KIND_CHANNEL_MANAGER)),
                 highScore = 0,
                 isActive = true,
                 createdAt = nowSec
             ),
             BotAppEntity(
-                botId = "preset_game_tictactoe",
-                name = "Tic-Tac-Toe Arena",
-                username = "xo_arena_app",
-                description = "Play Tic-Tac-Toe vs smart bot & share challenges in chat",
+                botId = "preset_group_guardian",
+                name = "Group Guardian Admin",
+                username = "group_admin_bot",
+                description = "Automated group moderator with anti-flood mute, welcome rules, warnings & word filter.",
                 botPubkey = p2,
                 botSecretHex = s2,
-                appType = "GAME",
-                gameKind = "TICTACTOE",
-                commandsJson = buildCommandsJson(listOf("/play" to "Tap Play Game below to challenge the AI!")),
+                appType = "BOT",
+                gameKind = KIND_GROUP_ADMIN,
+                commandsJson = buildCommandsJson(templateCommandsFor(KIND_GROUP_ADMIN)),
                 highScore = 0,
                 isActive = true,
                 createdAt = nowSec - 1
             ),
             BotAppEntity(
-                botId = "preset_game_tapper",
-                name = "Lightning Reflex Tapper",
-                username = "lightning_tap_game",
-                description = "10-second arcade challenge — beat the group high score!",
+                botId = "preset_game_rps_duel",
+                name = "Group Duel Arena",
+                username = "duel_arena_bot",
+                description = "Challenge group members to Rock-Paper-Scissors duels with live streak tracking.",
                 botPubkey = p3,
                 botSecretHex = s3,
                 appType = "GAME",
-                gameKind = "TAPPER",
-                commandsJson = buildCommandsJson(listOf("/score" to "Tap Play Game to set a new 10s lightning record!")),
+                gameKind = KIND_DUEL_RPS,
+                commandsJson = buildCommandsJson(templateCommandsFor(KIND_DUEL_RPS)),
                 highScore = 0,
                 isActive = true,
                 createdAt = nowSec - 2
+            ),
+            BotAppEntity(
+                botId = "preset_game_tictactoe",
+                name = "Tic-Tac-Toe Duel",
+                username = "xo_duel_bot",
+                description = "Share XO duel cards inside groups to challenge friends or practice vs AI.",
+                botPubkey = p4,
+                botSecretHex = s4,
+                appType = "GAME",
+                gameKind = KIND_TICTACTOE,
+                commandsJson = buildCommandsJson(templateCommandsFor(KIND_TICTACTOE)),
+                highScore = 0,
+                isActive = true,
+                createdAt = nowSec - 3
             )
         )
     }

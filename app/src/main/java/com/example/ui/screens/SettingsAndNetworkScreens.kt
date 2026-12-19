@@ -38,8 +38,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Hub
@@ -157,13 +155,13 @@ fun ContactsTab(
     val visibleContacts = remember(contacts, flagMap, hideReportedContent) {
         contacts.filter { p ->
             val flag = flagMap[NostrRepository.userFlagKey(p.pubkey)]
-            !(hideReportedContent && flag?.isReported == true)
+            !NostrRepository.isDeletedProfile(p) && !(hideReportedContent && flag?.isReported == true)
         }
     }
     val visibleDiscovered = remember(discoveredProfiles, flagMap, hideReportedContent) {
         discoveredProfiles.filter { p ->
             val flag = flagMap[NostrRepository.userFlagKey(p.pubkey)]
-            !(flag?.isHidden == true || (hideReportedContent && flag?.isReported == true))
+            !NostrRepository.isDeletedProfile(p) && !(flag?.isHidden == true || (hideReportedContent && flag?.isReported == true))
         }
     }
 
@@ -404,30 +402,6 @@ private fun TelegramContactRow(
                 if (tags.isNotEmpty()) {
                     Spacer(Modifier.height(4.dp))
                     TagPillRow(tags = tags)
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onLike)
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
-            ) {
-                Icon(
-                    imageVector = if (profile.isLikedByMe) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = stringResource(R.string.action_like),
-                    tint = if (profile.isLikedByMe) TgRoseError else tg.textSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-                if (profile.likeCount > 0) {
-                    Text(
-                        text = profile.likeCount.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (profile.isLikedByMe) TgRoseError else tg.textSecondary,
-                        fontWeight = FontWeight.SemiBold
-                    )
                 }
             }
             IconButton(onClick = onToggle) {

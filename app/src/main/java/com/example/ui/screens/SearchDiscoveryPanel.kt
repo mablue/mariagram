@@ -23,11 +23,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.MoreVert
@@ -35,6 +34,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -69,13 +69,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.avatar.AvatarConfig
+import com.example.avatar.AvatarSex
 import com.example.data.DmSpamShield
 import com.example.data.GroupEntity
 import com.example.data.MapPin
 import com.example.data.ModerationFlagEntity
 import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
+import com.example.data.PublicPostItem
 import com.example.nostr.Bech32
+import com.example.nostr.Geohash
 import com.example.ui.components.NostrAvatar
 import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.ReportRequest
@@ -88,9 +92,34 @@ import java.util.Locale
 
 enum class SearchFilterType(val label: String) {
     ALL("All"),
+    POSTS("Posts"),
     USERS("Users"),
-    GROUPS("Public Groups"),
+    GROUPS("Groups"),
     CHANNELS("Channels")
+}
+
+private enum class GenderFilter(val label: String, val sex: AvatarSex?) {
+    ANY("Any", null),
+    MALE("Male", AvatarSex.MALE),
+    FEMALE("Female", AvatarSex.FEMALE),
+    ALIEN("Alien", AvatarSex.ALIEN),
+    ROBOT("Robot", AvatarSex.ROBOT)
+}
+
+private enum class HeightFilter(val label: String, val minCm: Int?, val maxCm: Int?) {
+    ANY("Any height", null, null),
+    SHORT("< 160 cm", null, 159),
+    MEDIUM("160–175 cm", 160, 175),
+    TALL("175–190 cm", 176, 190),
+    VERY_TALL("> 190 cm", 191, null)
+}
+
+private enum class ProximityFilter(val label: String, val maxKm: Double?) {
+    ANY("Any distance", null),
+    KM_5("≤ 5 km", 5.0),
+    KM_25("≤ 25 km", 25.0),
+    KM_100("≤ 100 km", 100.0),
+    KM_500("≤ 500 km", 500.0)
 }
 
 private sealed class DiscoveryItem {
@@ -102,8 +131,28 @@ private sealed class DiscoveryItem {
     abstract val tags: List<String>
     abstract val isReported: Boolean
 
+    data class PostItem(
+        val post: PublicPostItem,
+        override val title: String,
+        override val subtitle: String,
+        override val tags: List<String>,
+        override val isReported: Boolean
+    ) : DiscoveryItem() {
+        override val flagKey: String = "post:${post.id}"
+        override val typeLabel: String = when {
+            post.isStory -> "Story"
+            post.isChannelPost -> "Channel Post"
+            else -> "Public Post"
+        }
+        override val filterType: SearchFilterType = SearchFilterType.POSTS
+    }
+
     data class UserItem(
         val profile: ProfileEntity,
+        val avatarConfig: AvatarConfig?,
+        val heightCm: Int?,
+        val distanceKm: Double?,
+        val profileMetaLine: String?,
         override val title: String,
         override val subtitle: String,
         override val tags: List<String>,
@@ -148,6 +197,8 @@ fun SearchDiscoveryPanel(
     allProfiles: List<ProfileEntity>,
     allGroups: List<GroupEntity>,
     mapPins: List<MapPin>,
+    publicPosts: List<PublicPostItem> = emptyList(),
+    userLocation: Pair<Double, Double>? = null,
     moderationFlags: List<ModerationFlagEntity>,
     hideReportedContent: Boolean,
     directoryLoading: Boolean = false,
@@ -170,6 +221,10 @@ fun SearchDiscoveryPanel(
     val tg = LocalTelegramColors.current
     var filterType by remember(initialFilter) { mutableStateOf(initialFilter) }
     var tagFilterInput by remember { mutableStateOf("") }
+    var showPeopleFilters by remember { mutableStateOf(false) }
+    var genderFilter by remember { mutableStateOf(GenderFilter.ANY) }
+    var heightFilter by remember { mutableStateOf(HeightFilter.ANY) }
+    var proximityFilter by remember { mutableStateOf(ProximityFilter.ANY) }
     var reportRequest by remember { mutableStateOf<ReportRequest?>(null) }
     var visibleLimit by remember { mutableIntStateOf(15) }
     val listState = rememberLazyListState()
@@ -180,13 +235,22 @@ fun SearchDiscoveryPanel(
         }
     }
 
-    LaunchedEffect(searchQuery, filterType, tagFilterInput) {
+    LaunchedEffect(searchQuery, filterType, tagFilterInput, genderFilter, heightFilter, proximityFilter) {
         visibleLimit = 15
     }
 
+    val activePeopleFilterCount = remember(genderFilter, heightFilter, proximityFilter) {
+        listOf(
+            genderFilter != GenderFilter.ANY,
+            heightFilter != HeightFilter.ANY,
+            proximityFilter != ProximityFilter.ANY
+        ).count { it }
+    }
+
+    val nowSec = remember(mapPins.size, publicPosts.size) { System.currentTimeMillis() / 1000L }
     val flagMap = remember(moderationFlags) { moderationFlags.associateBy { it.targetKey } }
 
-    val allItems = remember(allProfiles, allGroups, mapPins, selfPubkey, flagMap, hideReportedContent, activePeerPubkeys) {
+    val allItems = remember(allProfiles, allGroups, mapPins, publicPosts, userLocation, selfPubkey, flagMap, hideReportedContent, activePeerPubkeys, nowSec) {
         val list = mutableListOf<DiscoveryItem>()
         val seenGroupKeys = HashSet<String>()
 
@@ -219,8 +283,12 @@ fun SearchDiscoveryPanel(
             }
         }
 
-        // 2. Geo-discovered public groups/channels not yet in Room
-        mapPins.filter { it.isGroup }.forEach { pin ->
+        // 2. Geo-discovered active public groups/channels not yet in Room (excluding >90d expired)
+        mapPins.filter {
+            it.isGroup &&
+                !NostrRepository.isDeletedAccountName(it.title) &&
+                !NostrRepository.isMapPinExpired(it.lastActiveSec, nowSec)
+        }.forEach { pin ->
             val relay = pin.groupRelay ?: return@forEach
             val gid = pin.groupId ?: return@forEach
             val chatKey = NostrRepository.groupChatKey(relay, gid)
@@ -244,14 +312,26 @@ fun SearchDiscoveryPanel(
             }
         }
 
-        // 3. Mariagram Users, contacts, and active chat peers
+        // 3. Mariagram Users, contacts, and active chat peers (excluding deleted accounts)
         allProfiles.filter {
-            it.pubkey != selfPubkey && (it.isContact || it.isMariagramUser || it.pubkey in activePeerPubkeys)
+            it.pubkey != selfPubkey &&
+                !NostrRepository.isDeletedProfile(it) &&
+                (it.isContact || it.isMariagramUser || it.pubkey in activePeerPubkeys)
         }.forEach { p ->
             val fKey = NostrRepository.userFlagKey(p.pubkey)
             val flag = flagMap[fKey]
             val hidden = flag?.isHidden == true || (hideReportedContent && flag?.isReported == true)
             if (!hidden) {
+                val cfg = AvatarConfig.fromJsonString(p.avatarJson)
+                val heightCm = cfg?.let { (it.heightScale * 172f).toInt() }
+                val distKm = if (userLocation != null && p.latitude != null && p.longitude != null) {
+                    Geohash.distanceKm(userLocation.first, userLocation.second, p.latitude, p.longitude)
+                } else null
+                val metaParts = buildList {
+                    if (cfg != null) add(cfg.sex.label)
+                    if (heightCm != null) add("$heightCm cm")
+                    if (distKm != null) add(formatDistanceShort(distKm))
+                }
                 val title = p.name?.takeIf { it.isNotBlank() } ?: NostrRepository.formatDisplayHandle(p.username, p.pubkey)
                 val handlePrefix = p.username?.takeIf { NostrRepository.isValidUsername(it) }?.let { "@$it" }
                 val sub = listOfNotNull(
@@ -262,9 +342,36 @@ fun SearchDiscoveryPanel(
                 list.add(
                     DiscoveryItem.UserItem(
                         profile = p,
+                        avatarConfig = cfg,
+                        heightCm = heightCm,
+                        distanceKm = distKm,
+                        profileMetaLine = metaParts.takeIf { it.isNotEmpty() }?.joinToString(" • "),
                         title = title,
                         subtitle = sub,
                         tags = NostrRepository.parseTagsInput(p.tags),
+                        isReported = flag?.isReported == true
+                    )
+                )
+            }
+        }
+
+        // 4. Verified public posts & stories
+        publicPosts.forEach { post ->
+            val fKey = "post:${post.id}"
+            val userFlag = flagMap[NostrRepository.userFlagKey(post.authorPubkey)]
+            val flag = flagMap[fKey]
+            val hidden = flag?.isHidden == true ||
+                userFlag?.isHidden == true ||
+                (hideReportedContent && (flag?.isReported == true || userFlag?.isReported == true))
+            if (!hidden && !NostrRepository.isDeletedAccountName(post.authorName)) {
+                val timeAgo = formatPostAge(post.createdAt, nowSec)
+                val sub = "${post.authorName} • ${post.sourceLabel} • $timeAgo"
+                list.add(
+                    DiscoveryItem.PostItem(
+                        post = post,
+                        title = post.text.replace('\n', ' ').trim(),
+                        subtitle = sub,
+                        tags = post.tags,
                         isReported = flag?.isReported == true
                     )
                 )
@@ -293,13 +400,40 @@ fun SearchDiscoveryPanel(
         }
     }
 
-    val filteredResults = remember(allItems, filterType, searchQuery, cleanTagFilter) {
+    val filteredResults = remember(
+        allItems, filterType, searchQuery, cleanTagFilter, genderFilter, heightFilter, proximityFilter
+    ) {
         val q = searchQuery.trim().let { raw ->
             if (raw.startsWith("#")) "" else raw.lowercase(Locale.US)
         }
-        allItems.filter { item ->
-            val matchesType = filterType == SearchFilterType.ALL || item.filterType == filterType
+        val peopleFilterActive = genderFilter != GenderFilter.ANY ||
+            heightFilter != HeightFilter.ANY ||
+            proximityFilter != ProximityFilter.ANY
+
+        val base = allItems.filter { item ->
+            val matchesType = if (peopleFilterActive && filterType == SearchFilterType.ALL) {
+                item is DiscoveryItem.UserItem
+            } else {
+                filterType == SearchFilterType.ALL || item.filterType == filterType
+            }
             if (!matchesType) return@filter false
+
+            if (peopleFilterActive) {
+                if (item !is DiscoveryItem.UserItem) return@filter false
+                if (genderFilter.sex != null && item.avatarConfig?.sex != genderFilter.sex) return@filter false
+                val minCm = heightFilter.minCm
+                val maxCm = heightFilter.maxCm
+                if (minCm != null || maxCm != null) {
+                    val h = item.heightCm ?: return@filter false
+                    if (minCm != null && h < minCm) return@filter false
+                    if (maxCm != null && h > maxCm) return@filter false
+                }
+                val maxKm = proximityFilter.maxKm
+                if (maxKm != null) {
+                    val d = item.distanceKm ?: return@filter false
+                    if (d > maxKm) return@filter false
+                }
+            }
 
             val matchesTag = cleanTagFilter.isEmpty() || item.tags.any { it.contains(cleanTagFilter) }
             if (!matchesTag) return@filter false
@@ -311,9 +445,18 @@ fun SearchDiscoveryPanel(
                     item.subtitle.lowercase(Locale.US).contains(q) ||
                     (item is DiscoveryItem.UserItem && item.profile.username?.contains(qHandle, ignoreCase = true) == true) ||
                     (item is DiscoveryItem.GroupItem && !item.group.isPrivate && item.group.username?.contains(qHandle, ignoreCase = true) == true) ||
+                    (item is DiscoveryItem.PostItem && (
+                        item.post.authorHandle.contains(qHandle, ignoreCase = true) ||
+                            item.post.sourceLabel.contains(q, ignoreCase = true)
+                        )) ||
                     item.tags.any { it.contains(q) } ||
                     item.flagKey.lowercase(Locale.US).contains(q)
             }
+        }
+        if (proximityFilter != ProximityFilter.ANY) {
+            base.sortedBy { (it as? DiscoveryItem.UserItem)?.distanceKm ?: Double.MAX_VALUE }
+        } else {
+            base
         }
     }
 
@@ -388,7 +531,7 @@ fun SearchDiscoveryPanel(
             }
         }
 
-        // Tag Filter Input + Clickable Tag Chips
+        // People & Proximity Filter Toggle + Tag Filter Input
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -436,6 +579,151 @@ fun SearchDiscoveryPanel(
                                 .size(18.dp)
                                 .clickable { tagFilterInput = "" }
                         )
+                    }
+                }
+            }
+            if (filterType == SearchFilterType.ALL || filterType == SearchFilterType.USERS) {
+                Surface(
+                    color = if (showPeopleFilters || activePeopleFilterCount > 0) tg.accent.copy(alpha = 0.16f) else tg.composerFieldBg,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showPeopleFilters = !showPeopleFilters }
+                        .testTag("search_people_filters_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = "People filters",
+                            tint = if (activePeopleFilterCount > 0) tg.accent else tg.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (activePeopleFilterCount > 0) "Filters ($activePeopleFilterCount)" else "Filters",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (activePeopleFilterCount > 0) tg.accent else tg.textPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showPeopleFilters && (filterType == SearchFilterType.ALL || filterType == SearchFilterType.USERS)
+        ) {
+            Surface(
+                color = tg.groupedBg,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "People & Proximity Filters",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = tg.textPrimary
+                        )
+                        if (activePeopleFilterCount > 0) {
+                            TextButton(
+                                onClick = {
+                                    genderFilter = GenderFilter.ANY
+                                    heightFilter = HeightFilter.ANY
+                                    proximityFilter = ProximityFilter.ANY
+                                }
+                            ) {
+                                Text("Reset", color = tg.accent)
+                            }
+                        }
+                    }
+                    Text("Gender", style = MaterialTheme.typography.labelSmall, color = tg.textSecondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        GenderFilter.entries.forEach { g ->
+                            FilterChip(
+                                selected = genderFilter == g,
+                                onClick = {
+                                    genderFilter = g
+                                    if (g != GenderFilter.ANY) filterType = SearchFilterType.USERS
+                                },
+                                label = { Text(g.label, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = TgBlue,
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("filter_gender_${g.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Text("Height", style = MaterialTheme.typography.labelSmall, color = tg.textSecondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HeightFilter.entries.forEach { h ->
+                            FilterChip(
+                                selected = heightFilter == h,
+                                onClick = {
+                                    heightFilter = h
+                                    if (h != HeightFilter.ANY) filterType = SearchFilterType.USERS
+                                },
+                                label = { Text(h.label, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = TgBlue,
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("filter_height_${h.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (userLocation != null) "Proximity" else "Proximity (open Map once to set your location)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tg.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ProximityFilter.entries.forEach { p ->
+                            FilterChip(
+                                selected = proximityFilter == p,
+                                onClick = {
+                                    proximityFilter = p
+                                    if (p != ProximityFilter.ANY) filterType = SearchFilterType.USERS
+                                },
+                                enabled = p == ProximityFilter.ANY || userLocation != null,
+                                label = { Text(p.label, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = TgBlue,
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("filter_proximity_${p.name.lowercase()}")
+                            )
+                        }
                     }
                 }
             }
@@ -548,6 +836,7 @@ fun SearchDiscoveryPanel(
                             .fillMaxWidth()
                             .clickable {
                                 when (item) {
+                                    is DiscoveryItem.PostItem -> onOpenDialog(item.post.dialogKey)
                                     is DiscoveryItem.UserItem -> onOpenDialog(NostrRepository.dmDialogKey(item.profile.pubkey))
                                     is DiscoveryItem.GroupItem -> {
                                         if (item.group.isJoined) {
@@ -568,6 +857,18 @@ fun SearchDiscoveryPanel(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             when (item) {
+                                is DiscoveryItem.PostItem -> {
+                                    NostrAvatar(
+                                        title = item.post.authorName,
+                                        imageUrl = item.post.avatarUrl,
+                                        isGroup = item.post.isChannelPost,
+                                        isChannel = item.post.isChannelPost,
+                                        seed = item.post.authorPubkey,
+                                        avatarJson = item.post.avatarJson,
+                                        size = 44.dp,
+                                        allowExternalPhoto = false
+                                    )
+                                }
                                 is DiscoveryItem.UserItem -> {
                                     NostrAvatar(
                                         title = item.title,
@@ -610,6 +911,7 @@ fun SearchDiscoveryPanel(
                                 ) {
                                     Icon(
                                         imageVector = when (item.filterType) {
+                                            SearchFilterType.POSTS -> Icons.Filled.Article
                                             SearchFilterType.CHANNELS -> Icons.Filled.Campaign
                                             SearchFilterType.GROUPS -> Icons.Filled.Group
                                             else -> Icons.Filled.Person
@@ -622,7 +924,7 @@ fun SearchDiscoveryPanel(
                                         text = item.title,
                                         style = MaterialTheme.typography.titleMedium,
                                         color = tg.textPrimary,
-                                        maxLines = 1,
+                                        maxLines = if (item is DiscoveryItem.PostItem) 2 else 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
@@ -635,6 +937,7 @@ fun SearchDiscoveryPanel(
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = if (item.isReported) TgRoseError else tg.accent,
+                                            maxLines = 1,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
@@ -646,6 +949,15 @@ fun SearchDiscoveryPanel(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (item is DiscoveryItem.UserItem && item.profileMetaLine != null) {
+                                    Text(
+                                        text = item.profileMetaLine,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tg.accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 if (item.tags.isNotEmpty()) {
                                     Spacer(Modifier.height(4.dp))
                                     TagPillRow(
@@ -654,42 +966,6 @@ fun SearchDiscoveryPanel(
                                         onTagClick = { clicked ->
                                             tagFilterInput = if (cleanTagFilter == clicked) "" else clicked
                                         }
-                                    )
-                                }
-                            }
-                            val (likeCount, isLiked) = when (item) {
-                                is DiscoveryItem.UserItem -> item.profile.likeCount to item.profile.isLikedByMe
-                                is DiscoveryItem.GroupItem -> item.group.likeCount to item.group.isLikedByMe
-                                is DiscoveryItem.GeoRoomItem -> item.pin.likeCount to item.pin.isLikedByMe
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable {
-                                        when (item) {
-                                            is DiscoveryItem.UserItem -> onToggleProfileLike(item.profile.pubkey)
-                                            is DiscoveryItem.GroupItem -> onToggleGroupLike(item.group.chatKey)
-                                            is DiscoveryItem.GeoRoomItem -> onToggleGroupLike(item.chatKey)
-                                        }
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                                    .testTag("search_like_${item.flagKey}")
-                            ) {
-                                Icon(
-                                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                    contentDescription = "Like ${item.title}",
-                                    tint = if (isLiked) TgRoseError else tg.textSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                if (likeCount > 0) {
-                                    Text(
-                                        text = likeCount.toString(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isLiked) TgRoseError else tg.textSecondary,
-                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
@@ -798,6 +1074,12 @@ fun SearchDiscoveryPanel(
 
 private fun buildReportRequest(item: DiscoveryItem): ReportRequest {
     return when (item) {
+        is DiscoveryItem.PostItem -> ReportRequest(
+            targetKey = item.flagKey,
+            targetType = "USER",
+            displayName = item.post.authorName,
+            pubkeyOrEventId = item.post.authorPubkey
+        )
         is DiscoveryItem.UserItem -> ReportRequest(
             targetKey = item.flagKey,
             targetType = "USER",
@@ -816,5 +1098,24 @@ private fun buildReportRequest(item: DiscoveryItem): ReportRequest {
             displayName = item.title,
             pubkeyOrEventId = item.pin.groupId ?: item.chatKey
         )
+    }
+}
+
+private fun formatDistanceShort(km: Double): String {
+    return when {
+        km < 1.0 -> "< 1 km"
+        km < 10.0 -> String.format(Locale.US, "%.1f km", km)
+        else -> "${km.toInt()} km"
+    }
+}
+
+private fun formatPostAge(createdAtSec: Long, nowSec: Long): String {
+    if (createdAtSec <= 0L) return "now"
+    val diff = (nowSec - createdAtSec).coerceAtLeast(0L)
+    return when {
+        diff < 60 -> "now"
+        diff < 3600 -> "${diff / 60}m"
+        diff < 86400 -> "${diff / 3600}h"
+        else -> "${diff / 86400}d"
     }
 }

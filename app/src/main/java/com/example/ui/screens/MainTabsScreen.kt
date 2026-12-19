@@ -124,6 +124,7 @@ import com.example.data.MessageEntity
 import com.example.data.ModerationFlagEntity
 import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
+import com.example.data.PublicPostItem
 import com.example.data.StoryEntity
 import com.example.data.UsernameAvailability
 import com.example.mesh.DiscoveredMeshPeer
@@ -179,6 +180,7 @@ fun MainTabsScreen(
     directoryHasMore: Boolean = true,
     stories: List<StoryEntity>,
     mapPins: List<MapPin>,
+    publicPosts: List<PublicPostItem> = emptyList(),
     bots: List<BotAppEntity>,
     userLocation: Pair<Double, Double>?,
     pendingMapFocus: Pair<Double, Double>?,
@@ -423,6 +425,8 @@ fun MainTabsScreen(
                                 trustedPeerPubkeys = trustedPeerPubkeys,
                                 allGroups = allGroups,
                                 mapPins = mapPins,
+                                publicPosts = publicPosts,
+                                userLocation = userLocation,
                                 moderationFlags = moderationFlags,
                                 hideReportedContent = hideReportedContent,
                                 directoryLoading = directoryLoading,

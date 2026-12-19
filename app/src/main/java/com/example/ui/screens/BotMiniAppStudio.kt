@@ -32,21 +32,24 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,6 +59,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -254,15 +258,19 @@ fun BotMiniAppStudioDialog(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "BotFather, Games & Mini-Apps",
+                                    text = "Bot Studio & Group Duels",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = tg.textPrimary
+                                    color = tg.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Create Nostr bots, arcade games & interactive apps",
+                                    text = "Channel managers, group admins & duel bots",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = tg.textSecondary
+                                    color = tg.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -304,6 +312,16 @@ fun BotMiniAppStudioDialog(
                         items(bots, key = { it.botId }) { bot ->
                             val npub = remember(bot.botPubkey) { Bech32.npub(bot.botPubkey) ?: bot.botPubkey }
                             val cmds = remember(bot.commandsJson) { BotEngine.parseCommands(bot.commandsJson) }
+                            var menuExpanded by remember(bot.botId) { mutableStateOf(false) }
+                            val badgeText = remember(bot.appType, bot.gameKind) {
+                                BotEngine.roleBadge(bot.appType, bot.gameKind)
+                            }
+                            val accentColor = when (bot.gameKind) {
+                                BotEngine.KIND_CHANNEL_MANAGER -> Color(0xFF8E44AD)
+                                BotEngine.KIND_GROUP_ADMIN -> TgOnlineGreen
+                                BotEngine.KIND_DUEL_RPS, BotEngine.KIND_TICTACTOE, BotEngine.KIND_QUIZ, BotEngine.KIND_DICE -> Color(0xFFE65100)
+                                else -> TgBlue
+                            }
                             Surface(
                                 color = tg.cardBg,
                                 shape = RoundedCornerShape(16.dp),
@@ -313,68 +331,102 @@ fun BotMiniAppStudioDialog(
                                     modifier = Modifier.padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
                                         Surface(
-                                            color = when (bot.appType) {
-                                                "GAME" -> Color(0xFF8E44AD)
-                                                "BOT" -> TgBlue
-                                                else -> TgOnlineGreen
-                                            }.copy(alpha = 0.16f),
+                                            color = accentColor.copy(alpha = 0.16f),
                                             shape = CircleShape,
                                             modifier = Modifier.size(44.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
-                                                    imageVector = when (bot.appType) {
-                                                        "GAME" -> Icons.Filled.SportsEsports
-                                                        "BOT" -> Icons.Filled.SmartToy
-                                                        else -> Icons.Filled.Apps
+                                                    imageVector = when (bot.gameKind) {
+                                                        BotEngine.KIND_CHANNEL_MANAGER -> Icons.Filled.Campaign
+                                                        BotEngine.KIND_GROUP_ADMIN -> Icons.Filled.Shield
+                                                        else -> if (bot.appType == "GAME") Icons.Filled.SportsEsports else Icons.Filled.SmartToy
                                                     },
                                                     contentDescription = null,
-                                                    tint = tg.accent
+                                                    tint = accentColor
                                                 )
                                             }
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text(bot.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = tg.textPrimary)
-                                                Surface(color = tg.accent.copy(alpha = 0.16f), shape = RoundedCornerShape(6.dp)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = bot.name,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = tg.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                Surface(
+                                                    color = accentColor.copy(alpha = 0.14f),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
                                                     Text(
-                                                        text = bot.appType,
+                                                        text = badgeText,
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = tg.accent,
+                                                        color = accentColor,
+                                                        maxLines = 1,
+                                                        softWrap = false,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                     )
                                                 }
                                             }
-                                            Text("@${bot.username} • Engine: ${bot.gameKind}", style = MaterialTheme.typography.labelSmall, color = tg.textSecondary)
-                                        }
-                                        IconButton(onClick = { onLikeBot(bot.botId) }) {
-                                            Icon(
-                                                imageVector = if (bot.isLikedByMe) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                                contentDescription = "Like bot",
-                                                tint = if (bot.isLikedByMe) Color(0xFFE91E63) else tg.textSecondary
-                                            )
-                                        }
-                                        if (bot.likeCount > 0) {
                                             Text(
-                                                text = bot.likeCount.toString(),
+                                                text = "@${bot.username} • ${BotEngine.engineLabel(bot.gameKind)}",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = tg.textSecondary
+                                                color = tg.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        IconButton(onClick = {
-                                            editingBot = bot
-                                            selectedTab = 1
-                                        }) {
-                                            Icon(Icons.Filled.Edit, contentDescription = "Edit bot", tint = tg.accent)
-                                        }
-                                        IconButton(onClick = { onReportBot(bot) }) {
-                                            Icon(Icons.Filled.Flag, contentDescription = "Report bot", tint = tg.textSecondary)
-                                        }
-                                        IconButton(onClick = { onDeleteBot(bot.botId) }) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "Delete bot", tint = TgRoseError)
+                                        Box {
+                                            IconButton(
+                                                onClick = { menuExpanded = true },
+                                                modifier = Modifier.testTag("bot_menu_${bot.botId}")
+                                            ) {
+                                                Icon(Icons.Filled.MoreVert, contentDescription = "Bot options", tint = tg.textSecondary)
+                                            }
+                                            DropdownMenu(
+                                                expanded = menuExpanded,
+                                                onDismissRequest = { menuExpanded = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, tint = tg.accent) },
+                                                    text = { Text("Edit bot") },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        editingBot = bot
+                                                        selectedTab = 1
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    leadingIcon = { Icon(Icons.Filled.Flag, contentDescription = null, tint = tg.textSecondary) },
+                                                    text = { Text("Report") },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onReportBot(bot)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = TgRoseError) },
+                                                    text = { Text("Delete", color = TgRoseError) },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onDeleteBot(bot.botId)
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
 
@@ -392,23 +444,24 @@ fun BotMiniAppStudioDialog(
                                         Text(
                                             text = "Commands: ${cmds.joinToString(", ") { it.first }}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = tg.textSecondary
+                                            color = tg.textSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
 
-                                    // Bot Pubkey & Secret Token
                                     Surface(color = tg.composerFieldBg, shape = RoundedCornerShape(10.dp)) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
                                                 text = if (revealedKeyBotId == bot.botId) {
                                                     "Token: ${Bech32.nsec(bot.botSecretHex) ?: bot.botSecretHex}"
                                                 } else {
-                                                    "Bot ID: ${npub.take(24)}…"
+                                                    "Bot ID: ${npub.take(22)}…"
                                                 },
                                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                                                 color = tg.textSecondary,
@@ -438,7 +491,15 @@ fun BotMiniAppStudioDialog(
                                         ) {
                                             Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text(if (bot.appType == "GAME") "Play" else "Launch")
+                                            Text(
+                                                when {
+                                                    BotEngine.isDuelBot(bot.gameKind) -> "Start Duel"
+                                                    bot.appType == "GAME" -> "Play"
+                                                    else -> "Open Console"
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                         if (canShareToActiveChat && onShareToChat != null) {
                                             OutlinedButton(
@@ -451,7 +512,11 @@ fun BotMiniAppStudioDialog(
                                             ) {
                                                 Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Send to Chat")
+                                                Text(
+                                                    if (BotEngine.isDuelBot(bot.gameKind)) "Challenge" else "Send to Chat",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         }
                                     }
@@ -507,13 +572,27 @@ private fun CreateBotBuilderTab(
     var username by remember(editingBot?.botId) { mutableStateOf(editingBot?.username.orEmpty()) }
     var description by remember(editingBot?.botId) { mutableStateOf(editingBot?.description.orEmpty()) }
     var appType by remember(editingBot?.botId) { mutableStateOf(editingBot?.appType ?: "BOT") }
-    var gameKind by remember(editingBot?.botId) { mutableStateOf(editingBot?.gameKind ?: "CUSTOM_APP") }
+    var gameKind by remember(editingBot?.botId) { mutableStateOf(editingBot?.gameKind ?: BotEngine.KIND_CHANNEL_MANAGER) }
+    var autoPinEnabled by remember { mutableStateOf(true) }
+    var linkFilterEnabled by remember { mutableStateOf(true) }
+    var signatureText by remember { mutableStateOf("— Published with Mariagram") }
+    var floodLimitText by remember { mutableStateOf("4 msgs / 10s") }
     var cmdInput by remember { mutableStateOf("/hello") }
-    var replyInput by remember { mutableStateOf("Hello! Welcome to my Mariagram bot.") }
+    var replyInput by remember { mutableStateOf("Hello! Welcome to my channel.") }
     val commands = remember(editingBot?.botId) {
         val initial = editingBot?.let { BotEngine.parseCommands(it.commandsJson) }
-            ?: listOf("/info" to "Powered by Mariagram BotFather & Nostr")
+            ?: BotEngine.templateCommandsFor(BotEngine.KIND_CHANNEL_MANAGER)
         mutableStateListOf<Pair<String, String>>().apply { addAll(initial) }
+    }
+
+    fun applyTemplate(kind: String, type: String, defaultName: String, defaultHandle: String, defaultDesc: String) {
+        gameKind = kind
+        appType = type
+        if (name.isBlank()) name = defaultName
+        if (username.isBlank()) username = defaultHandle
+        description = defaultDesc
+        commands.clear()
+        commands.addAll(BotEngine.templateCommandsFor(kind))
     }
 
     Column(
@@ -523,61 +602,52 @@ private fun CreateBotBuilderTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Surface(color = tg.cardBg, shape = RoundedCornerShape(16.dp)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("APP IDENTITY & KEYPAIR", style = MaterialTheme.typography.labelMedium, color = tg.accent, fontWeight = FontWeight.SemiBold)
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Bot / Game / Mini-App Name") },
-                    placeholder = { Text("e.g. Trivia Master") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("bot_name_input")
-                )
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("@username") },
-                    placeholder = { Text("trivia_master_bot") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text("Description") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("Category", style = MaterialTheme.typography.labelMedium, color = tg.textSecondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("BOT" to "Bot", "GAME" to "Game", "MINIAPP" to "Mini-App").forEach { (id, label) ->
+        if (editingBot == null) {
+            Surface(color = tg.cardBg, shape = RoundedCornerShape(16.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("SPECIALIZED ROLE TEMPLATES", style = MaterialTheme.typography.labelMedium, color = tg.accent, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         FilterChip(
-                            selected = appType == id,
+                            selected = gameKind == BotEngine.KIND_CHANNEL_MANAGER,
                             onClick = {
-                                appType = id
-                                if (id == "GAME" && gameKind == "CUSTOM_APP") gameKind = "QUIZ"
+                                applyTemplate(
+                                    BotEngine.KIND_CHANNEL_MANAGER,
+                                    "BOT",
+                                    "Channel Manager Bot",
+                                    "channel_mgr_bot",
+                                    "Schedules posts, adds auto-signatures, inline CTA buttons & auto-pins announcements."
+                                )
                             },
-                            label = { Text(label) }
+                            label = { Text("Channel Manager", maxLines = 1, softWrap = false) }
                         )
-                    }
-                }
-                Text("Interactive Runtime Engine", style = MaterialTheme.typography.labelMedium, color = tg.textSecondary)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(
-                        "CUSTOM_APP" to "Command Bot",
-                        "TICTACTOE" to "Tic-Tac-Toe",
-                        "TAPPER" to "10s Tapper",
-                        "QUIZ" to "Crypto Quiz",
-                        "DICE" to "Lucky Dice"
-                    ).forEach { (id, label) ->
                         FilterChip(
-                            selected = gameKind == id,
-                            onClick = { gameKind = id },
-                            label = { Text(label) }
+                            selected = gameKind == BotEngine.KIND_GROUP_ADMIN,
+                            onClick = {
+                                applyTemplate(
+                                    BotEngine.KIND_GROUP_ADMIN,
+                                    "BOT",
+                                    "Group Guardian Bot",
+                                    "group_admin_bot",
+                                    "Protects groups with anti-flood auto-mute, link blocking, welcome rules & warnings."
+                                )
+                            },
+                            label = { Text("Group Admin", maxLines = 1, softWrap = false) }
+                        )
+                        FilterChip(
+                            selected = gameKind == BotEngine.KIND_DUEL_RPS,
+                            onClick = {
+                                applyTemplate(
+                                    BotEngine.KIND_DUEL_RPS,
+                                    "GAME",
+                                    "RPS Duel Bot",
+                                    "rps_duel_bot",
+                                    "Host Rock-Paper-Scissors duels inside any group chat."
+                                )
+                            },
+                            label = { Text("Group Duel (RPS)", maxLines = 1, softWrap = false) }
                         )
                     }
                 }
@@ -585,24 +655,127 @@ private fun CreateBotBuilderTab(
         }
 
         Surface(color = tg.cardBg, shape = RoundedCornerShape(16.dp)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("SLASH COMMANDS (/cmd -> auto-reply)", style = MaterialTheme.typography.labelMedium, color = tg.accent, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = cmdInput,
-                        onValueChange = { cmdInput = it },
-                        label = { Text("/command") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.38f)
-                    )
-                    OutlinedTextField(
-                        value = replyInput,
-                        onValueChange = { replyInput = it },
-                        label = { Text("Bot Response") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.62f)
-                    )
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("APP IDENTITY & KEYPAIR", style = MaterialTheme.typography.labelMedium, color = tg.accent, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Bot / Duel Name") },
+                    placeholder = { Text("e.g. Channel Manager Pro") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("bot_name_input")
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("@username") },
+                    placeholder = { Text("my_channel_bot") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Category", style = MaterialTheme.typography.labelMedium, color = tg.textSecondary)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("BOT" to "Bot", "GAME" to "Group Duel", "MINIAPP" to "Mini-App").forEach { (id, label) ->
+                        FilterChip(
+                            selected = appType == id,
+                            onClick = {
+                                appType = id
+                                if (id == "GAME" && !BotEngine.isDuelBot(gameKind)) gameKind = BotEngine.KIND_DUEL_RPS
+                            },
+                            label = { Text(label, maxLines = 1, softWrap = false) }
+                        )
+                    }
                 }
+                Text("Runtime Engine", style = MaterialTheme.typography.labelMedium, color = tg.textSecondary)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        BotEngine.KIND_CHANNEL_MANAGER to "Channel Manager",
+                        BotEngine.KIND_GROUP_ADMIN to "Group Admin",
+                        BotEngine.KIND_DUEL_RPS to "RPS Duel",
+                        BotEngine.KIND_TICTACTOE to "XO Duel",
+                        BotEngine.KIND_TAPPER to "10s Tapper",
+                        BotEngine.KIND_QUIZ to "Quiz Duel",
+                        BotEngine.KIND_DICE to "Dice Duel",
+                        BotEngine.KIND_CUSTOM_APP to "Command Bot"
+                    ).forEach { (id, label) ->
+                        FilterChip(
+                            selected = gameKind == id,
+                            onClick = { gameKind = id },
+                            label = { Text(label, maxLines = 1, softWrap = false) }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (gameKind == BotEngine.KIND_CHANNEL_MANAGER || gameKind == BotEngine.KIND_GROUP_ADMIN) {
+            Surface(color = tg.cardBg, shape = RoundedCornerShape(16.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (gameKind == BotEngine.KIND_CHANNEL_MANAGER) "CHANNEL AUTOMATION RULES" else "GROUP MODERATION RULES",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tg.accent,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (gameKind == BotEngine.KIND_CHANNEL_MANAGER) {
+                        OutlinedTextField(
+                            value = signatureText,
+                            onValueChange = { signatureText = it },
+                            label = { Text("Auto-signature footer") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Auto-pin broadcast announcements", style = MaterialTheme.typography.bodyMedium, color = tg.textPrimary, modifier = Modifier.weight(1f))
+                            Switch(checked = autoPinEnabled, onCheckedChange = { autoPinEnabled = it })
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = floodLimitText,
+                            onValueChange = { floodLimitText = it },
+                            label = { Text("Anti-flood limit") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Block unapproved external links", style = MaterialTheme.typography.bodyMedium, color = tg.textPrimary, modifier = Modifier.weight(1f))
+                        Switch(checked = linkFilterEnabled, onCheckedChange = { linkFilterEnabled = it })
+                    }
+                }
+            }
+        }
+
+        Surface(color = tg.cardBg, shape = RoundedCornerShape(16.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("SLASH COMMANDS", style = MaterialTheme.typography.labelMedium, color = tg.accent, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = cmdInput,
+                    onValueChange = { cmdInput = it },
+                    label = { Text("/command") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = replyInput,
+                    onValueChange = { replyInput = it },
+                    label = { Text("Bot Response") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 OutlinedButton(
                     onClick = {
                         val c = if (cmdInput.trim().startsWith("/")) cmdInput.trim() else "/${cmdInput.trim()}"
@@ -635,13 +808,21 @@ private fun CreateBotBuilderTab(
         Button(
             onClick = {
                 if (name.isNotBlank()) {
+                    val enriched = commands.toMutableList()
+                    if (gameKind == BotEngine.KIND_CHANNEL_MANAGER) {
+                        enriched.removeAll { it.first == "/signature" }
+                        if (signatureText.isNotBlank()) enriched.add("/signature" to "Auto-signature: $signatureText")
+                    } else if (gameKind == BotEngine.KIND_GROUP_ADMIN) {
+                        enriched.removeAll { it.first == "/antiflood" }
+                        enriched.add("/antiflood" to "Limit: $floodLimitText • Link filter: ${if (linkFilterEnabled) "ON" else "OFF"}")
+                    }
                     onCreate(
                         name,
                         username.ifBlank { name },
-                        description.ifBlank { "Built with Mariagram BotFather" },
+                        description.ifBlank { "Built with Mariagram Bot Studio" },
                         appType,
                         gameKind,
-                        commands.toList()
+                        enriched
                     )
                 }
             },
@@ -686,10 +867,11 @@ fun BotAppRunnerDialog(
         },
         text = {
             when (bot.gameKind) {
-                "TICTACTOE" -> TicTacToeMiniGame(onWin = { score -> onUpdateHighScore(bot.highScore + score) })
-                "TAPPER" -> LightningTapperGame(bestScore = bot.highScore, onFinishScore = onUpdateHighScore)
-                "QUIZ" -> NostrTriviaQuizGame(onFinishScore = onUpdateHighScore)
-                "DICE" -> LuckyDiceGame(onFinishScore = onUpdateHighScore)
+                BotEngine.KIND_DUEL_RPS -> RockPaperScissorsDuelGame(onWin = { score -> onUpdateHighScore(bot.highScore + score) })
+                BotEngine.KIND_TICTACTOE -> TicTacToeMiniGame(onWin = { score -> onUpdateHighScore(bot.highScore + score) })
+                BotEngine.KIND_TAPPER -> LightningTapperGame(bestScore = bot.highScore, onFinishScore = onUpdateHighScore)
+                BotEngine.KIND_QUIZ -> NostrTriviaQuizGame(onFinishScore = onUpdateHighScore)
+                BotEngine.KIND_DICE -> LuckyDiceGame(onFinishScore = onUpdateHighScore)
                 else -> BotCommandConsole(bot = bot)
             }
         },
@@ -697,6 +879,51 @@ fun BotAppRunnerDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
+}
+
+@Composable
+private fun RockPaperScissorsDuelGame(onWin: (Int) -> Unit) {
+    val choices = listOf("✊ Rock", "✋ Paper", "✌️ Scissors")
+    var resultText by remember { mutableStateOf("Pick your move to duel the Arena Bot!") }
+    var lastPair by remember { mutableStateOf("") }
+    var wins by remember { mutableIntStateOf(0) }
+
+    fun play(playerIdx: Int) {
+        val botIdx = Random.nextInt(3)
+        lastPair = "You: ${choices[playerIdx]}  vs  Bot: ${choices[botIdx]}"
+        resultText = when {
+            playerIdx == botIdx -> "🤝 Draw! Rematch?"
+            (playerIdx == 0 && botIdx == 2) || (playerIdx == 1 && botIdx == 0) || (playerIdx == 2 && botIdx == 1) -> {
+                wins += 1
+                onWin(10)
+                "🎉 You won the duel! (+10 pts)"
+            }
+            else -> "🤖 Bot won this round!"
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("Duel Wins: $wins", style = MaterialTheme.typography.labelLarge, color = TgBlue, fontWeight = FontWeight.Bold)
+        if (lastPair.isNotEmpty()) {
+            Text(lastPair, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        }
+        Text(resultText, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            choices.forEachIndexed { idx, label ->
+                OutlinedButton(
+                    onClick = { play(idx) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(label, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
 }
 
 @Composable

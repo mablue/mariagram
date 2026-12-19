@@ -90,6 +90,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -117,6 +118,7 @@ import com.example.data.MapPin
 import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
 import com.example.nostr.Geohash
+import com.example.nostr.NostrEvent
 import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.ReportRequest
 import com.example.ui.components.TagPillRow
@@ -252,9 +254,18 @@ fun WorldMapScreen(
         }
     }
 
-    val availableMapTags = remember(mapPins) {
+    val nowSec = remember(mapPins) { NostrEvent.unixNow() }
+
+    val activePins = remember(mapPins, nowSec) {
+        mapPins.filter { pin ->
+            !NostrRepository.isDeletedAccountName(pin.title) &&
+                !NostrRepository.isMapPinExpired(pin.lastActiveSec, nowSec)
+        }
+    }
+
+    val availableMapTags = remember(activePins) {
         val counts = LinkedHashMap<String, Int>()
-        mapPins.forEach { p ->
+        activePins.forEach { p ->
             p.tags.forEach { t ->
                 counts[t] = (counts[t] ?: 0) + 1
             }
@@ -262,12 +273,12 @@ fun WorldMapScreen(
         counts.entries.sortedByDescending { it.value }.take(18).map { it.key to it.value }
     }
 
-    val filteredPins = remember(mapPins, activeFilter, selectedTagFilter, mapSearchQuery) {
+    val filteredPins = remember(activePins, activeFilter, selectedTagFilter, mapSearchQuery) {
         val byType = when (activeFilter) {
-            MapFilter.ALL -> mapPins
-            MapFilter.USERS -> mapPins.filter { !it.isGroup }
-            MapFilter.GROUPS -> mapPins.filter { it.isGroup && !it.isChannel }
-            MapFilter.CHANNELS -> mapPins.filter { it.isChannel }
+            MapFilter.ALL -> activePins
+            MapFilter.USERS -> activePins.filter { !it.isGroup }
+            MapFilter.GROUPS -> activePins.filter { it.isGroup && !it.isChannel }
+            MapFilter.CHANNELS -> activePins.filter { it.isChannel }
         }
         val tag = selectedTagFilter
         val byTag = if (tag.isNullOrBlank()) byType
@@ -579,6 +590,10 @@ fun WorldMapScreen(
                     val renderFullAvatar = !pin.isGroup && fullAvatarRendered < MAX_FULL_AVATAR_PINS
                     if (renderFullAvatar) fullAvatarRendered++
 
+                    val pinOpacity = NostrRepository.mapPinOpacity(pin.lastActiveSec, nowSec)
+                    val ageDays = if (pin.lastActiveSec > 0L && nowSec > pin.lastActiveSec) {
+                        (nowSec - pin.lastActiveSec) / 86_400L
+                    } else 0L
                     Box(
                         modifier = Modifier
                             .offset {
@@ -587,6 +602,7 @@ fun WorldMapScreen(
                                     (py - with(density) { 48.dp.toPx() }).roundToInt()
                                 )
                             }
+                            .alpha(pinOpacity)
                             .clickable { selectedPin = pin }
                             .testTag("map_pin_${pin.id}")
                     ) {
@@ -690,11 +706,13 @@ fun WorldMapScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (pin.tags.isNotEmpty()) {
+                                    if (pin.tags.isNotEmpty() || ageDays > NostrRepository.MAP_INACTIVITY_FADE_1_DAYS) {
+                                        val tagPart = pin.tags.take(2).joinToString(" ") { "#$it" }
+                                        val agePart = if (ageDays > NostrRepository.MAP_INACTIVITY_FADE_1_DAYS) "${ageDays}d" else ""
                                         Text(
-                                            text = pin.tags.take(2).joinToString(" ") { "#$it" },
+                                            text = listOf(tagPart, agePart).filter { it.isNotEmpty() }.joinToString(" • "),
                                             fontSize = 9.sp,
-                                            color = tg.accent,
+                                            color = if (ageDays > NostrRepository.MAP_INACTIVITY_FADE_2_DAYS) tg.textSecondary else tg.accent,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -1027,6 +1045,7 @@ fun WorldMapScreen(
                             val refLat = userLocation?.first ?: centerLat
                             val refLon = userLocation?.second ?: centerLon
                             val dist = Geohash.formatDistance(Geohash.distanceKm(refLat, refLon, pin.lat, pin.lon))
+                            val cardAlpha = NostrRepository.mapPinOpacity(pin.lastActiveSec, nowSec)
                             Surface(
                                 onClick = {
                                     centerLat = pin.lat
@@ -1038,6 +1057,7 @@ fun WorldMapScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .width(208.dp)
+                                    .alpha(cardAlpha)
                                     .border(1.dp, tg.divider, RoundedCornerShape(14.dp))
                             ) {
                                 Row(

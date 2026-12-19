@@ -13,13 +13,8 @@
 *.aab
 *.dex
 
-# Keystores & local env (never commit private release keys or passwords)
-*.jks
-*.keystore
-*.p12
-keystore/*.txt
-keystore/*.properties
-keystore/*.base64
+# Local env & temporary debug keystore (keep private-repo release keystore tracked)
 .env
 .env*.local
 debug.keystore
+keystore/*.base64

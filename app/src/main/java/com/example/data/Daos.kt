@@ -44,8 +44,8 @@ interface ProfileDao {
     @Query("UPDATE profiles SET inboxRelaysJson = :relaysJson WHERE pubkey = :pubkey")
     suspend fun setInboxRelays(pubkey: String, relaysJson: String)
 
-    @Query("UPDATE profiles SET geohash = :geohash, latitude = :lat, longitude = :lon WHERE pubkey = :pubkey")
-    suspend fun setLocation(pubkey: String, geohash: String, lat: Double, lon: Double)
+    @Query("UPDATE profiles SET geohash = :geohash, latitude = :lat, longitude = :lon, updatedAt = CASE WHEN :updatedAt > updatedAt THEN :updatedAt ELSE updatedAt END WHERE pubkey = :pubkey")
+    suspend fun setLocation(pubkey: String, geohash: String, lat: Double, lon: Double, updatedAt: Long = 0L)
 
     @Query("UPDATE profiles SET tags = :tags WHERE pubkey = :pubkey")
     suspend fun setTags(pubkey: String, tags: String)
@@ -55,6 +55,12 @@ interface ProfileDao {
 
     @Query("UPDATE profiles SET isMariagramUser = :isMariagram WHERE pubkey = :pubkey")
     suspend fun setMariagramUser(pubkey: String, isMariagram: Boolean)
+
+    @Query("DELETE FROM profiles WHERE pubkey = :pubkey")
+    suspend fun deleteByPubkey(pubkey: String)
+
+    @Query("DELETE FROM profiles WHERE LOWER(TRIM(COALESCE(name, ''))) = 'deleted account'")
+    suspend fun deleteTombstoneProfiles()
 
     @Query("DELETE FROM profiles WHERE pubkey != :selfPub AND isContact = 0 AND isMariagramUser = 0 AND ('dm:' || pubkey) NOT IN (SELECT DISTINCT dialogKey FROM messages) AND pubkey NOT IN (SELECT DISTINCT pubkey FROM group_members)")
     suspend fun deleteNonMariagramStrangers(selfPub: String)
@@ -163,6 +169,9 @@ interface MessageDao {
     @Query("SELECT COUNT(*) FROM messages WHERE dialogKey = :dialogKey AND isSpamQuarantined = 1")
     fun observeQuarantinedCountForDialog(dialogKey: String): Flow<Int>
 
+    @Query("SELECT * FROM messages WHERE dialogKey LIKE 'group:%' AND isSpamQuarantined = 0 AND messageType = 'TEXT' AND LENGTH(TRIM(text)) > 0 ORDER BY dateSec DESC LIMIT 200")
+    fun observeGroupTextMessages(): Flow<List<MessageEntity>>
+
     @Query("SELECT * FROM messages WHERE eventId = :eventId LIMIT 1")
     suspend fun getByEventId(eventId: String): MessageEntity?
 
@@ -210,6 +219,9 @@ interface MessageDao {
 
     @Query("DELETE FROM messages WHERE expiresAtSec > 0 AND expiresAtSec <= :nowSec")
     suspend fun purgeExpired(nowSec: Long)
+
+    @Query("DELETE FROM messages WHERE isSpamQuarantined = 1 AND spamDetectedBy = 'ENVELOPE_SHIELD'")
+    suspend fun deleteUnverifiedEnvelopeQuarantined()
 
     @Query("DELETE FROM messages WHERE eventId = :eventId")
     suspend fun deleteByEventId(eventId: String)
@@ -267,6 +279,9 @@ interface StoryDao {
 
     @Query("DELETE FROM stories WHERE eventId = :eventId")
     suspend fun deleteById(eventId: String)
+
+    @Query("DELETE FROM stories WHERE pubkey = :pubkey")
+    suspend fun deleteByPubkey(pubkey: String)
 
     @Query("DELETE FROM stories")
     suspend fun deleteAll()
@@ -333,6 +348,9 @@ interface ModerationDao {
 
     @Query("DELETE FROM moderation_flags WHERE targetType = 'SPAM_AUTO'")
     suspend fun deleteAutoSpamFlags()
+
+    @Query("DELETE FROM moderation_flags WHERE targetType = 'SPAM_AUTO' AND (reportReason LIKE '%Mariagram-Only Mode%' OR reportReason LIKE '%Unverified external%')")
+    suspend fun deleteEnvelopeShieldFlags()
 
     @Query("DELETE FROM moderation_flags")
     suspend fun deleteAll()

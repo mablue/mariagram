@@ -386,6 +386,11 @@ private fun QuarantinedMessageCard(
                     modifier = Modifier.padding(10.dp)
                 )
             }
+            Text(
+                text = stringResource(R.string.quarantine_action_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = tg.textSecondary
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -395,30 +400,53 @@ private fun QuarantinedMessageCard(
                     onClick = { onRestore(false) },
                     colors = ButtonDefaults.buttonColors(containerColor = TgOnlineGreen, contentColor = Color.White),
                     shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("restore_quarantined_${message.eventId}")
                 ) {
                     Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.btn_not_spam_restore), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        stringResource(R.string.btn_not_spam_restore),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 OutlinedButton(
                     onClick = { onRestore(true) },
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("trust_quarantined_${message.eventId}")
                 ) {
                     Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp), tint = TgBlue)
                     Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.btn_restore_trust), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        stringResource(R.string.btn_restore_trust),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TgBlue,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-            }
-            TextButton(
-                onClick = onDelete,
-                colors = ButtonDefaults.textButtonColors(contentColor = TgRoseError),
-                modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)
-            ) {
-                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.btn_delete))
+                OutlinedButton(
+                    onClick = onDelete,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TgRoseError),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("delete_quarantined_${message.eventId}")
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        stringResource(R.string.btn_delete),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

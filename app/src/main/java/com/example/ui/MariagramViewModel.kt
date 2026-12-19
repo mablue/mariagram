@@ -20,6 +20,7 @@ import com.example.data.MessageEntity
 import com.example.data.ModerationFlagEntity
 import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
+import com.example.data.PublicPostItem
 import com.example.data.StoryEntity
 import com.example.data.UsernameAvailability
 import com.example.mesh.DiscoveredMeshPeer
@@ -97,6 +98,9 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CollectiveSnapshot())
 
     val mapPins: StateFlow<List<MapPin>> = repo.mapPins
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val publicPosts: StateFlow<List<PublicPostItem>> = repo.publicPosts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val stories: StateFlow<List<StoryEntity>> = repo.observeStories()

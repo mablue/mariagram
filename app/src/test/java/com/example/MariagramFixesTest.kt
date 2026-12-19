@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import com.example.avatar.AvatarConfig
+import com.example.data.BotEngine
 import com.example.data.DialogItem
 import com.example.data.DmSpamRisk
 import com.example.data.DmSpamShield
@@ -279,6 +280,7 @@ class MariagramFixesTest {
             )
         )
 
+        db.kvDao().deleteAll()
         repo.runOneTimeNetworkIsolationCleanup(selfPub)
 
         // Legacy remote reports, SPAM_AUTO flags, unjoined non-Mariagram rooms & strangers are purged
@@ -303,17 +305,24 @@ class MariagramFixesTest {
         repo.processIncomingEvent("safety", foreignReport)
         assertTrue(db.networkReportDao().observeAll().first().isEmpty())
 
-        // Incoming Mariagram-scoped kind:1984 report IS accepted
+        // Incoming Mariagram-scoped kind:1984 report WITH valid proof IS accepted
         val mariagramReport = NostrEvent(
             id = "mg_rep_1",
             pubkey = randomReporterPub,
             createdAt = 2001L,
             kind = 1984,
-            tags = listOf(
-                listOf("p", globalSpamStrangerPub, "spam"),
-                listOf("L", NostrRepository.MARIAGRAM_SAFETY_NAMESPACE),
-                listOf("l", "spam", NostrRepository.MARIAGRAM_SAFETY_NAMESPACE),
-                listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG)
+            tags = MariagramEnvelope.attachPublicProof(
+                tags = listOf(
+                    listOf("p", globalSpamStrangerPub, "spam"),
+                    listOf("L", NostrRepository.MARIAGRAM_SAFETY_NAMESPACE),
+                    listOf("l", "spam", NostrRepository.MARIAGRAM_SAFETY_NAMESPACE),
+                    listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG)
+                ),
+                pubkey = randomReporterPub,
+                kind = 1984,
+                createdAt = 2001L,
+                scopeKey = "",
+                content = "Mariagram spam report"
             ),
             content = "Mariagram spam report",
             sig = "0".repeat(128)
@@ -323,7 +332,24 @@ class MariagramFixesTest {
         assertEquals(1, storedReports.size)
         assertEquals("mg_rep_1", storedReports.first().reportId)
 
-        // Foreign directory room without Mariagram tags is rejected; Mariagram room is accepted
+        // Spoofed kind:1984 report WITH Mariagram namespace tag but NO cryptographic proof is rejected
+        val spoofedReport = NostrEvent(
+            id = "spoof_rep_1",
+            pubkey = randomReporterPub,
+            createdAt = 2001L,
+            kind = 1984,
+            tags = listOf(
+                listOf("p", contactPub, "spam"),
+                listOf("L", NostrRepository.MARIAGRAM_SAFETY_NAMESPACE),
+                listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG)
+            ),
+            content = "Spoofed external report",
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("safety", spoofedReport)
+        assertEquals(1, db.networkReportDao().observeAll().first().size)
+
+        // Foreign directory room without Mariagram proof is rejected; Mariagram room with proof is accepted
         val foreignDirRoom = NostrEvent(
             id = "dir_foreign",
             pubkey = randomReporterPub,
@@ -341,10 +367,17 @@ class MariagramFixesTest {
             pubkey = randomReporterPub,
             createdAt = 2003L,
             kind = 39000,
-            tags = listOf(
-                listOf("d", "mg_room"),
-                listOf("name", "Mariagram Lounge"),
-                listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG)
+            tags = MariagramEnvelope.attachPublicProof(
+                tags = listOf(
+                    listOf("d", "mg_room"),
+                    listOf("name", "Mariagram Lounge"),
+                    listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG)
+                ),
+                pubkey = randomReporterPub,
+                kind = 39000,
+                createdAt = 2003L,
+                scopeKey = "mg_room",
+                content = ""
             ),
             content = "",
             sig = "0".repeat(128)
@@ -355,7 +388,7 @@ class MariagramFixesTest {
         assertFalse(storedRoom!!.isJoined)
         assertTrue(storedRoom.isMariagramGroup)
 
-        // Foreign story without mariagram-story tag is ignored
+        // Foreign story without mariagram-story tag/proof is ignored
         val foreignNote = NostrEvent(
             id = "note_foreign",
             pubkey = contactPub,
@@ -373,7 +406,14 @@ class MariagramFixesTest {
             pubkey = contactPub,
             createdAt = 2005L,
             kind = 1,
-            tags = listOf(listOf("t", "mariagram-story")),
+            tags = MariagramEnvelope.attachPublicProof(
+                tags = listOf(listOf("t", "mariagram-story")),
+                pubkey = contactPub,
+                kind = 1,
+                createdAt = 2005L,
+                scopeKey = "",
+                content = "Hello Mariagram!"
+            ),
             content = "Hello Mariagram!",
             sig = "0".repeat(128)
         )
@@ -408,32 +448,48 @@ class MariagramFixesTest {
         val firstOwner = "7".repeat(64)
         val lateClaimant = "8".repeat(64)
 
-        // Earliest claimant registers @aria_dev first
+        // Earliest claimant registers @aria_dev first (with valid Mariagram proof)
+        val firstContent = """{"name":"Aria","mariagram_username":"aria_dev"}"""
         val firstEvent = NostrEvent(
             id = "prof_first",
             pubkey = firstOwner,
             createdAt = 5000L,
             kind = 0,
-            tags = listOf(
-                listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG),
-                listOf("t", NostrRepository.usernameTag("aria_dev"))
+            tags = MariagramEnvelope.attachPublicProof(
+                tags = listOf(
+                    listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG),
+                    listOf("t", NostrRepository.usernameTag("aria_dev"))
+                ),
+                pubkey = firstOwner,
+                kind = 0,
+                createdAt = 5000L,
+                scopeKey = "",
+                content = firstContent
             ),
-            content = """{"name":"Aria","mariagram_username":"aria_dev"}""",
+            content = firstContent,
             sig = "0".repeat(128)
         )
         repo.processIncomingEvent("profiles", firstEvent)
 
-        // Later user tries to claim the same @aria_dev handle
+        // Later user tries to claim the same @aria_dev handle (with valid proof)
+        val conflictContent = """{"name":"Copycat","mariagram_username":"aria_dev"}"""
         val conflictingEvent = NostrEvent(
             id = "prof_conflict",
             pubkey = lateClaimant,
             createdAt = 6000L,
             kind = 0,
-            tags = listOf(
-                listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG),
-                listOf("t", NostrRepository.usernameTag("aria_dev"))
+            tags = MariagramEnvelope.attachPublicProof(
+                tags = listOf(
+                    listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG),
+                    listOf("t", NostrRepository.usernameTag("aria_dev"))
+                ),
+                pubkey = lateClaimant,
+                kind = 0,
+                createdAt = 6000L,
+                scopeKey = "",
+                content = conflictContent
             ),
-            content = """{"name":"Copycat","mariagram_username":"aria_dev"}""",
+            content = conflictContent,
             sig = "0".repeat(128)
         )
         repo.processIncomingEvent("profiles", conflictingEvent)
@@ -737,5 +793,64 @@ class MariagramFixesTest {
         )
         repo.processIncomingEvent("directory", nsfwCard)
         assertNull(db.groupDao().getByKey("${relay}'nsfw_card"))
+    }
+
+    @Test
+    fun deletedAccountTombstonePurgeMapExpiryAndBotPresetsWork() = runBlocking {
+        // 1. 90-day map inactivity opacity & expiry thresholds
+        val nowSec = 1_800_000_000L
+        assertEquals(1.0f, NostrRepository.mapPinOpacity(nowSec - 2 * 86_400L, nowSec), 0.01f)
+        assertEquals(0.72f, NostrRepository.mapPinOpacity(nowSec - 20 * 86_400L, nowSec), 0.01f)
+        assertEquals(0.42f, NostrRepository.mapPinOpacity(nowSec - 60 * 86_400L, nowSec), 0.01f)
+        assertFalse(NostrRepository.isMapPinExpired(nowSec - 89 * 86_400L, nowSec))
+        assertTrue(NostrRepository.isMapPinExpired(nowSec - 91 * 86_400L, nowSec))
+
+        // 2. Deleted account detection & tombstone purge
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val db = MariagramDatabase.getInstance(ctx)
+        val repo = NostrRepository(ctx)
+        val deadPub = "d".repeat(64)
+        val selfPub = "e".repeat(64)
+
+        assertTrue(NostrRepository.isDeletedAccountName("Deleted Account"))
+        assertTrue(NostrRepository.isDeletedAccountName("deleted user"))
+        assertFalse(NostrRepository.isDeletedAccountName("Aria"))
+
+        db.kvDao().deleteAll()
+        db.profileDao().upsert(ProfileEntity(pubkey = deadPub, name = "Deleted Account", isContact = true, isMariagramUser = true))
+        repo.runOneTimeNetworkIsolationCleanup(selfPub)
+        assertNull(db.profileDao().getByPubkey(deadPub))
+
+        // Incoming verified tombstone event removes profile instead of showing "Deleted Account"
+        val alivePub = "f".repeat(64)
+        db.profileDao().upsert(ProfileEntity(pubkey = alivePub, name = "TempUser", isContact = true, isMariagramUser = true))
+        val tombContent = """{"name":"Deleted Account","deleted":true}"""
+        val tombEvent = NostrEvent(
+            id = "tomb_ev_1",
+            pubkey = alivePub,
+            createdAt = 1_750_000_000L,
+            kind = 0,
+            tags = MariagramEnvelope.attachPublicProof(
+                tags = listOf(listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG)),
+                pubkey = alivePub,
+                kind = 0,
+                createdAt = 1_750_000_000L,
+                scopeKey = "",
+                content = tombContent
+            ),
+            content = tombContent,
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("profiles", tombEvent)
+        assertNull(db.profileDao().getByPubkey(alivePub))
+
+        // 3. Specialized BotEngine presets (Channel Manager, Group Admin, RPS Duel)
+        val presets = BotEngine.createBuiltInPresets(nowSec)
+        assertTrue(presets.any { it.gameKind == BotEngine.KIND_CHANNEL_MANAGER })
+        assertTrue(presets.any { it.gameKind == BotEngine.KIND_GROUP_ADMIN })
+        assertTrue(presets.any { it.gameKind == BotEngine.KIND_DUEL_RPS })
+        assertTrue(BotEngine.isDuelBot(BotEngine.KIND_DUEL_RPS))
+        assertTrue(BotEngine.isDuelBot(BotEngine.KIND_TICTACTOE))
+        assertFalse(BotEngine.isDuelBot(BotEngine.KIND_CHANNEL_MANAGER))
     }
 }

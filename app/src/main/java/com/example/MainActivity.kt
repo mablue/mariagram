@@ -214,6 +214,7 @@ private fun MariagramMainTabsHost(
     val directoryHasMore by vm.directoryHasMore.collectAsStateWithLifecycle()
     val stories by vm.stories.collectAsStateWithLifecycle()
     val mapPins by vm.mapPins.collectAsStateWithLifecycle()
+    val publicPosts by vm.publicPosts.collectAsStateWithLifecycle()
     val bots by vm.bots.collectAsStateWithLifecycle()
     val userLocation by vm.userLocation.collectAsStateWithLifecycle()
     val pendingMapFocus by vm.pendingMapFocus.collectAsStateWithLifecycle()
@@ -260,6 +261,7 @@ private fun MariagramMainTabsHost(
         directoryHasMore = directoryHasMore,
         stories = stories,
         mapPins = mapPins,
+        publicPosts = publicPosts,
         bots = bots,
         userLocation = userLocation,
         pendingMapFocus = pendingMapFocus,

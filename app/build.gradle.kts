@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -9,11 +11,24 @@ android {
     compileSdk = 36
 
     defaultConfig {
+        val versionPropsFile = rootProject.file("version.properties")
+        val versionProps = Properties().apply {
+            if (versionPropsFile.exists()) {
+                versionPropsFile.inputStream().use { load(it) }
+            }
+        }
+        val baseMajor = versionProps.getProperty("MAJOR", "1").trim()
+        val baseMinor = versionProps.getProperty("MINOR", "0").trim()
+        val baseVersionCode = versionProps.getProperty("BASE_VERSION_CODE", "1").trim().toIntOrNull() ?: 1
+        val resolvedVersionCode = project.findProperty("appVersionCode")?.toString()?.toIntOrNull() ?: baseVersionCode
+        val resolvedVersionName = project.findProperty("appVersionName")?.toString()?.takeIf { it.isNotBlank() }
+            ?: "$baseMajor.$baseMinor.0"
+
         applicationId = "com.aistudio.mariagram.krmzqt"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
