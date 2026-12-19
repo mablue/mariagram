@@ -119,15 +119,24 @@ jobs:
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
             TEMP_KS=true
             SIGN_SOURCE="GitHub Secrets"
-          # Priority 2: Permanent keystore stored in private repo keystore/ folder
-          elif [ -f "keystore/mariagram-release.jks" ] && [ -f "keystore/keystore-passwords.properties" ]; then
-            KS_PATH="keystore/mariagram-release.jks"
+          # Priority 2: Permanent keystore stored in private repo keystore/ folder (.jks or .jks.base64)
+          elif [ -f "keystore/keystore-passwords.properties" ] && { [ -f "keystore/mariagram-release.jks" ] || [ -f "keystore/mariagram-release.jks.base64" ]; }; then
+            if [ -f "keystore/mariagram-release.jks" ]; then
+              KS_PATH="keystore/mariagram-release.jks"
+              SIGN_SOURCE="keystore/mariagram-release.jks"
+            else
+              KS_PATH="${RUNNER_TEMP}/mariagram-release.jks"
+              tr -d '\r\n ' < keystore/mariagram-release.jks.base64 | base64 -d > "$KS_PATH"
+              TEMP_KS=true
+              SIGN_SOURCE="keystore/mariagram-release.jks.base64"
+            fi
             RELEASE_STORE_PASSWORD=$(grep -E '^STORE_PASSWORD=' keystore/keystore-passwords.properties | cut -d'=' -f2- | tr -d '\r\n')
             RELEASE_KEY_ALIAS=$(grep -E '^KEY_ALIAS=' keystore/keystore-passwords.properties | cut -d'=' -f2- | tr -d '\r\n')
             RELEASE_KEY_PASSWORD=$(grep -E '^KEY_PASSWORD=' keystore/keystore-passwords.properties | cut -d'=' -f2- | tr -d '\r\n')
             export RELEASE_STORE_PASSWORD RELEASE_KEY_PASSWORD
-            SIGN_SOURCE="keystore/mariagram-release.jks"
           else
+            echo "Contents of keystore/:"
+            ls -la keystore/ 2>/dev/null || echo "(keystore/ directory missing)"
             echo "::error::Permanent release keystore not found in GitHub Secrets or keystore/ directory."
             exit 1
           fi

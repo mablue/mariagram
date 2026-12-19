@@ -17,4 +17,3 @@
 .env
 .env*.local
 debug.keystore
-keystore/*.base64
