@@ -186,7 +186,7 @@ fun MiniAppBubbleContent(
             Button(
                 onClick = { onLaunch(parsed) },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (message.isOutgoing) Color.White.copy(alpha = 0.24f) else tg.accent,
+                    containerColor = TgBlue,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(12.dp),

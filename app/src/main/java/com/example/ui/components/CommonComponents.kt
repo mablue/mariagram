@@ -65,10 +65,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.core.graphics.drawable.toBitmap
+import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.example.R
 import com.example.avatar.AvatarConfig
 import com.example.avatar.FunnyAvatarCanvas
+import com.example.safety.MediaSafetyShield
+import com.example.safety.SafeVisualMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.data.NostrRepository
 import com.example.data.ProfileEntity
 import com.example.data.UsernameAvailability
@@ -163,6 +179,39 @@ fun NostrAvatar(
         palette[(seed.hashCode() and 0x7FFFFFFF) % palette.size]
     }
     val customAvatar = remember(avatarJson) { AvatarConfig.fromJsonString(avatarJson) }
+    val safetyMode by MediaSafetyShield.mode.collectAsState()
+    val safetyVerdicts by MediaSafetyShield.verdicts.collectAsState()
+    val context = LocalContext.current
+    val validExternalUrl = allowExternalPhoto && !imageUrl.isNullOrBlank() && imageUrl.startsWith("https://")
+    val cachedVerdict = if (validExternalUrl) safetyVerdicts[imageUrl] else null
+    val metaFlagged = remember(imageUrl) {
+        if (validExternalUrl) MediaSafetyShield.checkMetadata(imageUrl)?.isFlagged == true else false
+    }
+    val replaceWithSafeAvatar = validExternalUrl && (
+        safetyMode == SafeVisualMode.STRICT ||
+            (safetyMode == SafeVisualMode.BALANCED && (cachedVerdict?.isFlagged == true || metaFlagged))
+        )
+
+    // Lightweight offline pixel screening runs once per unique external avatar URL when Balanced mode is on.
+    LaunchedEffect(imageUrl, safetyMode, customAvatar) {
+        if (validExternalUrl && customAvatar == null && safetyMode == SafeVisualMode.BALANCED && cachedVerdict == null && imageUrl != null) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val req = ImageRequest.Builder(context)
+                        .data(imageUrl)
+                        .size(96, 96)
+                        .allowHardware(false)
+                        .build()
+                    val result = ImageLoader(context).execute(req)
+                    if (result is SuccessResult) {
+                        val bmp = result.drawable.toBitmap(width = 64, height = 64)
+                        val verdict = MediaSafetyShield.analyzeBitmap(bmp)
+                        MediaSafetyShield.recordVerdict(imageUrl, verdict)
+                    }
+                }
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -187,7 +236,7 @@ fun NostrAvatar(
                     modifier = Modifier.matchParentSize()
                 )
             }
-            allowExternalPhoto && !imageUrl.isNullOrBlank() && imageUrl.startsWith("https://") -> {
+            validExternalUrl && !replaceWithSafeAvatar -> {
                 AsyncImage(
                     model = imageUrl,
                     contentDescription = title,
@@ -217,6 +266,139 @@ fun NostrAvatar(
                     headOnly = !preferFullBody,
                     modifier = Modifier.matchParentSize()
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Wraps any external/remote photo with offline MediaSafetyShield screening and community report
+ * protection. Flagged (or Strict-mode) media is obscured until the user explicitly taps to reveal.
+ */
+@Composable
+fun SafeRemotePhotoBox(
+    model: Any?,
+    contentDescription: String,
+    safetyKey: String,
+    isCommunityFlagged: Boolean = false,
+    onReport: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val tg = LocalTelegramColors.current
+    val safetyMode by MediaSafetyShield.mode.collectAsState()
+    val safetyVerdicts by MediaSafetyShield.verdicts.collectAsState()
+    val revealedKeys by MediaSafetyShield.revealedKeys.collectAsState()
+    val context = LocalContext.current
+
+    val verdict = safetyVerdicts[safetyKey] ?: remember(safetyKey) { MediaSafetyShield.checkMetadata(safetyKey) }
+    val isBlurred = remember(safetyKey, isCommunityFlagged, safetyMode, verdict, revealedKeys) {
+        MediaSafetyShield.shouldBlurExternalImage(
+            key = safetyKey,
+            isCommunityFlagged = isCommunityFlagged,
+            activeMode = safetyMode,
+            revealed = revealedKeys
+        )
+    }
+
+    LaunchedEffect(model, safetyKey, safetyMode) {
+        if (model != null && safetyMode == SafeVisualMode.BALANCED && safetyVerdicts[safetyKey] == null) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val req = ImageRequest.Builder(context)
+                        .data(model)
+                        .size(128, 128)
+                        .allowHardware(false)
+                        .build()
+                    val result = ImageLoader(context).execute(req)
+                    if (result is SuccessResult) {
+                        val bmp = result.drawable.toBitmap(width = 64, height = 64)
+                        MediaSafetyShield.recordVerdict(safetyKey, MediaSafetyShield.analyzeBitmap(bmp))
+                    }
+                }
+            }
+        }
+    }
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        AsyncImage(
+            model = model,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .matchParentSize()
+                .then(if (isBlurred) Modifier.blur(26.dp) else Modifier)
+        )
+        if (isBlurred) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color(0xFF141026).copy(alpha = 0.84f))
+                    .clickable { MediaSafetyShield.reveal(safetyKey) }
+                    .padding(12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = "Protected media",
+                        tint = MariagramLightPink,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Text(
+                        text = when {
+                            isCommunityFlagged -> "Hidden by community safety reports"
+                            safetyMode == SafeVisualMode.STRICT -> "Hidden (Child-Safe Strict Mode)"
+                            else -> verdict?.reason?.ifBlank { "Sensitive photo hidden offline" }
+                                ?: "Sensitive photo hidden offline"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { MediaSafetyShield.reveal(safetyKey) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.Visibility, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Text("Reveal", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (onReport != null) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = TgRoseError.copy(alpha = 0.90f),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { onReport() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Filled.Flag, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                    Text("Report", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -210,8 +210,8 @@ fun VoiceMessageBubbleContent(
         Surface(
             onClick = { togglePlay() },
             shape = CircleShape,
-            color = if (message.isOutgoing) Color.White.copy(alpha = 0.24f) else tg.accent,
-            modifier = Modifier.size(42.dp)
+            color = if (message.isOutgoing) com.example.ui.theme.TgBlue.copy(alpha = 0.88f) else com.example.ui.theme.TgBlue,
+            modifier = Modifier.size(48.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -417,25 +417,19 @@ fun AvatarStickerContent(message: MessageEntity) {
             val obj = JSONObject(message.extraJson ?: "{}")
             val poseName = obj.optString("pose", AvatarPose.WAVE.name)
             val pose = AvatarPose.entries.firstOrNull { it.name == poseName } ?: AvatarPose.WAVE
+            val anim = com.example.avatar.AnimatedStickerId.fromName(obj.optString("anim"), pose)
             val cfg = AvatarConfig.fromJsonString(obj.optString("avatar"))
                 ?: AvatarConfig.fromSeed(message.senderPubkey)
-            cfg.copy(pose = pose)
-        }.getOrElse { AvatarConfig.fromSeed(message.senderPubkey) }
+            cfg.copy(pose = pose) to anim
+        }.getOrElse { AvatarConfig.fromSeed(message.senderPubkey) to com.example.avatar.AnimatedStickerId.WAVE }
     }
 
-    Box(
-        modifier = Modifier
-            .size(width = 140.dp, height = 160.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Brush.verticalGradient(listOf(TgBlueDeep.copy(alpha = 0.7f), TgBlue.copy(alpha = 0.45f)))),
-        contentAlignment = Alignment.Center
-    ) {
-        FunnyAvatarCanvas(
-            config = parsed,
-            headOnly = false,
-            modifier = Modifier.size(width = 136.dp, height = 156.dp)
-        )
-    }
+    com.example.avatar.AnimatedAvatarSticker(
+        config = parsed.first,
+        sticker = parsed.second,
+        size = 152.dp,
+        showBadge = true
+    )
 }
 
 @Composable

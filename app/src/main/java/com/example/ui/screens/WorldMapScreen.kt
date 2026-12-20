@@ -162,6 +162,9 @@ fun WorldMapScreen(
     onToggleGroupLike: (String) -> Unit = {},
     onClearOwnPin: () -> Unit = {},
     onDeleteGroup: (String) -> Unit = {},
+    mapEvents: List<com.example.data.MapEventPin> = emptyList(),
+    onCreateMapEvent: (String, String, com.example.data.MapEventCategory, Double, Double, Int) -> Unit = { _, _, _, _, _, _ -> },
+    onToggleMapEventRsvp: (String) -> Unit = {},
     onReportTarget: (String, String, String, String, String, Boolean) -> Unit
 ) {
     val tg = LocalTelegramColors.current
@@ -196,6 +199,8 @@ fun WorldMapScreen(
     var reportRequest by remember { mutableStateOf<ReportRequest?>(null) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var showBroadcastDialog by remember { mutableStateOf(false) }
+    var showEventsSheet by remember { mutableStateOf(false) }
+    var showCreateEventDialog by remember { mutableStateOf(false) }
     var locationDeniedHint by remember { mutableStateOf(false) }
 
     LaunchedEffect(pendingFocus) {
@@ -947,6 +952,29 @@ fun WorldMapScreen(
                             Icon(Icons.Filled.AddLocationAlt, contentDescription = "Create local group", tint = tg.accent, modifier = Modifier.size(22.dp))
                         }
                     }
+
+                    val activeEventsCount = remember(mapEvents) {
+                        val now = System.currentTimeMillis() / 1000L
+                        mapEvents.count { !it.isExpired(now) }
+                    }
+                    Surface(
+                        onClick = { showEventsSheet = true },
+                        color = if (activeEventsCount > 0) TgBlue else tg.glassNavBg,
+                        shape = CircleShape,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .border(1.dp, if (activeEventsCount > 0) TgBlue else tg.glassNavBorder, CircleShape)
+                            .testTag("map_live_events_fab")
+                    ) {
+                        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (activeEventsCount > 0) "🎉$activeEventsCount" else "🎉",
+                                fontSize = if (activeEventsCount > 0) 14.sp else 19.sp,
+                                color = if (activeEventsCount > 0) Color.White else tg.textPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1542,6 +1570,49 @@ fun WorldMapScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showCreateGroupDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showEventsSheet) {
+        LiveMapEventsSheet(
+            events = mapEvents,
+            selfPubkey = selfPubkey,
+            nowSec = System.currentTimeMillis() / 1000L,
+            onDismiss = { showEventsSheet = false },
+            onCreateClick = {
+                showEventsSheet = false
+                showCreateEventDialog = true
+            },
+            onFocusEvent = { ev ->
+                centerLat = ev.lat.coerceIn(MapProjection.MIN_LAT, MapProjection.MAX_LAT)
+                centerLon = ev.lon.coerceIn(-180.0, 180.0)
+                zoomLevel = 12.5f
+                showEventsSheet = false
+            },
+            onToggleRsvp = onToggleMapEventRsvp,
+            onReportEvent = { ev ->
+                showEventsSheet = false
+                reportRequest = ReportRequest(
+                    targetKey = "map_event:${ev.eventId}",
+                    targetType = "MAP_EVENT",
+                    displayName = ev.title,
+                    pubkeyOrEventId = ev.eventId
+                )
+            }
+        )
+    }
+
+    if (showCreateEventDialog) {
+        val targetLat = userLocation?.first ?: centerLat
+        val targetLon = userLocation?.second ?: centerLon
+        CreateMapEventDialog(
+            lat = targetLat,
+            lon = targetLon,
+            onDismiss = { showCreateEventDialog = false },
+            onCreate = { title, desc, cat, hours ->
+                onCreateMapEvent(title, desc, cat, targetLat, targetLon, hours)
+                showCreateEventDialog = false
             }
         )
     }

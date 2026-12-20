@@ -39,6 +39,7 @@ import com.example.nostr.Bech32
 import com.example.ui.MariagramViewModel
 import com.example.ui.components.NsecBackupVaultDialog
 import com.example.ui.components.TelegramChatWallpaper
+import com.example.ui.screens.AudioCallOverlay
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.MainTabsScreen
@@ -118,6 +119,8 @@ class MainActivity : ComponentActivity() {
                             }
                             else -> {
                                 val currentSelfPubkey = selfPubkey ?: return@Surface
+                                val activeCall by vm.activeCall.collectAsStateWithLifecycle()
+                                val globalNowSec by vm.nowSec.collectAsStateWithLifecycle()
                                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                                     val isSplitLayout = maxWidth >= 840.dp
                                     if (isSplitLayout) {
@@ -183,6 +186,16 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                     }
+
+                                    AudioCallOverlay(
+                                        callState = activeCall,
+                                        nowSec = globalNowSec,
+                                        onAccept = vm::acceptIncomingCall,
+                                        onDecline = vm::declineIncomingCall,
+                                        onHangup = vm::hangupCall,
+                                        onToggleMute = vm::toggleCallMute,
+                                        onToggleSpeaker = vm::toggleCallSpeaker
+                                    )
                                 }
                             }
                         }
@@ -225,6 +238,12 @@ private fun MariagramMainTabsHost(
     val darkTheme by vm.darkTheme.collectAsStateWithLifecycle()
     val passcode by vm.passcode.collectAsStateWithLifecycle()
     val appLanguage by vm.appLanguage.collectAsStateWithLifecycle()
+    val chatFolders by vm.chatFolders.collectAsStateWithLifecycle()
+    val safeVisualMode by vm.safeVisualMode.collectAsStateWithLifecycle()
+    val mapEvents by vm.mapEvents.collectAsStateWithLifecycle()
+    val relayFailoverStatus by vm.relayFailoverStatus.collectAsStateWithLifecycle()
+    val turnConfig by vm.turnConfig.collectAsStateWithLifecycle()
+    val turnProbeStatus by vm.turnProbeStatus.collectAsStateWithLifecycle()
     val quarantinedMessages by vm.quarantinedMessages.collectAsStateWithLifecycle()
     val collectiveSnapshot by vm.collectiveSnapshot.collectAsStateWithLifecycle()
     val nsecBackedUp by vm.nsecBackedUp.collectAsStateWithLifecycle()
@@ -272,6 +291,20 @@ private fun MariagramMainTabsHost(
         darkTheme = darkTheme,
         hasPasscode = passcode != null,
         appLanguage = appLanguage,
+        chatFolders = chatFolders,
+        onSaveChatFolders = vm::saveChatFolders,
+        safeVisualMode = safeVisualMode,
+        onSetSafeVisualMode = vm::setSafeVisualMode,
+        mapEvents = mapEvents,
+        onCreateMapEvent = vm::createMapEvent,
+        onToggleMapEventRsvp = vm::toggleMapEventRsvp,
+        relayFailoverStatus = relayFailoverStatus,
+        onToggleAutoFailover = vm::setAutoRelayFailover,
+        onHealRelaysNow = vm::triggerRelayHealNow,
+        turnConfig = turnConfig,
+        turnProbeStatus = turnProbeStatus,
+        onSaveTurnConfig = vm::setTurnConfig,
+        onTestTurnServers = vm::testTurnServersNow,
         quarantinedMessages = quarantinedMessages,
         collectiveSnapshot = collectiveSnapshot,
         nsecBackedUp = nsecBackedUp,
@@ -461,6 +494,8 @@ private fun MariagramChatHost(
         onSendLocation = vm::sendLocationMessage,
         onOpenOnMap = vm::focusOnMap,
         onSendAvatarSticker = vm::sendAvatarSticker,
+        onSendAnimatedSticker = vm::sendAnimatedSticker,
+        onStartAudioCall = vm::startAudioCall,
         onSendMiniAppCard = vm::sendMiniAppCard,
         onCreateBot = vm::createBotOrApp,
         onEditBot = vm::editBotOrApp,

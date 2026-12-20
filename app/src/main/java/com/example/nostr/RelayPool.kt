@@ -39,6 +39,7 @@ interface RelayPoolListener {
     fun onEose(subscriptionId: String, relay: String)
     fun onOk(eventId: String, accepted: Boolean, message: String, relay: String)
     fun onNotice(relay: String, message: String)
+    fun onRelayConnectionResult(relay: String, connected: Boolean, latencyMs: Long? = null) {}
 }
 
 /**
@@ -231,6 +232,7 @@ class RelayPool(
         private var connectJob: Job? = null
         private var stopped = false
         private var failures = 0
+        private var connectStartMs = 0L
         private var pendingAuthEventId: String? = null
         private val outbox = Collections.synchronizedList(mutableListOf<String>())
         private val localSubs = ConcurrentHashMap<String, String>()
@@ -300,15 +302,18 @@ class RelayPool(
             } else {
                 okHttpClient
             }
+            connectStartMs = System.currentTimeMillis()
             socket = client.newWebSocket(req, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (stopped) {
                         webSocket.close(1000, "stopped")
                         return
                     }
+                    val rtt = (System.currentTimeMillis() - connectStartMs).coerceAtLeast(1L)
                     failures = 0
                     state = RelayState.CONNECTED
                     emitStatuses()
+                    listener.onRelayConnectionResult(url, connected = true, latencyMs = rtt)
                     flushSubscriptions(webSocket)
                     flushOutbox(webSocket)
                 }
@@ -336,6 +341,7 @@ class RelayPool(
             socket = null
             state = RelayState.DISCONNECTED
             emitStatuses()
+            listener.onRelayConnectionResult(url, connected = false, latencyMs = null)
             failures = (failures + 1).coerceAtMost(6)
             val delaySec = 1L shl failures
             connectJob?.cancel()

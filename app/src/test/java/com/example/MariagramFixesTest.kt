@@ -24,6 +24,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import com.example.avatar.AvatarConfig
 import com.example.data.BotEngine
+import com.example.data.ChatFolderConfig
+import com.example.data.ChatFolderDefaults
 import com.example.data.DialogItem
 import com.example.data.DmSpamRisk
 import com.example.data.DmSpamShield
@@ -852,5 +854,345 @@ class MariagramFixesTest {
         assertTrue(BotEngine.isDuelBot(BotEngine.KIND_DUEL_RPS))
         assertTrue(BotEngine.isDuelBot(BotEngine.KIND_TICTACTOE))
         assertFalse(BotEngine.isDuelBot(BotEngine.KIND_CHANNEL_MANAGER))
+    }
+
+    @Test
+    fun chatFoldersEncodeDecodeFilterAndSanitizeWork() {
+        val custom = ChatFolderConfig(
+            id = "work_1",
+            title = "Work Team",
+            isVisible = true,
+            includeContacts = true,
+            includeNonContacts = false,
+            includeGroups = true,
+            includeChannels = false,
+            includeSavedMessages = false,
+            excludeMuted = true,
+            excludeRead = false,
+            excludeArchived = true,
+            includedDialogKeys = setOf("dm:vip"),
+            excludedDialogKeys = setOf("group:noisy")
+        )
+        val encoded = ChatFolderDefaults.encode(listOf(custom))
+        val decoded = ChatFolderDefaults.decode(encoded)
+        assertEquals(1, decoded.size)
+        assertEquals("Work Team", decoded.first().title)
+        assertTrue(decoded.first().excludeMuted)
+
+        // Sanitizing all-hidden folders forces at least one visible tab
+        val forcedVisible = ChatFolderDefaults.sanitize(listOf(custom.copy(isVisible = false)))
+        assertTrue(forcedVisible.any { it.isVisible })
+
+        val contactDm = DialogItem(
+            dialogKey = "dm:friend", title = "Friend", subtitle = "", avatarUrl = null,
+            isGroup = false, isSavedMessages = false, pubkeyOrGroupId = "friend",
+            lastText = "hi", lastDateSec = 100L, lastOutgoing = false, hasMedia = false, unreadCount = 2
+        )
+        val vipNonContact = DialogItem(
+            dialogKey = "dm:vip", title = "VIP", subtitle = "", avatarUrl = null,
+            isGroup = false, isSavedMessages = false, pubkeyOrGroupId = "vip",
+            lastText = "urgent", lastDateSec = 200L, lastOutgoing = false, hasMedia = false, unreadCount = 1, isMuted = true
+        )
+        val noisyGroup = DialogItem(
+            dialogKey = "group:noisy", title = "Noisy", subtitle = "", avatarUrl = null,
+            isGroup = true, isSavedMessages = false, pubkeyOrGroupId = "noisy",
+            lastText = "spam", lastDateSec = 300L, lastOutgoing = false, hasMedia = false, unreadCount = 5
+        )
+        val contacts = setOf("friend")
+        assertTrue(ChatFolderDefaults.matches(custom, contactDm, contacts, emptySet()))
+        assertTrue(ChatFolderDefaults.matches(custom, vipNonContact, contacts, emptySet())) // manually included overrides mute/non-contact
+        assertFalse(ChatFolderDefaults.matches(custom, noisyGroup, contacts, emptySet())) // manually excluded
+        assertEquals(2, ChatFolderDefaults.unreadCount(custom, listOf(contactDm, vipNonContact, noisyGroup), contacts, emptySet()))
+    }
+
+    @Test
+    fun offlineMediaSafetyShieldMapEventsAndAnimatedStickersWork() {
+        // 1. Pixel screening: safe blue sky vs heavy skin exposure vs crimson/gore intensity
+        val size = 32 * 32
+        val safeBlue = IntArray(size) { 0xFF3377CC.toInt() }
+        assertEquals(
+            com.example.safety.MediaRiskLevel.SAFE,
+            com.example.safety.MediaSafetyShield.analyzePixels(safeBlue, 32, 32).level
+        )
+        val exposedSkin = IntArray(size) { 0xFFE8B090.toInt() }
+        assertTrue(
+            com.example.safety.MediaSafetyShield.analyzePixels(exposedSkin, 32, 32).isFlagged
+        )
+        val heavyCrimson = IntArray(size) { 0xFFB81212.toInt() }
+        assertEquals(
+            com.example.safety.MediaRiskLevel.HIGH_RISK,
+            com.example.safety.MediaSafetyShield.analyzePixels(heavyCrimson, 32, 32).level
+        )
+
+        // Metadata token check & Strict/Balanced/Off avatar replacement policy
+        assertTrue(com.example.safety.MediaSafetyShield.checkMetadata("https://cdn.example.com/nsfw_pic.jpg")?.isFlagged == true)
+        assertTrue(
+            com.example.safety.MediaSafetyShield.shouldReplaceExternalAvatar(
+                imageUrl = "https://cdn.example.com/clean.jpg",
+                isCommunityFlagged = false,
+                activeMode = com.example.safety.SafeVisualMode.STRICT
+            )
+        )
+        assertFalse(
+            com.example.safety.MediaSafetyShield.shouldReplaceExternalAvatar(
+                imageUrl = "https://cdn.example.com/clean.jpg",
+                isCommunityFlagged = false,
+                activeMode = com.example.safety.SafeVisualMode.BALANCED
+            )
+        )
+        assertTrue(
+            com.example.safety.MediaSafetyShield.shouldReplaceExternalAvatar(
+                imageUrl = "https://cdn.example.com/clean.jpg",
+                isCommunityFlagged = true,
+                activeMode = com.example.safety.SafeVisualMode.OFF
+            )
+        )
+
+        // 2. MapEventCodec filters expired events and keeps active ones
+        val nowSec = 10_000L
+        val activeEvent = com.example.data.MapEventPin(
+            eventId = "evt_live",
+            creatorPubkey = "a".repeat(64),
+            title = "Coffee Meetup",
+            description = "Downtown",
+            category = com.example.data.MapEventCategory.COFFEE,
+            lat = 38.08,
+            lon = 46.29,
+            geohash = "tn6e",
+            createdAt = nowSec - 60L,
+            expiresAt = nowSec + 3600L,
+            rsvpPubkeys = setOf("a".repeat(64))
+        )
+        val expiredEvent = activeEvent.copy(eventId = "evt_old", expiresAt = nowSec - 10L)
+        val encoded = com.example.data.MapEventCodec.encodeList(listOf(activeEvent, expiredEvent))
+        val decoded = com.example.data.MapEventCodec.decodeList(encoded, nowSec = nowSec)
+        assertEquals(1, decoded.size)
+        assertEquals("evt_live", decoded[0].eventId)
+        assertTrue(decoded[0].remainingLabel(nowSec).contains("1h"))
+
+        // 3. AnimatedStickerId resolves explicit animation IDs and falls back to AvatarPose
+        assertEquals(
+            com.example.avatar.AnimatedStickerId.DUEL,
+            com.example.avatar.AnimatedStickerId.fromName("DUEL", com.example.avatar.AvatarPose.CHILL)
+        )
+        assertEquals(
+            com.example.avatar.AnimatedStickerId.HYPE,
+            com.example.avatar.AnimatedStickerId.fromName("", com.example.avatar.AvatarPose.PARTY)
+        )
+
+        // 4. CollectiveIntelligence marks explicit/violence reports as safety-flagged
+        val report = NetworkReportEntity(
+            reportId = "r_exp_1",
+            targetKey = "user:bad",
+            targetType = "USER",
+            targetRef = "bad",
+            targetDisplayName = "Bad Actor",
+            reporterPubkey = "rep1",
+            category = "explicit",
+            reason = "Explicit / NSFW Profile Photo or Media",
+            createdAt = nowSec
+        )
+        val snap = com.example.data.CollectiveIntelligence.analyze(listOf(report), emptyList())
+        assertTrue(snap.isSafetyFlagged("user:bad"))
+    }
+
+    @Test
+    fun relayFailoverEngineAndCallSignalingWork() {
+        val nowSec = 1_800_000_000L
+
+        // 1. Directory payload parsing across JSON arrays, objects, maps & plain text fallback
+        val jsonArrayStrings = """["wss://alpha.example.org","ws://insecure.example.org","wss://secret.onion","wss://127.0.0.1","wss://localhost","wss://beta.example.net/relay"]"""
+        val parsedStrings = com.example.nostr.RelayFailoverEngine.parseDirectoryPayload(jsonArrayStrings)
+        assertEquals(listOf("wss://alpha.example.org", "wss://beta.example.net/relay"), parsedStrings)
+
+        val jsonObjects = """{"relays":[{"url":"wss://live.example.org","online":true},{"url":"wss://down.example.org","online":false},{"relay":"wss://reach.example.net","reachable":true}]}"""
+        val parsedObjects = com.example.nostr.RelayFailoverEngine.parseDirectoryPayload(jsonObjects)
+        assertEquals(listOf("wss://live.example.org", "wss://reach.example.net"), parsedObjects)
+
+        val jsonMap = """{"wss://map-on.example.org":{"online":true},"wss://map-off.example.org":{"online":false},"wss://map-bool.example.org":true}"""
+        val parsedMap = com.example.nostr.RelayFailoverEngine.parseDirectoryPayload(jsonMap)
+        assertEquals(listOf("wss://map-on.example.org", "wss://map-bool.example.org"), parsedMap)
+
+        val plainText = "Check wss://one.example.org, wss://two.example.org and ws://ignored.example.org"
+        val parsedText = com.example.nostr.RelayFailoverEngine.parseDirectoryPayload(plainText)
+        assertEquals(listOf("wss://one.example.org", "wss://two.example.org"), parsedText)
+
+        // 2. Failover plan evicts dead non-pinned relays, preserves pinned relays & promotes best backups
+        val deadRelay = "wss://dead.example.org"
+        val pinnedDead = "wss://pinned-dead.example.org"
+        val healthyRelay = "wss://healthy.example.org"
+        val backupFast = "wss://backup-fast.example.org"
+        val backupSlow = "wss://backup-slow.example.org"
+
+        val healthMap = mapOf(
+            deadRelay to com.example.nostr.RelayHealthRecord(
+                url = deadRelay,
+                failureCount = 5,
+                consecutiveFailures = 3,
+                lastFailureSec = nowSec - 10L
+            ),
+            pinnedDead to com.example.nostr.RelayHealthRecord(
+                url = pinnedDead,
+                failureCount = 5,
+                consecutiveFailures = 5,
+                isPinnedByUser = true
+            ),
+            healthyRelay to com.example.nostr.RelayHealthRecord(
+                url = healthyRelay,
+                successCount = 10,
+                consecutiveFailures = 0,
+                lastSuccessSec = nowSec - 5L,
+                avgLatencyMs = 220L
+            ),
+            backupFast to com.example.nostr.RelayHealthRecord(
+                url = backupFast,
+                successCount = 4,
+                consecutiveFailures = 0,
+                lastSuccessSec = nowSec - 20L,
+                avgLatencyMs = 180L
+            ),
+            backupSlow to com.example.nostr.RelayHealthRecord(
+                url = backupSlow,
+                successCount = 2,
+                consecutiveFailures = 0,
+                lastSuccessSec = nowSec - 500L,
+                avgLatencyMs = 2400L
+            )
+        )
+        assertTrue(healthMap.getValue(backupFast).reliabilityScore(nowSec) > healthMap.getValue(backupSlow).reliabilityScore(nowSec))
+
+        val plan = com.example.nostr.RelayFailoverEngine.computeFailoverPlan(
+            currentActive = listOf(deadRelay, pinnedDead, healthyRelay),
+            connectedNow = setOf(healthyRelay),
+            healthMap = healthMap,
+            verifiedBackups = listOf(backupSlow, backupFast),
+            nowSec = nowSec
+        )
+        assertTrue(deadRelay in plan.evictedRelays)
+        assertFalse(pinnedDead in plan.evictedRelays)
+        assertTrue(healthyRelay in plan.nextActiveRelays)
+        assertTrue(pinnedDead in plan.nextActiveRelays)
+        assertEquals(backupFast, plan.promotedRelays.first())
+
+        // Empty backup pool never leaves active pool empty
+        val emptyBackupPlan = com.example.nostr.RelayFailoverEngine.computeFailoverPlan(
+            currentActive = listOf(deadRelay),
+            connectedNow = emptySet(),
+            healthMap = healthMap,
+            verifiedBackups = emptyList(),
+            nowSec = nowSec
+        )
+        assertFalse(emptyBackupPlan.nextActiveRelays.isEmpty())
+        assertTrue(emptyBackupPlan.evictedRelays.isEmpty())
+
+        // 3. Candidate probing prioritizes previously live > unseen > repeatedly failing and excludes active
+        val failingCandidate = "wss://failing.example.org"
+        val unseenCandidate = "wss://unseen.example.org"
+        val probeMap = healthMap + mapOf(
+            failingCandidate to com.example.nostr.RelayHealthRecord(
+                url = failingCandidate,
+                failureCount = 4,
+                consecutiveFailures = 4
+            )
+        )
+        val selected = com.example.nostr.RelayFailoverEngine.selectProbeCandidates(
+            currentActive = setOf(healthyRelay, deadRelay),
+            candidatePool = listOf(failingCandidate, unseenCandidate, backupFast, healthyRelay),
+            healthMap = probeMap,
+            nowSec = nowSec,
+            limit = 20
+        )
+        assertFalse(healthyRelay in selected)
+        assertFalse(deadRelay in selected)
+        assertTrue(selected.indexOf(backupFast) < selected.indexOf(unseenCandidate))
+        assertTrue(selected.indexOf(unseenCandidate) < selected.indexOf(failingCandidate))
+
+        // 4. Health map JSON round-trip
+        val encodedHealth = com.example.nostr.RelayFailoverEngine.encodeHealthMap(healthMap)
+        val decodedHealth = com.example.nostr.RelayFailoverEngine.decodeHealthMap(encodedHealth)
+        assertEquals(healthMap.size, decodedHealth.size)
+        assertEquals(220L, decodedHealth[healthyRelay]?.avgLatencyMs)
+        assertTrue(decodedHealth[pinnedDead]?.isPinnedByUser == true)
+
+        // 5. CallSignal JSON round-trip across all call signaling message types
+        com.example.call.CallSignalType.entries.forEach { signalType ->
+            val signal = com.example.call.CallSignal(
+                callId = "call_123",
+                type = signalType,
+                sdp = if (signalType == com.example.call.CallSignalType.INVITE || signalType == com.example.call.CallSignalType.ANSWER) "v=0\r\no=- 1 2 IN IP4 127.0.0.1" else null,
+                sdpMid = if (signalType == com.example.call.CallSignalType.ICE) "0" else null,
+                sdpMLineIndex = if (signalType == com.example.call.CallSignalType.ICE) 1 else 0,
+                candidate = if (signalType == com.example.call.CallSignalType.ICE) "candidate:1 1 UDP 2130706431 192.0.2.1 50000 typ host" else null,
+                reason = if (signalType == com.example.call.CallSignalType.HANGUP) "ended" else null
+            )
+            val decoded = com.example.call.CallSignal.fromJsonString(signal.toJsonString())
+            assertNotNull(decoded)
+            assertEquals("call_123", decoded!!.callId)
+            assertEquals(signalType, decoded.type)
+            assertEquals(signal.sdp, decoded.sdp)
+            assertEquals(signal.sdpMid, decoded.sdpMid)
+            assertEquals(signal.sdpMLineIndex, decoded.sdpMLineIndex)
+            assertEquals(signal.candidate, decoded.candidate)
+            assertEquals(signal.reason, decoded.reason)
+        }
+    }
+
+    @Test
+    fun iceServerProviderTurnConfigAndOrderingWork() {
+        // 1. URL sanitization & multi-line/comma parsing
+        assertEquals(
+            "turns:turn.example.com:443?transport=tcp",
+            com.example.call.IceServerProvider.sanitizeIceServerUrl(" turns:turn.example.com:443?transport=tcp ")
+        )
+        assertNull(com.example.call.IceServerProvider.sanitizeIceServerUrl("http://not-ice.example.com"))
+        assertNull(com.example.call.IceServerProvider.sanitizeIceServerUrl("turn:badhost:99999"))
+        assertNull(com.example.call.IceServerProvider.sanitizeIceServerUrl("turn:no-dot-host:3478"))
+
+        val parsedUrls = com.example.call.IceServerProvider.parseUrlList(
+            "turns:a.example.com:443?transport=tcp, turn:b.example.com:3478\nhttp://skip.me\nturn:a.example.com:443"
+        )
+        assertEquals(
+            listOf(
+                "turns:a.example.com:443?transport=tcp",
+                "turn:b.example.com:3478",
+                "turn:a.example.com:443"
+            ),
+            parsedUrls
+        )
+
+        // 2. Default config includes built-in TURN relays (80/443 UDP/TCP/TLS) + STUN
+        val defaultSpecs = com.example.call.IceServerProvider.buildIceServerSpecs(com.example.call.TurnConfig())
+        assertTrue(defaultSpecs.count { it.isTurn } >= 4)
+        assertTrue(defaultSpecs.any { it.url == "turns:openrelay.metered.ca:443?transport=tcp" })
+        assertTrue(defaultSpecs.any { !it.isTurn && it.url.startsWith("stun:") })
+
+        // 3. Custom TURN servers always take priority before built-in fallback
+        val customCfg = com.example.call.TurnConfig(
+            useBuiltInPublicTurn = true,
+            relayOnlyMode = false,
+            customUrlsRaw = "turns:private.example.org:443?transport=tcp",
+            customUsername = "alice",
+            customCredential = "secret123"
+        )
+        val customSpecs = com.example.call.IceServerProvider.buildIceServerSpecs(customCfg)
+        assertEquals("turns:private.example.org:443?transport=tcp", customSpecs.first().url)
+        assertEquals("alice", customSpecs.first().username)
+        assertEquals("secret123", customSpecs.first().credential)
+        assertEquals("custom", customSpecs.first().source)
+        assertTrue(customSpecs.any { it.source == "builtin" && it.isTurn })
+
+        // 4. Relay-only mode omits pure STUN servers
+        val relayOnlySpecs = com.example.call.IceServerProvider.buildIceServerSpecs(
+            customCfg.copy(relayOnlyMode = true, useBuiltInPublicTurn = false)
+        )
+        assertEquals(1, relayOnlySpecs.size)
+        assertTrue(relayOnlySpecs.all { it.isTurn })
+
+        // 5. TurnConfig JSON round-trip & host/port extraction
+        val roundTrip = com.example.call.TurnConfig.fromJsonString(customCfg.toJsonString())
+        assertEquals(customCfg, roundTrip)
+        assertEquals("private.example.org" to 443, com.example.call.IceServerProvider.extractHostAndPort("turns:private.example.org:443?transport=tcp"))
+        assertEquals("turn.example.org" to 3478, com.example.call.IceServerProvider.extractHostAndPort("turn:turn.example.org"))
+        assertEquals("turn.example.org" to 5349, com.example.call.IceServerProvider.extractHostAndPort("turns:turn.example.org"))
     }
 }

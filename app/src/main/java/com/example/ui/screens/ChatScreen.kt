@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -226,6 +227,8 @@ fun ChatScreen(
     onSendLocation: (Double, Double, String) -> Unit,
     onOpenOnMap: (Double, Double) -> Unit,
     onSendAvatarSticker: (AvatarPose) -> Unit,
+    onSendAnimatedSticker: (com.example.avatar.AnimatedStickerId) -> Unit = { onSendAvatarSticker(it.pose) },
+    onStartAudioCall: (String) -> Unit = {},
     onSendMiniAppCard: (String, BotAppEntity) -> Unit,
     onCreateBot: (String, String, String, String, String, List<Pair<String, String>>) -> Unit,
     onEditBot: (String, String, String, String, String, String, List<Pair<String, String>>) -> Unit = { _, _, _, _, _, _, _ -> },
@@ -535,6 +538,33 @@ fun ChatScreen(
                                         color = if (sendingMedia) tg.accent else tg.textSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (!isGroup && !isSavedMessages && peerPubkey != null) {
+                                val micCallLauncher = rememberLauncherForActivityResult(
+                                    contract = ActivityResultContracts.RequestPermission()
+                                ) { granted ->
+                                    if (granted) onStartAudioCall(peerPubkey)
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) {
+                                            onStartAudioCall(peerPubkey)
+                                        } else {
+                                            micCallLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("chat_audio_call_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Call,
+                                        contentDescription = "Start voice call",
+                                        tint = tg.accent
                                     )
                                 }
                             }
@@ -1100,33 +1130,30 @@ fun ChatScreen(
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    AvatarPose.entries.forEach { pose ->
+                                    com.example.avatar.AnimatedStickerId.entries.forEach { sticker ->
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(tg.cardBg)
+                                                .clip(RoundedCornerShape(16.dp))
                                                 .clickable {
-                                                    onSendAvatarSticker(pose)
+                                                    onSendAnimatedSticker(sticker)
                                                     showEmojiTray = false
                                                 }
-                                                .padding(8.dp)
+                                                .padding(2.dp)
+                                                .testTag("chat_sticker_${sticker.name.lowercase()}")
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(width = 74.dp, height = 86.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(Brush.verticalGradient(listOf(TgBlueDeep, TgBlue))),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                FunnyAvatarCanvas(
-                                                    config = myAvatar.copy(pose = pose),
-                                                    headOnly = false,
-                                                    modifier = Modifier.size(width = 70.dp, height = 82.dp)
-                                                )
-                                            }
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(pose.label, style = MaterialTheme.typography.labelSmall, color = tg.textPrimary)
+                                            com.example.avatar.AnimatedAvatarSticker(
+                                                config = myAvatar,
+                                                sticker = sticker,
+                                                size = 92.dp,
+                                                showBadge = true
+                                            )
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                text = sticker.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = tg.textPrimary
+                                            )
                                         }
                                     }
                                 }
@@ -1236,7 +1263,15 @@ fun ChatScreen(
                                 }
                             },
                             onToggleReaction = { emoji -> onToggleReaction(msg.eventId, emoji) },
-                            onLongPress = { contextTarget = msg }
+                            onLongPress = { contextTarget = msg },
+                            onReportImage = {
+                                reportRequest = ReportRequest(
+                                    targetKey = NostrRepository.messageFlagKey(msg.eventId),
+                                    targetType = "MESSAGE",
+                                    displayName = "Image message",
+                                    pubkeyOrEventId = msg.eventId
+                                )
+                            }
                         )
                     }
                 }
@@ -1802,7 +1837,8 @@ private fun TelegramMessageBubble(
     onLaunchMiniApp: (BotAppEntity) -> Unit,
     onJumpToReply: (String) -> Unit,
     onToggleReaction: (String) -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onReportImage: (() -> Unit)? = null
 ) {
     val tg = LocalTelegramColors.current
     if (message.messageType == "SYSTEM") {
@@ -1992,10 +2028,12 @@ private fun TelegramMessageBubble(
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable { onOpenImage(localFile) }
                                 ) {
-                                    AsyncImage(
+                                    com.example.ui.components.SafeRemotePhotoBox(
                                         model = localFile,
                                         contentDescription = media.name ?: "Image attachment",
-                                        contentScale = ContentScale.Crop,
+                                        safetyKey = media.sha256 ?: media.url.ifBlank { media.mediaId },
+                                        isCommunityFlagged = false,
+                                        onReport = if (!message.isOutgoing) onReportImage else null,
                                         modifier = Modifier.matchParentSize()
                                     )
                                     if (message.text.isBlank()) {

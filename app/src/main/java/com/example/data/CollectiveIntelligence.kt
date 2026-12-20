@@ -51,6 +51,16 @@ data class CollectiveSnapshot(
 ) {
     fun verdictFor(targetKey: String): TargetConsensusSummary? = targetsByKey[targetKey]
     fun reporterFor(pubkey: String): ReporterCredibilitySummary? = reportersByPubkey[pubkey]
+    fun isSafetyFlagged(targetKey: String): Boolean {
+        val summary = targetsByKey[targetKey] ?: return false
+        return summary.verdict == CollectiveVerdict.COLLECTIVE_QUARANTINE ||
+            (summary.verdict == CollectiveVerdict.ADVISORY &&
+                (summary.topReason.contains("nsfw", ignoreCase = true) ||
+                    summary.topReason.contains("explicit", ignoreCase = true) ||
+                    summary.topReason.contains("violence", ignoreCase = true) ||
+                    summary.topReason.contains("gore", ignoreCase = true) ||
+                    summary.topReason.contains("graphic", ignoreCase = true)))
+    }
 }
 
 /**
@@ -171,6 +181,7 @@ object CollectiveIntelligence {
                     null -> 0.85
                 }
                 val categoryWeight = when (report.category.lowercase()) {
+                    "explicit", "nsfw", "violence", "gore", "graphic" -> 1.35
                     "malware", "impersonation", "scam", "phishing" -> 1.15
                     "spam" -> 1.0
                     else -> 0.9

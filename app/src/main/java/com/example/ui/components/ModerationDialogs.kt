@@ -62,9 +62,10 @@ data class ReportRequest(
 )
 
 private val REPORT_REASONS = listOf(
+    "Explicit / NSFW Profile Photo or Media",
+    "Graphic Violence or Gore",
     "Spam or Scam",
     "Harassment or Abuse",
-    "Inappropriate / NSFW Content",
     "Impersonation",
     "Illegal or Harmful Content"
 )

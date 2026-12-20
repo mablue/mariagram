@@ -138,7 +138,10 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         val DEFAULT_RELAYS = listOf(
             "wss://nos.lol",
             "wss://relay.damus.io",
-            "wss://relay.primal.net"
+            "wss://relay.primal.net",
+            "wss://relay.snort.social",
+            "wss://relay.nostr.net",
+            "wss://offchain.pub"
         )
         const val DEFAULT_BLOSSOM_SERVER = "https://nostr.download"
         const val DEFAULT_GROUP_RELAY = "wss://groups.0xchat.com"
@@ -153,9 +156,17 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         private const val GROUP_USERNAME_TAG_PREFIX = "mariagram-gid-"
         const val DIRECTORY_TAG = "mariagram-dir"
         private const val DIRECTORY_CHANNEL_TAG = "mariagram-channel"
+        const val MAP_EVENT_TAG = "mariagram-event"
         const val DIRECTORY_KIND = 30078
         private const val DIRECTORY_PAGE_SIZE = 15
         private const val KV_STRICT_MARIAGRAM_ONLY = "strict_mariagram_only"
+        private const val KV_SAFE_VISUAL_MODE = "safe_visual_mode"
+        private const val KV_MAP_EVENTS = "map_events_json"
+        private const val KV_AUTO_RELAY_FAILOVER = "auto_relay_failover"
+        private const val KV_RELAY_HEALTH_JSON = "relay_health_json"
+        private const val KV_RELAY_CANDIDATES_JSON = "relay_candidates_json"
+        private const val KV_RELAY_LAST_DISCOVERY_SEC = "relay_last_discovery_sec"
+        private const val KV_TURN_CONFIG = "turn_config_json"
         private val USERNAME_REGEX = Regex("^[a-z0-9_]{4,24}$")
         private const val GIFT_WRAP_BACKDATE_SECONDS = 3L * 24 * 60 * 60
         private const val MAX_PROFILE_AUTHORS = 500
@@ -415,6 +426,35 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
 
     private val _appLanguage = MutableStateFlow("system")
     val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
+
+    private val _chatFolders = MutableStateFlow(ChatFolderDefaults.defaultFolders())
+    val chatFolders: StateFlow<List<ChatFolderConfig>> = _chatFolders.asStateFlow()
+
+    private val _safeVisualMode = MutableStateFlow(com.example.safety.SafeVisualMode.BALANCED)
+    val safeVisualMode: StateFlow<com.example.safety.SafeVisualMode> = _safeVisualMode.asStateFlow()
+
+    private val _mapEvents = MutableStateFlow<List<MapEventPin>>(emptyList())
+    val mapEvents: StateFlow<List<MapEventPin>> = _mapEvents.asStateFlow()
+
+    private val _relayFailoverStatus = MutableStateFlow(com.example.nostr.RelayFailoverStatus())
+    val relayFailoverStatus: StateFlow<com.example.nostr.RelayFailoverStatus> = _relayFailoverStatus.asStateFlow()
+
+    private val _turnConfig = MutableStateFlow(com.example.call.TurnConfig())
+    val turnConfig: StateFlow<com.example.call.TurnConfig> = _turnConfig.asStateFlow()
+
+    private val _turnProbeStatus = MutableStateFlow(com.example.call.TurnProbeStatus())
+    val turnProbeStatus: StateFlow<com.example.call.TurnProbeStatus> = _turnProbeStatus.asStateFlow()
+
+    private val _incomingCallSignals = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 32)
+    val incomingCallSignals: kotlinx.coroutines.flow.SharedFlow<Pair<String, String>> = _incomingCallSignals
+
+    private val relayHealthMap = java.util.concurrent.ConcurrentHashMap<String, com.example.nostr.RelayHealthRecord>()
+    private val discoveredRelayCandidates = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var autoRelayFailoverEnabled: Boolean = true
+    @Volatile private var lastRelayDiscoverySec: Long = 0L
+    @Volatile private var lastRelayHealSec: Long = 0L
+    @Volatile private var relayHealRunning: Boolean = false
+    private var relayWatchdogJob: kotlinx.coroutines.Job? = null
 
     private val _nsecBackedUp = MutableStateFlow(true)
     val nsecBackedUp: StateFlow<Boolean> = _nsecBackedUp.asStateFlow()
@@ -907,6 +947,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                     ensureProfileExists(pubHex, markMariagram = true)
                     ensureStarterBots()
                     subscribeAll(pubHex)
+                    startRelayFailoverWatchdog()
                     startMeshSubsystems()
                 }
             }
@@ -969,6 +1010,346 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
         _appLanguage.value = clean
         db.kvDao().put(KvEntity("app_language", clean))
+    }
+
+    suspend fun saveChatFolders(folders: List<ChatFolderConfig>) = withContext(Dispatchers.IO) {
+        val sanitized = ChatFolderDefaults.sanitize(folders)
+        _chatFolders.value = sanitized
+        db.kvDao().put(KvEntity("chat_folders_config", ChatFolderDefaults.encode(sanitized)))
+    }
+
+    suspend fun setSafeVisualMode(mode: com.example.safety.SafeVisualMode) = withContext(Dispatchers.IO) {
+        _safeVisualMode.value = mode
+        com.example.safety.MediaSafetyShield.setMode(mode)
+        db.kvDao().put(KvEntity(KV_SAFE_VISUAL_MODE, mode.name))
+    }
+
+    suspend fun setAutoRelayFailover(enabled: Boolean) = withContext(Dispatchers.IO) {
+        autoRelayFailoverEnabled = enabled
+        db.kvDao().put(KvEntity(KV_AUTO_RELAY_FAILOVER, enabled.toString()))
+        emitRelayFailoverStatus(if (enabled) "Auto-heal active" else "Auto-heal paused")
+        if (enabled) {
+            triggerRelayHealNow(forceDirectoryRefresh = false)
+        }
+    }
+
+    suspend fun setTurnConfig(config: com.example.call.TurnConfig) = withContext(Dispatchers.IO) {
+        _turnConfig.value = config
+        db.kvDao().put(KvEntity(KV_TURN_CONFIG, config.toJsonString()))
+    }
+
+    fun testTurnServersNow(configOverride: com.example.call.TurnConfig? = null) {
+        val target = configOverride ?: _turnConfig.value
+        scope.launch {
+            _turnProbeStatus.value = _turnProbeStatus.value.copy(
+                isProbing = true,
+                summary = "Testing TURN relays…"
+            )
+            _turnProbeStatus.value = com.example.call.IceServerProvider.probeTurnServers(target)
+        }
+    }
+
+    fun startRelayFailoverWatchdog() {
+        if (relayWatchdogJob?.isActive == true) return
+        relayWatchdogJob = scope.launch {
+            // Brief grace period for initial connections before probing backups
+            delay(6_000L)
+            while (true) {
+                if (autoRelayFailoverEnabled && _selfPubkey.value != null) {
+                    val now = NostrEvent.unixNow()
+                    val connected = relayPool.relayStatuses.value.count { it.state == RelayState.CONNECTED }
+                    val needsDiscovery = (now - lastRelayDiscoverySec) >= com.example.nostr.RelayFailoverEngine.DISCOVERY_INTERVAL_SEC ||
+                        discoveredRelayCandidates.size < 10
+                    if (connected < com.example.nostr.RelayFailoverEngine.MIN_HEALTHY_RELAYS || needsDiscovery) {
+                        healAndDiscoverRelays(forceDirectoryRefresh = needsDiscovery)
+                    } else {
+                        emitRelayFailoverStatus("Healthy ($connected connected)")
+                    }
+                }
+                delay(45_000L)
+            }
+        }
+    }
+
+    fun triggerRelayHealNow(forceDirectoryRefresh: Boolean = true) {
+        scope.launch {
+            healAndDiscoverRelays(forceDirectoryRefresh = forceDirectoryRefresh)
+        }
+    }
+
+    internal suspend fun healAndDiscoverRelays(forceDirectoryRefresh: Boolean) = withContext(Dispatchers.IO) {
+        if (relayHealRunning) return@withContext
+        relayHealRunning = true
+        emitRelayFailoverStatus("Checking free relay directories & probing live backups…")
+        try {
+            val now = NostrEvent.unixNow()
+            if (forceDirectoryRefresh || (now - lastRelayDiscoverySec) >= com.example.nostr.RelayFailoverEngine.DISCOVERY_INTERVAL_SEC) {
+                val fresh = com.example.nostr.RelayFailoverEngine.fetchDirectoryRelays(okHttp)
+                if (fresh.isNotEmpty()) {
+                    discoveredRelayCandidates.addAll(fresh)
+                    lastRelayDiscoverySec = now
+                    db.kvDao().put(KvEntity(KV_RELAY_LAST_DISCOVERY_SEC, now.toString()))
+                    db.kvDao().put(
+                        KvEntity(
+                            KV_RELAY_CANDIDATES_JSON,
+                            com.example.nostr.RelayFailoverEngine.encodeCandidateList(discoveredRelayCandidates)
+                        )
+                    )
+                }
+            }
+            // Always ensure curated seeds remain in the candidate pool
+            discoveredRelayCandidates.addAll(com.example.nostr.RelayFailoverEngine.CURATED_SEED_RELAYS)
+
+            val active = _relays.value.toList()
+            val connectedNow = relayPool.relayStatuses.value
+                .filter { it.state == RelayState.CONNECTED }
+                .map { it.url }
+                .toSet()
+
+            val toProbe = com.example.nostr.RelayFailoverEngine.selectProbeCandidates(
+                currentActive = active.toSet(),
+                candidatePool = discoveredRelayCandidates,
+                healthMap = relayHealthMap,
+                nowSec = now,
+                limit = 12
+            )
+            val probeResults = com.example.nostr.RelayFailoverEngine.probeCandidatesParallel(
+                urls = toProbe,
+                httpClient = okHttp,
+                timeoutMs = 4500L
+            )
+            val verifiedLive = mutableListOf<String>()
+            probeResults.forEach { (url, rtt) ->
+                if (rtt != null) {
+                    verifiedLive.add(url)
+                    recordRelayOutcome(url, connected = true, latencyMs = rtt, source = "directory")
+                } else {
+                    recordRelayOutcome(url, connected = false, latencyMs = null, source = "directory")
+                }
+            }
+
+            val plan = com.example.nostr.RelayFailoverEngine.computeFailoverPlan(
+                currentActive = active,
+                connectedNow = connectedNow,
+                healthMap = relayHealthMap,
+                verifiedBackups = verifiedLive,
+                nowSec = now
+            )
+
+            lastRelayHealSec = now
+            persistRelayHealth()
+
+            if (plan.nextActiveRelays != active && plan.nextActiveRelays.isNotEmpty()) {
+                _relays.value = plan.nextActiveRelays
+                val relaysJson = JSONArray().apply { plan.nextActiveRelays.forEach { put(it) } }.toString()
+                db.kvDao().put(KvEntity("relays", relaysJson))
+                relayPool.setRelays(plan.nextActiveRelays)
+                _selfPubkey.value?.let { pub -> subscribeAll(pub) }
+                val summary = "Healed: +${plan.promotedRelays.size} live, -${plan.evictedRelays.size} dead (${discoveredRelayCandidates.size} backups)"
+                emitRelayFailoverStatus(summary)
+            } else {
+                val summary = "Verified ${verifiedLive.size}/${toProbe.size} live backups • ${connectedNow.size}/${active.size} active connected"
+                emitRelayFailoverStatus(summary)
+            }
+        } catch (e: Exception) {
+            emitRelayFailoverStatus("Heal retry queued (${e.message?.take(36) ?: "offline"})")
+        } finally {
+            relayHealRunning = false
+            emitRelayFailoverStatus()
+        }
+    }
+
+    private fun recordRelayOutcome(
+        url: String,
+        connected: Boolean,
+        latencyMs: Long?,
+        source: String = "seed"
+    ) {
+        val norm = RelayPool.normalizeRelayUrl(url) ?: return
+        val now = NostrEvent.unixNow()
+        val prev = relayHealthMap[norm] ?: com.example.nostr.RelayHealthRecord(url = norm, source = source)
+        val next = if (connected) {
+            val nextLat = when {
+                latencyMs == null || latencyMs <= 0L -> prev.avgLatencyMs
+                prev.avgLatencyMs <= 0L -> latencyMs
+                else -> (prev.avgLatencyMs * 2 + latencyMs) / 3
+            }
+            prev.copy(
+                successCount = prev.successCount + 1,
+                consecutiveFailures = 0,
+                lastSuccessSec = now,
+                avgLatencyMs = nextLat
+            )
+        } else {
+            prev.copy(
+                failureCount = prev.failureCount + 1,
+                consecutiveFailures = prev.consecutiveFailures + 1,
+                lastFailureSec = now
+            )
+        }
+        relayHealthMap[norm] = next
+    }
+
+    private suspend fun persistRelayHealth() {
+        db.kvDao().put(
+            KvEntity(
+                KV_RELAY_HEALTH_JSON,
+                com.example.nostr.RelayFailoverEngine.encodeHealthMap(relayHealthMap)
+            )
+        )
+    }
+
+    private fun emitRelayFailoverStatus(summaryOverride: String? = null) {
+        val statuses = relayPool.relayStatuses.value
+        val connected = statuses.count { it.state == RelayState.CONNECTED }
+        val prev = _relayFailoverStatus.value
+        _relayFailoverStatus.value = prev.copy(
+            autoFailoverEnabled = autoRelayFailoverEnabled,
+            isHealing = relayHealRunning,
+            connectedCount = connected,
+            activeCount = _relays.value.size,
+            candidatePoolSize = discoveredRelayCandidates.size,
+            lastDiscoverySec = lastRelayDiscoverySec,
+            lastHealSec = lastRelayHealSec,
+            lastEventSummary = summaryOverride ?: prev.lastEventSummary
+        )
+    }
+
+    suspend fun sendCallSignal(peerPubkey: String, signalJson: String): Boolean = withContext(Dispatchers.IO) {
+        val sec = secretBytes ?: return@withContext false
+        val selfPub = _selfPubkey.value ?: return@withContext false
+        if (!peerPubkey.matches(Regex("[0-9a-f]{64}"))) return@withContext false
+        val now = NostrEvent.unixNow()
+        val tags = listOf(
+            listOf("p", peerPubkey),
+            listOf("mariagram_type", "CALL_SIGNAL", signalJson)
+        )
+        val signedTags = MariagramEnvelope.attachDmAuth(tags, sec, peerPubkey, 14, now, "[Call]")
+        val rumor = Nip59.makeRumor(
+            senderPublicHex = selfPub,
+            kind = 14,
+            tags = signedTags,
+            content = "[Call]",
+            createdAt = now
+        )
+        val wrap = Nip59.wrap(sec, rumor, peerPubkey, padToUniformBucket = false, powBits = 2) ?: return@withContext false
+        val targets = (recipientRelays(peerPubkey) + _relays.value).distinct()
+        relayPool.publish(wrap, targets)
+        true
+    }
+
+    suspend fun createMapEvent(
+        title: String,
+        description: String,
+        category: MapEventCategory,
+        lat: Double,
+        lon: Double,
+        durationHours: Int
+    ): Boolean = withContext(Dispatchers.IO) {
+        val sec = secretBytes ?: return@withContext false
+        val selfPub = _selfPubkey.value ?: return@withContext false
+        val cleanTitle = title.trim().take(80)
+        if (cleanTitle.isEmpty()) return@withContext false
+        val cleanDesc = description.trim().take(240)
+        val hours = durationHours.coerceIn(1, 48)
+        val now = NostrEvent.unixNow()
+        val expiresAt = now + hours * 3600L
+        val gh = Geohash.encode(lat, lon, precision = 6)
+        val eventId = "evt_${selfPub.take(8)}_$now"
+        val pin = MapEventPin(
+            eventId = eventId,
+            creatorPubkey = selfPub,
+            title = cleanTitle,
+            description = cleanDesc,
+            category = category,
+            lat = lat,
+            lon = lon,
+            geohash = gh,
+            createdAt = now,
+            expiresAt = expiresAt,
+            rsvpPubkeys = setOf(selfPub)
+        )
+        upsertLocalMapEvent(pin, now)
+        publishSignedMapEvent(pin, sec, selfPub, now)
+        _actionNotice.value = "Live event pinned (${hours}h)"
+        true
+    }
+
+    suspend fun toggleMapEventRsvp(eventId: String) = withContext(Dispatchers.IO) {
+        val sec = secretBytes ?: return@withContext
+        val selfPub = _selfPubkey.value ?: return@withContext
+        val current = _mapEvents.value.firstOrNull { it.eventId == eventId } ?: return@withContext
+        val now = NostrEvent.unixNow()
+        if (current.isExpired(now)) {
+            pruneExpiredMapEvents(now)
+            return@withContext
+        }
+        val nextRsvps = if (selfPub in current.rsvpPubkeys) {
+            current.rsvpPubkeys - selfPub
+        } else {
+            current.rsvpPubkeys + selfPub
+        }
+        val updated = current.copy(rsvpPubkeys = nextRsvps)
+        upsertLocalMapEvent(updated, now)
+        publishSignedMapEvent(updated, sec, selfPub, now)
+    }
+
+    private suspend fun upsertLocalMapEvent(pin: MapEventPin, nowSec: Long) {
+        val active = (_mapEvents.value.filterNot { it.eventId == pin.eventId || it.isExpired(nowSec) } + pin)
+            .sortedBy { it.expiresAt }
+        _mapEvents.value = active
+        db.kvDao().put(KvEntity(KV_MAP_EVENTS, MapEventCodec.encodeList(active)))
+    }
+
+    private suspend fun pruneExpiredMapEvents(nowSec: Long) {
+        val active = _mapEvents.value.filterNot { it.isExpired(nowSec) }
+        if (active.size != _mapEvents.value.size) {
+            _mapEvents.value = active
+            db.kvDao().put(KvEntity(KV_MAP_EVENTS, MapEventCodec.encodeList(active)))
+        }
+    }
+
+    private fun publishSignedMapEvent(pin: MapEventPin, sec: ByteArray, selfPub: String, now: Long) {
+        val dTag = "mg-event:${pin.eventId}"
+        val payload = pin.toJson().toString()
+        val tags = listOf(
+            listOf("d", dTag),
+            listOf("t", MARIAGRAM_NETWORK_TAG),
+            listOf("t", MAP_EVENT_TAG),
+            listOf("g", pin.geohash),
+            listOf("expiration", pin.expiresAt.toString()),
+            listOf("client", MARIAGRAM_CLIENT)
+        )
+        val signedTags = MariagramEnvelope.attachPublicProof(tags, selfPub, DIRECTORY_KIND, now, dTag, payload)
+        val ev = NostrEvent(
+            kind = DIRECTORY_KIND,
+            createdAt = now,
+            tags = signedTags,
+            content = payload
+        ).sign(sec)
+        if (ev != null) relayPool.publish(ev, _relays.value)
+    }
+
+    private suspend fun applyMapEventCard(event: NostrEvent): Boolean {
+        val dTag = event.firstTag("d").orEmpty()
+        if (!dTag.startsWith("mg-event:")) return false
+        if (MariagramEnvelope.verifyPublicProof(event, dTag) != EnvelopeVerification.VERIFIED) return false
+        if (event.pubkey in _deletedPubkeys.value) return false
+        val obj = runCatching { JSONObject(event.content) }.getOrNull() ?: return false
+        val pin = MapEventPin.fromJson(obj) ?: return false
+        val now = NostrEvent.unixNow()
+        if (pin.isExpired(now)) return false
+        if (DmSpamShield.isExplicitOrUnsafe(pin.title, pin.description, pin.category.label)) return false
+        val existing = _mapEvents.value.firstOrNull { it.eventId == pin.eventId }
+        val merged = if (existing != null) {
+            // Preserve newer event metadata while merging unique RSVP participants
+            val newer = if (pin.createdAt >= existing.createdAt) pin else existing
+            newer.copy(rsvpPubkeys = existing.rsvpPubkeys + pin.rsvpPubkeys)
+        } else {
+            pin
+        }
+        upsertLocalMapEvent(merged, now)
+        return true
     }
 
     suspend fun setMeshRelayEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
@@ -1159,11 +1540,12 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             )
         )
         val nip56Category = when {
+            reason.contains("explicit", ignoreCase = true) || reason.contains("nsfw", ignoreCase = true) || reason.contains("inappropriate", ignoreCase = true) -> "explicit"
+            reason.contains("violence", ignoreCase = true) || reason.contains("gore", ignoreCase = true) || reason.contains("graphic", ignoreCase = true) -> "violence"
             reason.contains("spam", ignoreCase = true) -> "spam"
             reason.contains("scam", ignoreCase = true) || reason.contains("phish", ignoreCase = true) -> "scam"
             reason.contains("malware", ignoreCase = true) -> "malware"
             reason.contains("harass", ignoreCase = true) || reason.contains("abuse", ignoreCase = true) -> "profanity"
-            reason.contains("inappropriate", ignoreCase = true) || reason.contains("nsfw", ignoreCase = true) -> "nudity"
             reason.contains("impersonat", ignoreCase = true) -> "impersonation"
             reason.contains("illegal", ignoreCase = true) -> "illegal"
             else -> "other"
@@ -1187,7 +1569,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         val sec = secretBytes
         if (sec != null) {
             val tags = when (targetType) {
-                "MESSAGE", "STORY" -> mutableListOf(listOf("e", pubkeyOrEventId, nip56Category))
+                "MESSAGE", "STORY", "MAP_EVENT" -> mutableListOf(listOf("e", pubkeyOrEventId, nip56Category))
                 "GROUP", "CHANNEL" -> mutableListOf(listOf("h", pubkeyOrEventId, nip56Category))
                 "BOT" -> mutableListOf(listOf("p", pubkeyOrEventId, nip56Category), listOf("t", "mariagram-bot"))
                 else -> mutableListOf(listOf("p", pubkeyOrEventId, nip56Category))
@@ -1400,12 +1782,14 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         val savedSpamShield = _dmSpamShield.value
         val savedStrictOnly = _strictMariagramOnly.value
         val savedLang = _appLanguage.value
+        val savedFolders = _chatFolders.value
         wipeDatabase()
         db.kvDao().put(KvEntity("dark_theme", savedTheme.toString()))
         db.kvDao().put(KvEntity("hide_reported", savedHideReported.toString()))
         db.kvDao().put(KvEntity("dm_spam_shield", savedSpamShield.toString()))
         db.kvDao().put(KvEntity(KV_STRICT_MARIAGRAM_ONLY, savedStrictOnly.toString()))
         db.kvDao().put(KvEntity("app_language", savedLang))
+        db.kvDao().put(KvEntity("chat_folders_config", ChatFolderDefaults.encode(savedFolders)))
         db.kvDao().put(KvEntity(ISOLATION_MIGRATION_KV, "1"))
         db.kvDao().put(KvEntity(KV_NSEC_BACKED_UP, if (isNewIdentity) "0" else "1"))
         db.kvDao().put(KvEntity(KV_PENDING_BACKUP_PROMPT, if (isNewIdentity) "1" else "0"))
@@ -1448,6 +1832,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         publishInboxRelays()
         ensureStarterBots()
         subscribeAll(pubHex)
+        startRelayFailoverWatchdog()
         startMeshSubsystems()
         true
     }
@@ -1468,6 +1853,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         keyStore.clear()
         val savedTheme = _darkTheme.value
         val savedLang = _appLanguage.value
+        val savedFolders = _chatFolders.value
         val savedMesh = _meshRelayEnabled.value
         val savedBridge = _coverBridgeEnabled.value
         val savedBle = _bleMeshEnabled.value
@@ -1481,6 +1867,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         db.kvDao().put(KvEntity("dm_spam_shield", "true"))
         db.kvDao().put(KvEntity(KV_STRICT_MARIAGRAM_ONLY, "true"))
         db.kvDao().put(KvEntity("app_language", savedLang))
+        db.kvDao().put(KvEntity("chat_folders_config", ChatFolderDefaults.encode(savedFolders)))
         db.kvDao().put(KvEntity("mesh_relay_enabled", savedMesh.toString()))
         db.kvDao().put(KvEntity("cover_bridge_enabled", savedBridge.toString()))
         db.kvDao().put(KvEntity("ble_mesh_enabled", savedBle.toString()))
@@ -2746,16 +3133,21 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         )
     }
 
-    suspend fun sendAvatarSticker(dialogKey: String, pose: AvatarPose): Boolean = withContext(Dispatchers.IO) {
+    suspend fun sendAvatarSticker(
+        dialogKey: String,
+        pose: AvatarPose,
+        animName: String = pose.name
+    ): Boolean = withContext(Dispatchers.IO) {
         val selfPub = _selfPubkey.value ?: return@withContext false
         val selfProf = db.profileDao().getByPubkey(selfPub)
         val avatarJson = selfProf?.avatarJson ?: AvatarConfig.fromSeed(selfPub).toJsonString()
         val payload = JSONObject()
             .put("pose", pose.name)
+            .put("anim", animName)
             .put("avatar", avatarJson)
         sendStructuredMessage(
             dialogKey = dialogKey,
-            text = "[Sticker: ${pose.label}]",
+            text = "[Sticker: ${animName.lowercase().replaceFirstChar { it.uppercase() }}]",
             messageType = "STICKER",
             extraJson = payload.toString(),
             extraTags = listOf(listOf("t", "mariagram-sticker"))
@@ -3380,6 +3772,12 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 applyGroupState(subscriptionId.removePrefix("groups:"), event, defaultJoined = true)
             event.kind == 39000 && subscriptionId.startsWith("directory:") ->
                 applyGroupState(subscriptionId.removePrefix("directory:"), event, defaultJoined = false)
+            event.kind == 30166 -> {
+                val url = com.example.nostr.RelayFailoverEngine.sanitizePublicRelayUrl(event.firstTag("d"))
+                if (url != null) discoveredRelayCandidates.add(url)
+            }
+            event.kind == DIRECTORY_KIND && event.firstTag("d")?.startsWith("mg-event:") == true ->
+                applyMapEventCard(event)
             event.kind == DIRECTORY_KIND ->
                 applyDirectoryCard(event)
         }
@@ -3504,6 +3902,12 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 db.messageDao().deleteDialog(dmDialogKey(dialogPubkey))
                 return@launch
             }
+            if (msgType == "CALL_SIGNAL") {
+                if (!isOutgoing && !extraJson.isNullOrBlank()) {
+                    _incomingCallSignals.tryEmit(dialogPubkey to extraJson)
+                }
+                return@launch
+            }
 
             val replyId = rumor.firstTag("e")
             val replyMsg = replyId?.let { db.messageDao().getByEventId(it) }
@@ -3550,6 +3954,17 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     }
     override fun onOk(eventId: String, accepted: Boolean, message: String, relay: String) {}
     override fun onNotice(relay: String, message: String) {}
+    override fun onRelayConnectionResult(relay: String, connected: Boolean, latencyMs: Long?) {
+        recordRelayOutcome(relay, connected, latencyMs, source = "active")
+        emitRelayFailoverStatus()
+        if (!connected && autoRelayFailoverEnabled && !relayHealRunning) {
+            val rec = relayHealthMap[RelayPool.normalizeRelayUrl(relay)]
+            val connectedCount = relayPool.relayStatuses.value.count { it.state == RelayState.CONNECTED }
+            if (connectedCount < com.example.nostr.RelayFailoverEngine.MIN_HEALTHY_RELAYS && (rec?.consecutiveFailures ?: 0) >= 2) {
+                triggerRelayHealNow(forceDirectoryRefresh = false)
+            }
+        }
+    }
 
     // --- Internal helpers ---
 
@@ -3569,6 +3984,28 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         db.kvDao().get("dm_spam_shield")?.let { _dmSpamShield.value = it != "false" }
         db.kvDao().get(KV_STRICT_MARIAGRAM_ONLY)?.let { _strictMariagramOnly.value = it != "false" }
         db.kvDao().get("app_language")?.let { _appLanguage.value = it.ifBlank { "system" } }
+        db.kvDao().get("chat_folders_config")?.let { _chatFolders.value = ChatFolderDefaults.decode(it) }
+        db.kvDao().get(KV_SAFE_VISUAL_MODE)?.let {
+            val mode = com.example.safety.MediaSafetyShield.parseMode(it)
+            _safeVisualMode.value = mode
+            com.example.safety.MediaSafetyShield.setMode(mode)
+        }
+        db.kvDao().get(KV_MAP_EVENTS)?.let {
+            _mapEvents.value = MapEventCodec.decodeList(it, NostrEvent.unixNow())
+        }
+        discoveredRelayCandidates.addAll(com.example.nostr.RelayFailoverEngine.CURATED_SEED_RELAYS)
+        db.kvDao().get(KV_AUTO_RELAY_FAILOVER)?.let { autoRelayFailoverEnabled = it != "false" }
+        db.kvDao().get(KV_RELAY_LAST_DISCOVERY_SEC)?.toLongOrNull()?.let { lastRelayDiscoverySec = it }
+        db.kvDao().get(KV_RELAY_CANDIDATES_JSON)?.let {
+            discoveredRelayCandidates.addAll(com.example.nostr.RelayFailoverEngine.decodeCandidateList(it))
+        }
+        db.kvDao().get(KV_RELAY_HEALTH_JSON)?.let {
+            relayHealthMap.putAll(com.example.nostr.RelayFailoverEngine.decodeHealthMap(it))
+        }
+        emitRelayFailoverStatus()
+        db.kvDao().get(KV_TURN_CONFIG)?.let {
+            _turnConfig.value = com.example.call.TurnConfig.fromJsonString(it)
+        }
         db.kvDao().get(KV_NSEC_BACKED_UP)?.let { _nsecBackedUp.value = it == "1" }
         db.kvDao().get(KV_PENDING_BACKUP_PROMPT)?.let { _needsNsecBackupPrompt.value = it == "1" }
         db.kvDao().get("accepted_dms")?.let { json ->
@@ -3742,6 +4179,25 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         relayPool.subscribe(
             id = "directory:global",
             filtersJsonArray = JSONArray().put(crossRelayDirFilter).toString()
+        )
+        // Live timed map events (strictly Mariagram envelope-verified)
+        val liveEventFilter = JSONObject()
+            .put("kinds", JSONArray().put(DIRECTORY_KIND))
+            .put("#t", JSONArray().put(MAP_EVENT_TAG))
+            .put("since", NostrEvent.unixNow() - 48L * 3600L)
+            .put("limit", 40)
+        relayPool.subscribe(
+            id = "directory:events",
+            filtersJsonArray = JSONArray().put(liveEventFilter).toString()
+        )
+        // Passive NIP-66 relay discovery (URLs only — never enters chats/directory)
+        val nip66Filter = JSONObject()
+            .put("kinds", JSONArray().put(30166))
+            .put("since", NostrEvent.unixNow() - 24L * 3600L)
+            .put("limit", 30)
+        relayPool.subscribe(
+            id = "directory:nip66",
+            filtersJsonArray = JSONArray().put(nip66Filter).toString()
         )
     }
 

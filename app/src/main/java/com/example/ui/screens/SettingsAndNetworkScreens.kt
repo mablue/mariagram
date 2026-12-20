@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudUpload
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Key
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -103,7 +106,10 @@ import com.example.avatar.AvatarConfig
 import com.example.avatar.AvatarStudioDialog
 import com.example.avatar.FunnyAvatarCanvas
 import com.example.data.BotAppEntity
+import com.example.data.ChatFolderConfig
+import com.example.data.ChatFolderDefaults
 import com.example.data.CollectiveSnapshot
+import com.example.data.DialogItem
 import com.example.data.MessageEntity
 import com.example.data.ModerationFlagEntity
 import com.example.data.NostrRepository
@@ -472,7 +478,14 @@ fun RelaysTab(
     onRefreshBlePermissions: () -> Unit = {},
     onSaveTransportConfig: (ResilientTransportConfig) -> Unit = {},
     onAddManualMeshPeer: (String) -> Unit = {},
-    onSyncMeshNow: () -> Unit = {}
+    onSyncMeshNow: () -> Unit = {},
+    relayFailoverStatus: com.example.nostr.RelayFailoverStatus = com.example.nostr.RelayFailoverStatus(),
+    onToggleAutoFailover: (Boolean) -> Unit = {},
+    onHealRelaysNow: () -> Unit = {},
+    turnConfig: com.example.call.TurnConfig = com.example.call.TurnConfig(),
+    turnProbeStatus: com.example.call.TurnProbeStatus = com.example.call.TurnProbeStatus(),
+    onSaveTurnConfig: (com.example.call.TurnConfig) -> Unit = {},
+    onTestTurnServers: (com.example.call.TurnConfig) -> Unit = {}
 ) {
     val tg = LocalTelegramColors.current
     val context = LocalContext.current
@@ -488,6 +501,12 @@ fun RelaysTab(
     var proxyTypeDraft by remember(transportConfig) { mutableStateOf(transportConfig.proxyType) }
     var proxyHostDraft by remember(transportConfig) { mutableStateOf(transportConfig.proxyHost) }
     var proxyPortDraft by remember(transportConfig) { mutableStateOf(transportConfig.proxyPort.toString()) }
+
+    var turnBuiltInDraft by remember(turnConfig) { mutableStateOf(turnConfig.useBuiltInPublicTurn) }
+    var turnRelayOnlyDraft by remember(turnConfig) { mutableStateOf(turnConfig.relayOnlyMode) }
+    var turnUrlsDraft by remember(turnConfig) { mutableStateOf(turnConfig.customUrlsRaw) }
+    var turnUserDraft by remember(turnConfig) { mutableStateOf(turnConfig.customUsername) }
+    var turnCredDraft by remember(turnConfig) { mutableStateOf(turnConfig.customCredential) }
 
     val blePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -510,6 +529,245 @@ fun RelaysTab(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            Text(
+                text = "AUTO-DISCOVERY & FAILOVER",
+                style = MaterialTheme.typography.labelMedium,
+                color = tg.accent,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                color = tg.cardBg,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.testTag("relay_auto_failover_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TelegramSettingsIcon(Icons.Filled.Shield, TgOnlineGreen)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Self-Healing Relay Pool",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = tg.textPrimary
+                            )
+                            Text(
+                                text = "${relayFailoverStatus.connectedCount}/${relayFailoverStatus.activeCount} connected • ${relayFailoverStatus.candidatePoolSize} backups cached",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tg.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = relayFailoverStatus.autoFailoverEnabled,
+                            onCheckedChange = onToggleAutoFailover,
+                            colors = SwitchDefaults.colors(checkedTrackColor = tg.accent),
+                            modifier = Modifier.testTag("relay_auto_failover_switch")
+                        )
+                    }
+                    Text(
+                        text = relayFailoverStatus.lastEventSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tg.textSecondary
+                    )
+                    Text(
+                        text = "Automatically checks public free relay directories every 6h, listens to NIP-66 monitors, probes latency, and swaps unreachable relays without manual setup.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tg.textSecondary
+                    )
+                    Button(
+                        onClick = onHealRelaysNow,
+                        enabled = !relayFailoverStatus.isHealing,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("relay_heal_now_button")
+                    ) {
+                        if (relayFailoverStatus.isHealing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Discovering & Probing…")
+                        } else {
+                            Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Find & Heal Relays Now")
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            val draftTurnConfig = com.example.call.TurnConfig(
+                useBuiltInPublicTurn = turnBuiltInDraft,
+                relayOnlyMode = turnRelayOnlyDraft,
+                customUrlsRaw = turnUrlsDraft,
+                customUsername = turnUserDraft,
+                customCredential = turnCredDraft
+            )
+            val activeTurnCount = com.example.call.IceServerProvider.buildIceServerSpecs(draftTurnConfig).count { it.isTurn }
+            Text(
+                text = "VOICE CALL TURN RELAYS",
+                style = MaterialTheme.typography.labelMedium,
+                color = tg.accent,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                color = tg.cardBg,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.testTag("turn_settings_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TelegramSettingsIcon(Icons.Filled.Call, TgOnlineGreen)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Built-in TURN Fallback",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = tg.textPrimary
+                            )
+                            Text(
+                                text = "$activeTurnCount TURN routes ready (UDP/TCP/TLS on 80 & 443)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tg.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = turnBuiltInDraft,
+                            onCheckedChange = { checked ->
+                                turnBuiltInDraft = checked
+                                onSaveTurnConfig(draftTurnConfig.copy(useBuiltInPublicTurn = checked))
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = tg.accent),
+                            modifier = Modifier.testTag("turn_builtin_switch")
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Relay-Only Mode (Hide Peer IP)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = tg.textPrimary
+                            )
+                            Text(
+                                text = "Force all call audio through TURN relays instead of direct P2P",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tg.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = turnRelayOnlyDraft,
+                            onCheckedChange = { checked ->
+                                turnRelayOnlyDraft = checked
+                                onSaveTurnConfig(draftTurnConfig.copy(relayOnlyMode = checked))
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = tg.accent),
+                            modifier = Modifier.testTag("turn_relay_only_switch")
+                        )
+                    }
+                    HorizontalDivider(color = tg.divider)
+                    Text(
+                        text = "Optional Custom TURN Server (Coturn / Private)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tg.textPrimary
+                    )
+                    OutlinedTextField(
+                        value = turnUrlsDraft,
+                        onValueChange = { turnUrlsDraft = it },
+                        label = { Text("TURN URL(s)") },
+                        placeholder = { Text("turns:turn.example.com:443?transport=tcp") },
+                        singleLine = false,
+                        maxLines = 3,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("turn_custom_urls_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = turnUserDraft,
+                            onValueChange = { turnUserDraft = it },
+                            label = { Text("Username") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("turn_custom_user_input")
+                        )
+                        OutlinedTextField(
+                            value = turnCredDraft,
+                            onValueChange = { turnCredDraft = it },
+                            label = { Text("Credential") },
+                            singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("turn_custom_cred_input")
+                        )
+                    }
+                    Text(
+                        text = turnProbeStatus.summary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (turnProbeStatus.reachableCount > 0) TgOnlineGreen else tg.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onTestTurnServers(draftTurnConfig) },
+                            enabled = !turnProbeStatus.isProbing,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("turn_test_button")
+                        ) {
+                            if (turnProbeStatus.isProbing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Testing…")
+                            } else {
+                                Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Test TURN")
+                            }
+                        }
+                        Button(
+                            onClick = { onSaveTurnConfig(draftTurnConfig) },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = tg.accent,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("turn_save_button")
+                        ) {
+                            Text("Save TURN")
+                        }
+                    }
+                }
+            }
+        }
         item {
             Text(
                 text = "INBOX & OUTBOX RELAYS (KIND 10050)",
@@ -1029,6 +1287,11 @@ fun SettingsTab(
     darkTheme: Boolean,
     hasPasscode: Boolean,
     appLanguage: String = LocaleHelper.LANG_SYSTEM,
+    chatFolders: List<ChatFolderConfig> = ChatFolderDefaults.defaultFolders(),
+    allDialogs: List<DialogItem> = emptyList(),
+    contactPubkeys: Set<String> = emptySet(),
+    trustedPubkeys: Set<String> = emptySet(),
+    onSaveChatFolders: (List<ChatFolderConfig>) -> Unit = {},
     quarantinedMessages: List<MessageEntity> = emptyList(),
     collectiveSnapshot: CollectiveSnapshot = CollectiveSnapshot(),
     allProfiles: Map<String, ProfileEntity> = emptyMap(),
@@ -1042,6 +1305,8 @@ fun SettingsTab(
     onToggleHideReportedContent: (Boolean) -> Unit,
     onToggleDmSpamShield: (Boolean) -> Unit,
     onToggleStrictMariagramOnly: (Boolean) -> Unit = {},
+    safeVisualMode: com.example.safety.SafeVisualMode = com.example.safety.SafeVisualMode.BALANCED,
+    onSetSafeVisualMode: (com.example.safety.SafeVisualMode) -> Unit = {},
     onSetAppLanguage: (String) -> Unit = {},
     onRestoreQuarantined: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteQuarantined: (String) -> Unit = {},
@@ -1077,7 +1342,9 @@ fun SettingsTab(
     var showPasscodeDialog by remember { mutableStateOf(false) }
     var showModerationManager by remember { mutableStateOf(false) }
     var showCollectiveSafety by remember { mutableStateOf(false) }
+    var showMediaSafetyDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showChatFoldersEditor by remember { mutableStateOf(false) }
     var botReportRequest by remember { mutableStateOf<ReportRequest?>(null) }
     var revealedNsec by remember { mutableStateOf<String?>(null) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
@@ -1548,6 +1815,14 @@ fun SettingsTab(
                     )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
+                        icon = Icons.Filled.Shield,
+                        iconBg = com.example.ui.theme.TgBlue,
+                        title = "Media Safety Shield (Offline)",
+                        subtitle = "${safeVisualMode.label} • Protects avatars & photos locally",
+                        onClick = { showMediaSafetyDialog = true }
+                    )
+                    HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
+                    TelegramSettingsRow(
                         icon = Icons.Filled.VisibilityOff,
                         iconBg = Color(0xFF546E7A),
                         title = "Hidden & Reported Items",
@@ -1565,6 +1840,14 @@ fun SettingsTab(
                         title = "Bots, Games & Mini-Apps Studio",
                         subtitle = "Create Nostr bots, slash commands & play games (${bots.size})",
                         onClick = { showBotStudio = true }
+                    )
+                    HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
+                    TelegramSettingsRow(
+                        icon = Icons.Filled.Folder,
+                        iconBg = Color(0xFFF39C12),
+                        title = "Chat Folders (Tabs)",
+                        subtitle = "${chatFolders.count { it.isVisible }} visible • rename, reorder, hide & group chats",
+                        onClick = { showChatFoldersEditor = true }
                     )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
@@ -1761,6 +2044,17 @@ fun SettingsTab(
         )
     }
 
+    if (showChatFoldersEditor) {
+        ChatFoldersEditorDialog(
+            initialFolders = chatFolders,
+            allDialogs = allDialogs,
+            contactPubkeys = contactPubkeys,
+            trustedPubkeys = trustedPubkeys,
+            onDismiss = { showChatFoldersEditor = false },
+            onSaveFolders = onSaveChatFolders
+        )
+    }
+
     if (showModerationManager) {
         HiddenAndReportedDialog(
             flags = moderationFlags,
@@ -1899,6 +2193,68 @@ fun SettingsTab(
             onDeleteQuarantined = onDeleteQuarantined,
             onVoteReport = onVoteReport,
             onVoteReporter = onVoteReporter
+        )
+    }
+
+    if (showMediaSafetyDialog) {
+        AlertDialog(
+            onDismissRequest = { showMediaSafetyDialog = false },
+            title = { Text("Media Safety Shield") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Runs 100% offline on your device using lightweight skin-exposure & graphic-intensity screening combined with decentralized member reports.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tg.textSecondary
+                    )
+                    com.example.safety.SafeVisualMode.entries.forEach { option ->
+                        val isSelected = safeVisualMode == option
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) com.example.ui.theme.TgBlue.copy(alpha = 0.14f) else tg.groupedBg,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onSetSafeVisualMode(option)
+                                    showMediaSafetyDialog = false
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = {
+                                        onSetSafeVisualMode(option)
+                                        showMediaSafetyDialog = false
+                                    }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = tg.textPrimary
+                                    )
+                                    Text(
+                                        text = option.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tg.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMediaSafetyDialog = false }) {
+                    Text(stringResource(R.string.action_close), color = tg.accent)
+                }
+            }
         )
     }
 

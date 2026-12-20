@@ -9,11 +9,14 @@ import com.example.MariagramApp
 import com.example.avatar.AvatarConfig
 import com.example.avatar.AvatarPose
 import com.example.data.BotAppEntity
+import com.example.data.ChatFolderConfig
 import com.example.data.CollectiveSnapshot
 import com.example.data.DialogItem
 import com.example.data.DialogStateEntity
 import com.example.data.GroupEntity
 import com.example.data.GroupMemberEntity
+import com.example.data.MapEventCategory
+import com.example.data.MapEventPin
 import com.example.data.MapPin
 import com.example.data.MediaEntity
 import com.example.data.MessageEntity
@@ -61,7 +64,67 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     val directoryLoading: StateFlow<Boolean> = repo.directoryLoading
     val directoryHasMore: StateFlow<Boolean> = repo.directoryHasMore
     val appLanguage: StateFlow<String> = repo.appLanguage
+    val chatFolders: StateFlow<List<ChatFolderConfig>> = repo.chatFolders
+    val safeVisualMode: StateFlow<com.example.safety.SafeVisualMode> = repo.safeVisualMode
+    val mapEvents: StateFlow<List<MapEventPin>> = repo.mapEvents
+    val relayFailoverStatus: StateFlow<com.example.nostr.RelayFailoverStatus> = repo.relayFailoverStatus
+    val turnConfig: StateFlow<com.example.call.TurnConfig> = repo.turnConfig
+    val turnProbeStatus: StateFlow<com.example.call.TurnProbeStatus> = repo.turnProbeStatus
     val userLocation: StateFlow<Pair<Double, Double>?> = repo.userLocation
+
+    private val _activeCall = MutableStateFlow(com.example.call.ActiveCallState())
+    val activeCall: StateFlow<com.example.call.ActiveCallState> = _activeCall.asStateFlow()
+    private var pendingIncomingOfferSdp: String? = null
+
+    private val callEngine = com.example.call.WebRtcAudioCallEngine(
+        context = application,
+        callbacks = object : com.example.call.WebRtcCallCallbacks {
+            override fun onLocalIceCandidate(candidate: org.webrtc.IceCandidate) {
+                val cur = _activeCall.value
+                if (cur.callId.isBlank() || cur.peerPubkey.isBlank()) return
+                val sig = com.example.call.CallSignal(
+                    callId = cur.callId,
+                    type = com.example.call.CallSignalType.ICE,
+                    candidate = candidate.sdp,
+                    sdpMid = candidate.sdpMid,
+                    sdpMLineIndex = candidate.sdpMLineIndex
+                )
+                viewModelScope.launch { repo.sendCallSignal(cur.peerPubkey, sig.toJsonString()) }
+            }
+
+            override fun onConnectionStateChanged(connected: Boolean, failed: Boolean, detail: String) {
+                val cur = _activeCall.value
+                if (cur.phase == com.example.call.CallPhase.IDLE) return
+                _activeCall.value = when {
+                    connected -> cur.copy(
+                        phase = com.example.call.CallPhase.ACTIVE,
+                        connectedAtSec = if (cur.connectedAtSec == 0L) System.currentTimeMillis() / 1000L else cur.connectedAtSec,
+                        statusText = detail,
+                        errorText = null
+                    )
+                    failed -> cur.copy(
+                        phase = com.example.call.CallPhase.ENDED,
+                        statusText = "Connection failed",
+                        errorText = detail
+                    )
+                    else -> cur.copy(statusText = detail)
+                }
+            }
+        }
+    )
+
+    init {
+        viewModelScope.launch {
+            repo.incomingCallSignals.collect { (peerPub, rawJson) ->
+                handleIncomingCallSignal(peerPub, rawJson)
+            }
+        }
+        viewModelScope.launch {
+            repo.turnConfig.collect { cfg ->
+                callEngine.updateTurnConfig(cfg)
+            }
+        }
+    }
     val nowSec: StateFlow<Long> = repo.nowSec
     val actionNotice: StateFlow<String?> = repo.actionNotice
     val nsecBackedUp: StateFlow<Boolean> = repo.nsecBackedUp
@@ -245,6 +308,12 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     fun setStrictMariagramOnly(enabled: Boolean) {
         viewModelScope.launch {
             repo.setStrictMariagramOnly(enabled)
+        }
+    }
+
+    fun saveChatFolders(folders: List<ChatFolderConfig>) {
+        viewModelScope.launch {
+            repo.saveChatFolders(folders)
         }
     }
 
@@ -762,9 +831,35 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { repo.sendLocationMessage(key, lat, lon, label) }
     }
 
-    fun sendAvatarSticker(pose: AvatarPose) {
+    fun sendAvatarSticker(pose: AvatarPose, animName: String = pose.name) {
         val key = _activeDialogKey.value ?: return
-        viewModelScope.launch { repo.sendAvatarSticker(key, pose) }
+        viewModelScope.launch { repo.sendAvatarSticker(key, pose, animName) }
+    }
+
+    fun sendAnimatedSticker(sticker: com.example.avatar.AnimatedStickerId) {
+        val key = _activeDialogKey.value ?: return
+        viewModelScope.launch { repo.sendAvatarSticker(key, sticker.pose, sticker.name) }
+    }
+
+    fun setSafeVisualMode(mode: com.example.safety.SafeVisualMode) {
+        viewModelScope.launch { repo.setSafeVisualMode(mode) }
+    }
+
+    fun createMapEvent(
+        title: String,
+        description: String,
+        category: MapEventCategory,
+        lat: Double,
+        lon: Double,
+        durationHours: Int
+    ) {
+        viewModelScope.launch {
+            repo.createMapEvent(title, description, category, lat, lon, durationHours)
+        }
+    }
+
+    fun toggleMapEventRsvp(eventId: String) {
+        viewModelScope.launch { repo.toggleMapEventRsvp(eventId) }
     }
 
     fun createBotOrApp(
@@ -981,6 +1076,207 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun syncMeshNow() {
         viewModelScope.launch { repo.syncMeshNow() }
+    }
+
+    fun setAutoRelayFailover(enabled: Boolean) {
+        viewModelScope.launch { repo.setAutoRelayFailover(enabled) }
+    }
+
+    fun triggerRelayHealNow() {
+        repo.triggerRelayHealNow(forceDirectoryRefresh = true)
+    }
+
+    fun setTurnConfig(config: com.example.call.TurnConfig) {
+        callEngine.updateTurnConfig(config)
+        viewModelScope.launch { repo.setTurnConfig(config) }
+    }
+
+    fun testTurnServersNow(configOverride: com.example.call.TurnConfig? = null) {
+        repo.testTurnServersNow(configOverride)
+    }
+
+    fun startAudioCall(peerPubkey: String) {
+        if (_activeCall.value.phase != com.example.call.CallPhase.IDLE) return
+        val peer = allProfiles.value.firstOrNull { it.pubkey == peerPubkey }
+        val callId = "call_${System.currentTimeMillis()}"
+        val now = System.currentTimeMillis() / 1000L
+        _activeCall.value = com.example.call.ActiveCallState(
+            callId = callId,
+            peerPubkey = peerPubkey,
+            peerName = peer?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(peerPubkey),
+            peerAvatarUrl = peer?.picture,
+            peerAvatarJson = peer?.avatarJson,
+            isOutgoing = true,
+            phase = com.example.call.CallPhase.OUTGOING_RINGING,
+            startedAtSec = now,
+            statusText = "Ringing…"
+        )
+        if (!callEngine.startPeerConnection()) {
+            _activeCall.value = _activeCall.value.copy(
+                phase = com.example.call.CallPhase.ENDED,
+                statusText = "Audio setup failed",
+                errorText = "Could not initialize WebRTC audio on this device."
+            )
+            return
+        }
+        callEngine.createOffer(
+            onReady = { sdp ->
+                val sig = com.example.call.CallSignal(
+                    callId = callId,
+                    type = com.example.call.CallSignalType.INVITE,
+                    sdp = sdp
+                )
+                viewModelScope.launch { repo.sendCallSignal(peerPubkey, sig.toJsonString()) }
+            },
+            onError = { err ->
+                _activeCall.value = _activeCall.value.copy(
+                    phase = com.example.call.CallPhase.ENDED,
+                    statusText = "Call failed",
+                    errorText = err
+                )
+            }
+        )
+    }
+
+    fun acceptIncomingCall() {
+        val cur = _activeCall.value
+        val offerSdp = pendingIncomingOfferSdp
+        if (cur.phase != com.example.call.CallPhase.INCOMING_RINGING || offerSdp.isNullOrBlank()) return
+        _activeCall.value = cur.copy(phase = com.example.call.CallPhase.CONNECTING, statusText = "Connecting…")
+        if (!callEngine.startPeerConnection()) {
+            _activeCall.value = cur.copy(
+                phase = com.example.call.CallPhase.ENDED,
+                statusText = "Audio setup failed",
+                errorText = "Could not initialize WebRTC audio."
+            )
+            return
+        }
+        callEngine.handleRemoteOfferAndCreateAnswer(
+            remoteSdp = offerSdp,
+            onAnswerReady = { answerSdp ->
+                val sig = com.example.call.CallSignal(
+                    callId = cur.callId,
+                    type = com.example.call.CallSignalType.ANSWER,
+                    sdp = answerSdp
+                )
+                viewModelScope.launch { repo.sendCallSignal(cur.peerPubkey, sig.toJsonString()) }
+            },
+            onError = { err ->
+                _activeCall.value = _activeCall.value.copy(
+                    phase = com.example.call.CallPhase.ENDED,
+                    statusText = "Connection failed",
+                    errorText = err
+                )
+            }
+        )
+    }
+
+    fun declineIncomingCall() {
+        val cur = _activeCall.value
+        if (cur.callId.isNotBlank() && cur.peerPubkey.isNotBlank()) {
+            val sig = com.example.call.CallSignal(cur.callId, com.example.call.CallSignalType.REJECT)
+            viewModelScope.launch { repo.sendCallSignal(cur.peerPubkey, sig.toJsonString()) }
+        }
+        resetCall()
+    }
+
+    fun hangupCall() {
+        val cur = _activeCall.value
+        if (cur.phase != com.example.call.CallPhase.ENDED && cur.callId.isNotBlank() && cur.peerPubkey.isNotBlank()) {
+            val sig = com.example.call.CallSignal(cur.callId, com.example.call.CallSignalType.HANGUP)
+            viewModelScope.launch { repo.sendCallSignal(cur.peerPubkey, sig.toJsonString()) }
+        }
+        resetCall()
+    }
+
+    fun toggleCallMute() {
+        val next = !_activeCall.value.isMuted
+        callEngine.setMuted(next)
+        _activeCall.value = _activeCall.value.copy(isMuted = next)
+    }
+
+    fun toggleCallSpeaker() {
+        val next = !_activeCall.value.isSpeakerOn
+        callEngine.setSpeakerphone(next)
+        _activeCall.value = _activeCall.value.copy(isSpeakerOn = next)
+    }
+
+    private fun handleIncomingCallSignal(peerPub: String, rawJson: String) {
+        val sig = com.example.call.CallSignal.fromJsonString(rawJson) ?: return
+        val now = System.currentTimeMillis() / 1000L
+        // Ignore stale call invites older than 60 seconds
+        if (sig.type == com.example.call.CallSignalType.INVITE && sig.sentAtSec > 0L && (now - sig.sentAtSec) > 60L) {
+            return
+        }
+        val cur = _activeCall.value
+        when (sig.type) {
+            com.example.call.CallSignalType.INVITE -> {
+                if (cur.phase != com.example.call.CallPhase.IDLE) {
+                    val busy = com.example.call.CallSignal(sig.callId, com.example.call.CallSignalType.BUSY)
+                    viewModelScope.launch { repo.sendCallSignal(peerPub, busy.toJsonString()) }
+                    return
+                }
+                val peer = allProfiles.value.firstOrNull { it.pubkey == peerPub }
+                pendingIncomingOfferSdp = sig.sdp
+                _activeCall.value = com.example.call.ActiveCallState(
+                    callId = sig.callId,
+                    peerPubkey = peerPub,
+                    peerName = peer?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(peerPub),
+                    peerAvatarUrl = peer?.picture,
+                    peerAvatarJson = peer?.avatarJson,
+                    isOutgoing = false,
+                    phase = com.example.call.CallPhase.INCOMING_RINGING,
+                    startedAtSec = now,
+                    statusText = "Incoming voice call…"
+                )
+            }
+            com.example.call.CallSignalType.ANSWER -> {
+                if (cur.callId == sig.callId && !sig.sdp.isNullOrBlank()) {
+                    _activeCall.value = cur.copy(phase = com.example.call.CallPhase.CONNECTING, statusText = "Connecting…")
+                    callEngine.handleRemoteAnswer(sig.sdp) { err ->
+                        _activeCall.value = _activeCall.value.copy(
+                            phase = com.example.call.CallPhase.ENDED,
+                            statusText = "Connection failed",
+                            errorText = err
+                        )
+                    }
+                }
+            }
+            com.example.call.CallSignalType.ICE -> {
+                if (cur.callId == sig.callId && !sig.candidate.isNullOrBlank()) {
+                    callEngine.addRemoteIceCandidate(
+                        org.webrtc.IceCandidate(sig.sdpMid, sig.sdpMLineIndex, sig.candidate)
+                    )
+                }
+            }
+            com.example.call.CallSignalType.REJECT,
+            com.example.call.CallSignalType.BUSY,
+            com.example.call.CallSignalType.HANGUP -> {
+                if (cur.callId == sig.callId) {
+                    callEngine.endCall()
+                    pendingIncomingOfferSdp = null
+                    _activeCall.value = cur.copy(
+                        phase = com.example.call.CallPhase.ENDED,
+                        statusText = when (sig.type) {
+                            com.example.call.CallSignalType.REJECT -> "Declined"
+                            com.example.call.CallSignalType.BUSY -> "User busy"
+                            else -> "Call ended"
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun resetCall() {
+        callEngine.endCall()
+        pendingIncomingOfferSdp = null
+        _activeCall.value = com.example.call.ActiveCallState()
+    }
+
+    override fun onCleared() {
+        callEngine.releaseAll()
+        super.onCleared()
     }
 
     fun exportNsec(): String? = repo.exportNsec()

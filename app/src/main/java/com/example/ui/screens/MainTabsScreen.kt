@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -29,11 +30,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Block
@@ -46,8 +50,8 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GroupAdd
-import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MarkChatRead
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -60,15 +64,16 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -115,6 +120,8 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.avatar.AvatarConfig
 import com.example.data.BotAppEntity
+import com.example.data.ChatFolderConfig
+import com.example.data.ChatFolderDefaults
 import com.example.data.CollectiveSnapshot
 import com.example.data.CollectiveVerdict
 import com.example.data.DialogItem
@@ -152,14 +159,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private enum class ChatFolder(val labelRes: Int) {
-    ALL(R.string.folder_all),
-    UNREAD(R.string.folder_unread),
-    PERSONAL(R.string.folder_personal),
-    GROUPS(R.string.folder_groups),
-    CHANNELS(R.string.folder_channels)
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainTabsScreen(
@@ -191,6 +190,20 @@ fun MainTabsScreen(
     darkTheme: Boolean,
     hasPasscode: Boolean,
     appLanguage: String = LocaleHelper.LANG_SYSTEM,
+    chatFolders: List<ChatFolderConfig> = ChatFolderDefaults.defaultFolders(),
+    onSaveChatFolders: (List<ChatFolderConfig>) -> Unit = {},
+    safeVisualMode: com.example.safety.SafeVisualMode = com.example.safety.SafeVisualMode.BALANCED,
+    onSetSafeVisualMode: (com.example.safety.SafeVisualMode) -> Unit = {},
+    mapEvents: List<com.example.data.MapEventPin> = emptyList(),
+    onCreateMapEvent: (String, String, com.example.data.MapEventCategory, Double, Double, Int) -> Unit = { _, _, _, _, _, _ -> },
+    onToggleMapEventRsvp: (String) -> Unit = {},
+    relayFailoverStatus: com.example.nostr.RelayFailoverStatus = com.example.nostr.RelayFailoverStatus(),
+    onToggleAutoFailover: (Boolean) -> Unit = {},
+    onHealRelaysNow: () -> Unit = {},
+    turnConfig: com.example.call.TurnConfig = com.example.call.TurnConfig(),
+    turnProbeStatus: com.example.call.TurnProbeStatus = com.example.call.TurnProbeStatus(),
+    onSaveTurnConfig: (com.example.call.TurnConfig) -> Unit = {},
+    onTestTurnServers: (com.example.call.TurnConfig) -> Unit = {},
     quarantinedMessages: List<MessageEntity> = emptyList(),
     collectiveSnapshot: CollectiveSnapshot = CollectiveSnapshot(),
     nsecBackedUp: Boolean = true,
@@ -282,7 +295,8 @@ fun MainTabsScreen(
 ) {
     val tg = LocalTelegramColors.current
     var selectedTab by remember { mutableIntStateOf(0) }
-    var selectedFolder by remember { mutableStateOf(ChatFolder.ALL) }
+    var showRelaysInSettings by remember { mutableStateOf(false) }
+    var selectedFolderId by remember { mutableStateOf(chatFolders.firstOrNull { it.isVisible }?.id ?: ChatFolderDefaults.ID_ALL) }
     var showArchivedView by remember { mutableStateOf(false) }
     var searchActive by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -298,6 +312,7 @@ fun MainTabsScreen(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val profilesByPubkey = remember(allProfiles) { allProfiles.associateBy { it.pubkey } }
+    val contactPubkeys = remember(contacts) { contacts.map { it.pubkey }.toSet() }
     val activePeerPubkeys = remember(dialogs, messageRequests) {
         (dialogs + messageRequests).filter { !it.isGroup }.map { it.pubkeyOrGroupId }.toSet()
     }
@@ -322,9 +337,19 @@ fun MainTabsScreen(
         Triple(stringResource(R.string.nav_chats), Icons.AutoMirrored.Filled.Chat, Icons.Outlined.ChatBubbleOutline),
         Triple(stringResource(R.string.nav_map), Icons.Filled.Explore, Icons.Outlined.Explore),
         Triple(stringResource(R.string.nav_contacts), Icons.Filled.People, Icons.Outlined.People),
-        Triple(stringResource(R.string.nav_relays), Icons.Filled.Hub, Icons.Outlined.Hub),
         Triple(stringResource(R.string.nav_settings), Icons.Filled.Settings, Icons.Outlined.Settings)
     )
+
+    BackHandler(enabled = searchActive) {
+        searchActive = false
+        searchQuery = ""
+    }
+    BackHandler(enabled = !searchActive && selectedTab == 0 && showArchivedView) {
+        showArchivedView = false
+    }
+    BackHandler(enabled = !searchActive && selectedTab == 3 && showRelaysInSettings) {
+        showRelaysInSettings = false
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -346,17 +371,22 @@ fun MainTabsScreen(
                 TelegramMainTopBar(
                     selectedTab = selectedTab,
                     showArchivedView = showArchivedView,
+                    showRelaysInSettings = showRelaysInSettings,
                     searchActive = searchActive,
                     searchQuery = searchQuery,
                     connectedRelays = connectedRelays,
                     relayStatuses = relayStatuses,
                     onBackArchived = { showArchivedView = false },
+                    onBackRelays = { showRelaysInSettings = false },
                     onSearchQueryChange = { searchQuery = it },
                     onToggleSearch = {
                         searchActive = !searchActive
                         if (!searchActive) searchQuery = ""
                     },
-                    onOpenRelays = { selectedTab = 3 },
+                    onOpenRelays = {
+                        selectedTab = 3
+                        showRelaysInSettings = true
+                    },
                     onOpenResolve = {
                         onClearResolveError()
                         showResolveDialog = true
@@ -398,6 +428,7 @@ fun MainTabsScreen(
                                     selected = selectedTab == index,
                                     onClick = {
                                         selectedTab = index
+                                        showRelaysInSettings = false
                                         showArchivedView = false
                                         searchActive = false
                                         searchQuery = ""
@@ -470,11 +501,15 @@ fun MainTabsScreen(
                                     hideReportedContent = hideReportedContent,
                                     stories = stories,
                                     profilesByPubkey = profilesByPubkey,
-                                    selectedFolder = selectedFolder,
+                                    chatFolders = chatFolders,
+                                    contactPubkeys = contactPubkeys,
+                                    trustedPubkeys = trustedPeerPubkeys,
+                                    selectedFolderId = selectedFolderId,
                                     showArchivedView = showArchivedView,
                                     searchQuery = searchQuery,
                                     resolveBusy = resolveBusy,
-                                    onSelectFolder = { selectedFolder = it },
+                                    onSelectFolder = { selectedFolderId = it },
+                                    onSaveChatFolders = onSaveChatFolders,
                                     onOpenArchivedView = { showArchivedView = true },
                                     onOpenDialog = onOpenDialog,
                                     onAcceptMessageRequest = onAcceptMessageRequest,
@@ -551,6 +586,9 @@ fun MainTabsScreen(
                                     onToggleGroupLike = onToggleGroupLike,
                                     onClearOwnPin = onClearOwnMapPin,
                                     onDeleteGroup = onDeleteGroup,
+                                    mapEvents = mapEvents,
+                                    onCreateMapEvent = onCreateMapEvent,
+                                    onToggleMapEventRsvp = onToggleMapEventRsvp,
                                     onReportTarget = { key, type, name, pubOrId, reason, alsoHide ->
                                         onReportTarget(key, type, name, pubOrId, reason, alsoHide)
                                         scope.launch { snackbarHostState.showSnackbar("Reported \"$name\" (NIP-56)") }
@@ -583,46 +621,63 @@ fun MainTabsScreen(
                                     },
                                     onToggleProfileLike = onToggleProfileLike
                                 )
-                                3 -> RelaysTab(
-                                    relayStatuses = relayStatuses,
-                                    relays = relays,
-                                    blossomServer = blossomServer,
-                                    groupRelay = groupRelay,
-                                    onAddRelay = onAddRelay,
-                                    onRemoveRelay = onRemoveRelay,
-                                    onUpdateBlossomServer = {
-                                        onUpdateBlossomServer(it)
-                                        scope.launch { snackbarHostState.showSnackbar("Blossom server updated") }
-                                    },
-                                    onUpdateGroupRelay = {
-                                        onUpdateGroupRelay(it)
-                                        scope.launch { snackbarHostState.showSnackbar("Group relay updated") }
-                                    },
-                                    meshRelayEnabled = meshRelayEnabled,
-                                    coverBridgeEnabled = coverBridgeEnabled,
-                                    bleMeshEnabled = bleMeshEnabled,
-                                    transportConfig = transportConfig,
-                                    meshServerStats = meshServerStats,
-                                    discoveredMeshPeers = discoveredMeshPeers,
-                                    bleMeshStatus = bleMeshStatus,
-                                    bleSyncCount = bleSyncCount,
-                                    meshCapsuleCount = meshCapsuleCount,
-                                    pendingUpstreamCapsuleCount = pendingUpstreamCapsuleCount,
-                                    onToggleMeshRelay = onToggleMeshRelay,
-                                    onToggleCoverBridge = onToggleCoverBridge,
-                                    onToggleBleMesh = onToggleBleMesh,
-                                    onRefreshBlePermissions = onRefreshBlePermissions,
-                                    onSaveTransportConfig = {
-                                        onSaveTransportConfig(it)
-                                        scope.launch { snackbarHostState.showSnackbar("Resilient transport settings applied") }
-                                    },
-                                    onAddManualMeshPeer = onAddManualMeshPeer,
-                                    onSyncMeshNow = {
-                                        onSyncMeshNow()
-                                        scope.launch { snackbarHostState.showSnackbar("Local peer sync triggered") }
-                                    }
-                                )
-                                else -> SettingsTab(
+                                else -> if (showRelaysInSettings) {
+                                    RelaysTab(
+                                        relayStatuses = relayStatuses,
+                                        relays = relays,
+                                        blossomServer = blossomServer,
+                                        groupRelay = groupRelay,
+                                        onAddRelay = onAddRelay,
+                                        onRemoveRelay = onRemoveRelay,
+                                        onUpdateBlossomServer = {
+                                            onUpdateBlossomServer(it)
+                                            scope.launch { snackbarHostState.showSnackbar("Blossom server updated") }
+                                        },
+                                        onUpdateGroupRelay = {
+                                            onUpdateGroupRelay(it)
+                                            scope.launch { snackbarHostState.showSnackbar("Group relay updated") }
+                                        },
+                                        meshRelayEnabled = meshRelayEnabled,
+                                        coverBridgeEnabled = coverBridgeEnabled,
+                                        bleMeshEnabled = bleMeshEnabled,
+                                        transportConfig = transportConfig,
+                                        meshServerStats = meshServerStats,
+                                        discoveredMeshPeers = discoveredMeshPeers,
+                                        bleMeshStatus = bleMeshStatus,
+                                        bleSyncCount = bleSyncCount,
+                                        meshCapsuleCount = meshCapsuleCount,
+                                        pendingUpstreamCapsuleCount = pendingUpstreamCapsuleCount,
+                                        onToggleMeshRelay = onToggleMeshRelay,
+                                        onToggleCoverBridge = onToggleCoverBridge,
+                                        onToggleBleMesh = onToggleBleMesh,
+                                        onRefreshBlePermissions = onRefreshBlePermissions,
+                                        onSaveTransportConfig = {
+                                            onSaveTransportConfig(it)
+                                            scope.launch { snackbarHostState.showSnackbar("Resilient transport settings applied") }
+                                        },
+                                        onAddManualMeshPeer = onAddManualMeshPeer,
+                                        onSyncMeshNow = {
+                                            onSyncMeshNow()
+                                            scope.launch { snackbarHostState.showSnackbar("Local peer sync triggered") }
+                                        },
+                                        relayFailoverStatus = relayFailoverStatus,
+                                        onToggleAutoFailover = onToggleAutoFailover,
+                                        onHealRelaysNow = {
+                                            onHealRelaysNow()
+                                            scope.launch { snackbarHostState.showSnackbar("Checking free relay directories & probing…") }
+                                        },
+                                        turnConfig = turnConfig,
+                                        turnProbeStatus = turnProbeStatus,
+                                        onSaveTurnConfig = {
+                                            onSaveTurnConfig(it)
+                                            scope.launch { snackbarHostState.showSnackbar("TURN settings saved") }
+                                        },
+                                        onTestTurnServers = {
+                                            onTestTurnServers(it)
+                                            scope.launch { snackbarHostState.showSnackbar("Testing TURN relays…") }
+                                        }
+                                    )
+                                } else SettingsTab(
                                     selfPubkey = selfPubkey,
                                     selfProfile = selfProfile,
                                     bots = bots,
@@ -633,6 +688,11 @@ fun MainTabsScreen(
                                     darkTheme = darkTheme,
                                     hasPasscode = hasPasscode,
                                     appLanguage = appLanguage,
+                                    chatFolders = chatFolders,
+                                    allDialogs = dialogs,
+                                    contactPubkeys = contactPubkeys,
+                                    trustedPubkeys = trustedPeerPubkeys,
+                                    onSaveChatFolders = onSaveChatFolders,
                                     quarantinedMessages = quarantinedMessages,
                                     collectiveSnapshot = collectiveSnapshot,
                                     allProfiles = profilesByPubkey,
@@ -650,6 +710,8 @@ fun MainTabsScreen(
                                     onToggleHideReportedContent = onToggleHideReportedContent,
                                     onToggleDmSpamShield = onToggleDmSpamShield,
                                     onToggleStrictMariagramOnly = onToggleStrictMariagramOnly,
+                                    safeVisualMode = safeVisualMode,
+                                    onSetSafeVisualMode = onSetSafeVisualMode,
                                     onSetAppLanguage = onSetAppLanguage,
                                     onRestoreQuarantined = onRestoreQuarantined,
                                     onDeleteQuarantined = onDeleteQuarantined,
@@ -657,7 +719,10 @@ fun MainTabsScreen(
                                     onVoteReporter = onVoteReporter,
                                     onUnhideFlag = onUnhideFlag,
                                     onOpenSavedMessages = onOpenSavedMessages,
-                                    onOpenRelaysTab = { selectedTab = 3 },
+                                    onOpenRelaysTab = {
+                                        selectedTab = 3
+                                        showRelaysInSettings = true
+                                    },
                                     onCopyNpub = {
                                         val npub = onExportNpub() ?: selfPubkey
                                         clipboard.setText(AnnotatedString(npub))
@@ -707,6 +772,7 @@ fun MainTabsScreen(
                         unreadChats = totalUnread,
                         onSelect = {
                             selectedTab = it
+                            showRelaysInSettings = false
                             showArchivedView = false
                             searchActive = false
                             searchQuery = ""
@@ -919,11 +985,13 @@ fun MainTabsScreen(
 private fun TelegramMainTopBar(
     selectedTab: Int,
     showArchivedView: Boolean,
+    showRelaysInSettings: Boolean,
     searchActive: Boolean,
     searchQuery: String,
     connectedRelays: Int,
     relayStatuses: List<RelayStatus>,
     onBackArchived: () -> Unit,
+    onBackRelays: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onToggleSearch: () -> Unit,
     onOpenRelays: () -> Unit,
@@ -982,6 +1050,17 @@ private fun TelegramMainTopBar(
                         IconButton(onClick = onBackArchived) {
                             Icon(Icons.Filled.Close, contentDescription = "Close archive", tint = tg.textPrimary)
                         }
+                    } else if (showRelaysInSettings && selectedTab == 3) {
+                        IconButton(
+                            onClick = onBackRelays,
+                            modifier = Modifier.testTag("relays_back_to_settings_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back to settings",
+                                tint = tg.textPrimary
+                            )
+                        }
                     } else if (selectedTab == 0) {
                         MariagramBrandLogo(
                             size = 30.dp,
@@ -999,7 +1078,7 @@ private fun TelegramMainTopBar(
                                 selectedTab == 0 -> stringResource(R.string.app_name)
                                 selectedTab == 1 -> "World Map"
                                 selectedTab == 2 -> stringResource(R.string.nav_contacts)
-                                selectedTab == 3 -> stringResource(R.string.nav_relays)
+                                selectedTab == 3 && showRelaysInSettings -> stringResource(R.string.nav_relays)
                                 else -> stringResource(R.string.nav_settings)
                             },
                             style = MaterialTheme.typography.titleLarge,
@@ -1121,11 +1200,15 @@ private fun ChatsTab(
     hideReportedContent: Boolean,
     stories: List<StoryEntity>,
     profilesByPubkey: Map<String, ProfileEntity>,
-    selectedFolder: ChatFolder,
+    chatFolders: List<ChatFolderConfig>,
+    contactPubkeys: Set<String>,
+    trustedPubkeys: Set<String>,
+    selectedFolderId: String,
     showArchivedView: Boolean,
     searchQuery: String,
     resolveBusy: Boolean,
-    onSelectFolder: (ChatFolder) -> Unit,
+    onSelectFolder: (String) -> Unit,
+    onSaveChatFolders: (List<ChatFolderConfig>) -> Unit,
     onOpenArchivedView: () -> Unit,
     onOpenDialog: (String) -> Unit,
     onAcceptMessageRequest: (String, String) -> Unit,
@@ -1153,33 +1236,38 @@ private fun ChatsTab(
     onReportTarget: (String, String, String, String, String, Boolean) -> Unit
 ) {
     val tg = LocalTelegramColors.current
+    val scope = rememberCoroutineScope()
     var actionTarget by remember { mutableStateOf<DialogItem?>(null) }
     var pendingDelete by remember { mutableStateOf<DialogItem?>(null) }
     var showRequestsSheet by remember { mutableStateOf(false) }
     var showCollectiveSafety by remember { mutableStateOf(false) }
+    var showFoldersEditor by remember { mutableStateOf(false) }
+    var focusFolderIdForEdit by remember { mutableStateOf<String?>(null) }
+    var folderAssignTarget by remember { mutableStateOf<DialogItem?>(null) }
     var storyReportRequest by remember { mutableStateOf<ReportRequest?>(null) }
 
     val archivedDialogs = remember(dialogs) { dialogs.filter { it.isArchived } }
-    val activeDialogs = remember(dialogs) { dialogs.filter { !it.isArchived } }
-    val unreadCountTotal = remember(activeDialogs) { activeDialogs.count { it.unreadCount > 0 } }
+    val visibleFolders = remember(chatFolders) {
+        val sanitized = ChatFolderDefaults.sanitize(chatFolders)
+        sanitized.filter { it.isVisible }.ifEmpty { listOf(sanitized.first()) }
+    }
+    val initialIdx = remember(visibleFolders, selectedFolderId) {
+        visibleFolders.indexOfFirst { it.id == selectedFolderId }.coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(initialPage = initialIdx) { visibleFolders.size }
+    val tabScrollState = rememberScrollState()
 
-    val folderDialogs = remember(activeDialogs, archivedDialogs, selectedFolder, showArchivedView, searchQuery) {
-        val base = if (showArchivedView) {
-            archivedDialogs
-        } else {
-            when (selectedFolder) {
-                ChatFolder.ALL -> activeDialogs
-                ChatFolder.UNREAD -> activeDialogs.filter { it.unreadCount > 0 }
-                ChatFolder.PERSONAL -> activeDialogs.filter { !it.isGroup }
-                ChatFolder.GROUPS -> activeDialogs.filter { it.isGroup && !it.isChannel }
-                ChatFolder.CHANNELS -> activeDialogs.filter { it.isChannel }
-            }
+    LaunchedEffect(pagerState.currentPage, visibleFolders) {
+        val current = visibleFolders.getOrNull(pagerState.currentPage)
+        if (current != null && current.id != selectedFolderId) {
+            onSelectFolder(current.id)
         }
-        if (searchQuery.isBlank()) base
-        else base.filter {
-            it.title.contains(searchQuery, ignoreCase = true) ||
-                it.lastText.contains(searchQuery, ignoreCase = true) ||
-                it.subtitle.contains(searchQuery, ignoreCase = true)
+    }
+
+    LaunchedEffect(selectedFolderId, visibleFolders) {
+        val target = visibleFolders.indexOfFirst { it.id == selectedFolderId }
+        if (target >= 0 && target != pagerState.currentPage && !pagerState.isScrollInProgress) {
+            pagerState.scrollToPage(target)
         }
     }
 
@@ -1191,6 +1279,15 @@ private fun ChatsTab(
             q.contains("'") ||
             q.matches(Regex("[0-9a-fA-F]{64}"))
     }
+
+    val hasCollectiveQuarantine = remember(collectiveSnapshot) {
+        collectiveSnapshot.rankedTargets.any { it.verdict == CollectiveVerdict.COLLECTIVE_QUARANTINE }
+    }
+    val hasShieldItems = messageRequests.isNotEmpty() ||
+        blockedSpamDialogs.isNotEmpty() ||
+        blockedSpamCount > 0 ||
+        quarantinedMessages.isNotEmpty() ||
+        hasCollectiveQuarantine
 
     Column(
         modifier = Modifier
@@ -1218,59 +1315,92 @@ private fun ChatsTab(
                 }
             )
         }
-        // Telegram Horizontal Folder Tabs
+        // Telegram-style Customizable Horizontal Folder Tabs (long-press any tab or tap Tune to edit)
         if (!showArchivedView) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                ChatFolder.entries.forEach { folder ->
-                    val isSelected = selectedFolder == folder
-                    Column(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelectFolder(folder) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(tabScrollState)
+                        .padding(start = 10.dp, end = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    visibleFolders.forEachIndexed { index, folder ->
+                        val isSelected = pagerState.currentPage == index
+                        val badgeCount = remember(folder, dialogs, contactPubkeys, trustedPubkeys) {
+                            ChatFolderDefaults.unreadCount(folder, dialogs, contactPubkeys, trustedPubkeys)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .combinedClickable(
+                                    onClick = {
+                                        onSelectFolder(folder.id)
+                                        scope.launch { pagerState.animateScrollToPage(index) }
+                                    },
+                                    onLongClick = {
+                                        focusFolderIdForEdit = folder.id
+                                        showFoldersEditor = true
+                                    }
+                                )
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("chat_folder_tab_${folder.id}"),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(
-                                text = stringResource(folder.labelRes),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontSize = 14.5.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) tg.accent else tg.textSecondary
-                            )
-                            if (folder == ChatFolder.UNREAD && unreadCountTotal > 0) {
-                                Surface(
-                                    color = if (isSelected) tg.accent else tg.unreadBadgeMuted,
-                                    shape = CircleShape
-                                ) {
-                                    Text(
-                                        text = unreadCountTotal.toString(),
-                                        color = Color.White,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                    )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = folder.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontSize = 14.5.sp,
+                                    maxLines = 1,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) tg.accent else tg.textSecondary
+                                )
+                                if (badgeCount > 0) {
+                                    Surface(
+                                        color = if (isSelected) tg.unreadBadgeActive else tg.unreadBadgeMuted,
+                                        shape = CircleShape
+                                    ) {
+                                        Text(
+                                            text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
                                 }
                             }
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .height(3.dp)
+                                    .width(28.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(if (isSelected) tg.accent else Color.Transparent)
+                            )
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .height(3.dp)
-                                .width(28.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(if (isSelected) tg.accent else Color.Transparent)
-                        )
                     }
+                }
+                IconButton(
+                    onClick = {
+                        focusFolderIdForEdit = null
+                        showFoldersEditor = true
+                    },
+                    modifier = Modifier.testTag("edit_chat_folders_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = "Edit chat folders",
+                        tint = tg.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
             HorizontalDivider(color = tg.divider, thickness = 0.7.dp)
@@ -1300,358 +1430,100 @@ private fun ChatsTab(
             }
         }
 
-        val hasCollectiveQuarantine = remember(collectiveSnapshot) {
-            collectiveSnapshot.rankedTargets.any { it.verdict == CollectiveVerdict.COLLECTIVE_QUARANTINE }
-        }
-        val hasShieldItems = messageRequests.isNotEmpty() ||
-            blockedSpamDialogs.isNotEmpty() ||
-            blockedSpamCount > 0 ||
-            quarantinedMessages.isNotEmpty() ||
-            hasCollectiveQuarantine
-        if (!showArchivedView && hasShieldItems && selectedFolder == ChatFolder.ALL && searchQuery.isBlank()) {
-            val onlyCollectiveOrQuarantine = messageRequests.isEmpty() && blockedSpamDialogs.isEmpty() && blockedSpamCount == 0
-            Surface(
-                onClick = {
-                    if (onlyCollectiveOrQuarantine) showCollectiveSafety = true else showRequestsSheet = true
-                },
-                color = tg.cardBg,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("spam_requests_banner")
-            ) {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(TgOnlineGreen.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Shield,
-                                contentDescription = "Anti-Spam Shield",
-                                tint = TgOnlineGreen,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            val titleText = buildString {
-                                if (messageRequests.isNotEmpty()) {
-                                    append("${messageRequests.size} Message Request")
-                                    if (messageRequests.size > 1) append("s")
-                                }
-                                if (blockedSpamCount > 0) {
-                                    if (isNotEmpty()) append(" • ")
-                                    append("$blockedSpamCount Spam Blocked")
-                                }
-                                if (quarantinedMessages.isNotEmpty()) {
-                                    if (isNotEmpty()) append(" • ")
-                                    append("${quarantinedMessages.size} Quarantined")
-                                }
-                                if (isEmpty() && hasCollectiveQuarantine) {
-                                    val qCount = collectiveSnapshot.rankedTargets.count { it.verdict == CollectiveVerdict.COLLECTIVE_QUARANTINE }
-                                    append("$qCount Collective Quarantine Alert(s)")
-                                }
-                            }
-                            Text(
-                                text = titleText,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = tg.textPrimary
-                            )
-                            Text(
-                                text = "Collective Shield • Inspect quarantined spam, restore false positives & audit reporters",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = tg.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Surface(
-                            color = TgBlue.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                text = "Inspect",
-                                color = TgBlue,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = tg.divider, thickness = 0.7.dp)
+        if (showArchivedView) {
+            val filteredArchived = remember(archivedDialogs, searchQuery) {
+                if (searchQuery.isBlank()) archivedDialogs
+                else archivedDialogs.filter {
+                    it.title.contains(searchQuery, ignoreCase = true) ||
+                        it.lastText.contains(searchQuery, ignoreCase = true) ||
+                        it.subtitle.contains(searchQuery, ignoreCase = true)
                 }
             }
-        }
-
-        if (folderDialogs.isEmpty() && (showArchivedView || archivedDialogs.isEmpty())) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 28.dp, vertical = 40.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Surface(
-                        color = tg.accent.copy(alpha = 0.14f),
-                        shape = CircleShape,
-                        modifier = Modifier.size(76.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Chat,
-                                contentDescription = null,
-                                tint = tg.accent,
-                                modifier = Modifier.size(36.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = stringResource(R.string.chats_empty_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = tg.textPrimary
-                    )
-                    Text(
-                        text = stringResource(R.string.chats_empty_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tg.textSecondary
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = onStartNewChat,
-                            colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White)
-                        ) {
-                            Text(stringResource(R.string.new_chat))
-                        }
-                        OutlinedButton(onClick = onOpenSavedMessages) {
-                            Text("Saved")
-                        }
-                        OutlinedButton(onClick = onCreateGroup) {
-                            Text("Group")
-                        }
-                    }
-                    OutlinedButton(onClick = onDiscoverPublicGroups) {
-                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Browse public groups & channels")
-                    }
+            DialogFolderPageList(
+                folder = null,
+                folderDialogs = filteredArchived,
+                archivedDialogs = emptyList(),
+                showArchivedView = true,
+                searchQuery = searchQuery,
+                showShieldBanner = false,
+                messageRequests = messageRequests,
+                blockedSpamDialogs = blockedSpamDialogs,
+                blockedSpamCount = blockedSpamCount,
+                quarantinedMessages = quarantinedMessages,
+                collectiveSnapshot = collectiveSnapshot,
+                hasCollectiveQuarantine = hasCollectiveQuarantine,
+                onOpenShieldSheet = { showRequestsSheet = true },
+                onOpenCollectiveSafety = { showCollectiveSafety = true },
+                onOpenArchivedView = onOpenArchivedView,
+                onOpenDialog = onOpenDialog,
+                onActionTarget = { actionTarget = it },
+                onStartNewChat = onStartNewChat,
+                onOpenSavedMessages = onOpenSavedMessages,
+                onCreateGroup = onCreateGroup,
+                onDiscoverPublicGroups = onDiscoverPublicGroups,
+                onEditCurrentFolder = {
+                    focusFolderIdForEdit = null
+                    showFoldersEditor = true
                 }
-            }
+            )
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 112.dp)
-            ) {
-                if (!showArchivedView && archivedDialogs.isNotEmpty() && selectedFolder == ChatFolder.ALL && searchQuery.isBlank()) {
-                    item(key = "archived_banner") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = onOpenArchivedView)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(54.dp)
-                                    .clip(CircleShape)
-                                    .background(tg.unreadBadgeMuted.copy(alpha = 0.65f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Filled.Archive, contentDescription = null, tint = Color.White)
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.archived_chats),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = tg.textPrimary
-                                )
-                                Text(
-                                    text = archivedDialogs.joinToString(", ") { it.title },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = tg.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Surface(
-                                color = tg.unreadBadgeMuted,
-                                shape = CircleShape
-                            ) {
-                                Text(
-                                    text = archivedDialogs.size.toString(),
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 84.dp))
-                    }
+            HorizontalPager(
+                state = pagerState,
+                key = { page -> visibleFolders.getOrNull(page)?.id ?: page },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("chat_folders_pager")
+            ) { page ->
+                val folder = visibleFolders[page]
+                val folderDialogs = remember(folder, dialogs, contactPubkeys, trustedPubkeys, searchQuery) {
+                    ChatFolderDefaults.filterDialogs(folder, dialogs, contactPubkeys, trustedPubkeys, searchQuery)
                 }
-
-                items(folderDialogs, key = { it.dialogKey }) { item ->
-                    val rowBg = if (item.isPinned) tg.pinnedBg else tg.windowBg
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(rowBg)
-                            .combinedClickable(
-                                onClick = { onOpenDialog(item.dialogKey) },
-                                onLongClick = { actionTarget = item }
-                            )
-                            .testTag("dialog_row_${item.dialogKey}")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            NostrAvatar(
-                                title = item.title,
-                                imageUrl = item.avatarUrl,
-                                isGroup = item.isGroup,
-                                isChannel = item.isChannel,
-                                seed = item.pubkeyOrGroupId,
-                                avatarJson = item.avatarJson,
-                                size = 54.dp,
-                                isSavedMessages = item.isSavedMessages,
-                                allowExternalPhoto = item.isTrusted
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (item.isSecretChat) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Lock,
-                                            contentDescription = "Secret Chat",
-                                            tint = TgOnlineGreen,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                    }
-                                    Text(
-                                        text = item.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (item.isSecretChat) TgOnlineGreen else tg.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (item.isMuted) {
-                                        Spacer(Modifier.width(5.dp))
-                                        Icon(
-                                            imageVector = Icons.Filled.NotificationsOff,
-                                            contentDescription = "Muted",
-                                            tint = tg.textSecondary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    if (item.lastOutgoing && item.lastDateSec > 0L) {
-                                        Icon(
-                                            imageVector = Icons.Filled.DoneAll,
-                                            contentDescription = "Sent",
-                                            tint = tg.checkmarkTint,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                    }
-                                    if (item.lastDateSec > 0L) {
-                                        Text(
-                                            text = formatTelegramListTime(item.lastDateSec),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (item.unreadCount > 0 && !item.isMuted) tg.accent else tg.textSecondary
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    val previewText = remember(item.draftText, item.hasMedia, item.lastText, item.lastOutgoing) {
-                                        buildAnnotatedString {
-                                            if (item.draftText.isNotBlank()) {
-                                                withStyle(SpanStyle(color = TgRoseError, fontWeight = FontWeight.Medium)) {
-                                                    append("Draft: ")
-                                                }
-                                                append(item.draftText)
-                                            } else {
-                                                if (item.lastOutgoing) {
-                                                    withStyle(SpanStyle(color = tg.textPrimary.copy(alpha = 0.78f))) {
-                                                        append("You: ")
-                                                    }
-                                                }
-                                                val msgBody = when {
-                                                    item.hasMedia && item.lastText.isBlank() -> "Photo / Attachment"
-                                                    item.hasMedia -> "Attachment: ${item.lastText}"
-                                                    else -> item.lastText
-                                                }
-                                                append(msgBody)
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = previewText,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = tg.textSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (item.unreadCount > 0) {
-                                        Spacer(Modifier.width(8.dp))
-                                        Surface(
-                                            color = if (item.isMuted) tg.unreadBadgeMuted else tg.unreadBadgeActive,
-                                            shape = CircleShape
-                                        ) {
-                                            Text(
-                                                text = item.unreadCount.toString(),
-                                                color = Color.White,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    } else if (item.isPinned) {
-                                        Spacer(Modifier.width(8.dp))
-                                        Icon(
-                                            imageVector = Icons.Filled.PushPin,
-                                            contentDescription = "Pinned",
-                                            tint = tg.textSecondary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        HorizontalDivider(
-                            color = tg.divider,
-                            thickness = 0.7.dp,
-                            modifier = Modifier.padding(start = 80.dp)
-                        )
+                val isPrimaryAllPage = folder.isAllChats || (page == 0 && visibleFolders.none { it.isAllChats })
+                DialogFolderPageList(
+                    folder = folder,
+                    folderDialogs = folderDialogs,
+                    archivedDialogs = if (isPrimaryAllPage) archivedDialogs else emptyList(),
+                    showArchivedView = false,
+                    searchQuery = searchQuery,
+                    showShieldBanner = isPrimaryAllPage && hasShieldItems && searchQuery.isBlank(),
+                    messageRequests = messageRequests,
+                    blockedSpamDialogs = blockedSpamDialogs,
+                    blockedSpamCount = blockedSpamCount,
+                    quarantinedMessages = quarantinedMessages,
+                    collectiveSnapshot = collectiveSnapshot,
+                    hasCollectiveQuarantine = hasCollectiveQuarantine,
+                    onOpenShieldSheet = { showRequestsSheet = true },
+                    onOpenCollectiveSafety = { showCollectiveSafety = true },
+                    onOpenArchivedView = onOpenArchivedView,
+                    onOpenDialog = onOpenDialog,
+                    onActionTarget = { actionTarget = it },
+                    onStartNewChat = onStartNewChat,
+                    onOpenSavedMessages = onOpenSavedMessages,
+                    onCreateGroup = onCreateGroup,
+                    onDiscoverPublicGroups = onDiscoverPublicGroups,
+                    onEditCurrentFolder = {
+                        focusFolderIdForEdit = folder.id
+                        showFoldersEditor = true
                     }
-                }
+                )
             }
         }
+    }
+
+    if (showFoldersEditor) {
+        ChatFoldersEditorDialog(
+            initialFolders = chatFolders,
+            allDialogs = dialogs,
+            contactPubkeys = contactPubkeys,
+            trustedPubkeys = trustedPubkeys,
+            focusFolderId = focusFolderIdForEdit,
+            onDismiss = {
+                showFoldersEditor = false
+                focusFolderIdForEdit = null
+            },
+            onSaveFolders = onSaveChatFolders
+        )
     }
 
     actionTarget?.let { item ->
@@ -1678,6 +1550,16 @@ private fun ChatsTab(
                     subtitle = "Keep conversation pinned in folder",
                     onClick = {
                         onTogglePin(item.dialogKey)
+                        actionTarget = null
+                    }
+                )
+                SheetActionRow(
+                    icon = Icons.Filled.Folder,
+                    iconBg = Color(0xFFF39C12),
+                    title = "Add to Folder…",
+                    subtitle = "Assign or exclude this chat from tabs",
+                    onClick = {
+                        folderAssignTarget = item
                         actionTarget = null
                     }
                 )
@@ -1737,6 +1619,94 @@ private fun ChatsTab(
                 )
             }
         }
+    }
+
+    folderAssignTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { folderAssignTarget = null },
+            title = {
+                Text(
+                    text = "Folders for \"${target.title}\"",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val editableFolders = chatFolders.filterNot { it.isAllChats }
+                    if (editableFolders.isEmpty()) {
+                        Text(
+                            text = "No custom folders yet. Create one in Folder Editor.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tg.textSecondary
+                        )
+                    } else {
+                        editableFolders.forEach { folder ->
+                            val isMember = ChatFolderDefaults.matches(
+                                folder, target, contactPubkeys, trustedPubkeys
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        val updated = chatFolders.map { f ->
+                                            if (f.id != folder.id) f
+                                            else if (isMember) {
+                                                f.copy(
+                                                    includedDialogKeys = f.includedDialogKeys - target.dialogKey,
+                                                    excludedDialogKeys = f.excludedDialogKeys + target.dialogKey
+                                                )
+                                            } else {
+                                                f.copy(
+                                                    excludedDialogKeys = f.excludedDialogKeys - target.dialogKey,
+                                                    includedDialogKeys = f.includedDialogKeys + target.dialogKey
+                                                )
+                                            }
+                                        }
+                                        onSaveChatFolders(updated)
+                                    }
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = isMember, onCheckedChange = null)
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = folder.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = tg.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (folder.isVisible) "Visible tab" else "Hidden tab",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tg.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        folderAssignTarget = null
+                        focusFolderIdForEdit = null
+                        showFoldersEditor = true
+                    }
+                ) {
+                    Text("Manage Folders", color = tg.accent)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { folderAssignTarget = null }) {
+                    Text(stringResource(R.string.action_close), color = tg.accent)
+                }
+            }
+        )
     }
 
     if (showRequestsSheet) {
@@ -2014,7 +1984,7 @@ private fun ShieldDialogRow(
     }
 }
 
-private fun formatTelegramListTime(epochSec: Long): String {
+internal fun formatTelegramListTime(epochSec: Long): String {
     val msgCal = Calendar.getInstance().apply { timeInMillis = epochSec * 1000L }
     val nowCal = Calendar.getInstance()
     val sameDay = msgCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR) &&
