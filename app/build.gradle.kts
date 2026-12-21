@@ -57,14 +57,20 @@ android {
         }
     }
 
-    val enableAbiSplits = project.findProperty("enableAbiSplits")?.toString()?.toBoolean() == true
+    val isBundleTask = gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }
+    val isReleaseApkTask = gradle.startParameter.taskNames.any {
+        it.contains("assembleRelease", ignoreCase = true) ||
+            it.contains("packageRelease", ignoreCase = true)
+    }
+    val abiSplitsProp = project.findProperty("enableAbiSplits")?.toString()?.toBooleanStrictOrNull()
+    val enableAbiSplits = !isBundleTask && (abiSplitsProp ?: isReleaseApkTask)
 
     if (enableAbiSplits) {
         splits {
             abi {
                 isEnable = true
                 reset()
-                include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+                include("armeabi-v7a", "arm64-v8a")
                 isUniversalApk = false
             }
         }
@@ -105,7 +111,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
-    implementation(libs.androidx.navigation.compose)
+    // implementation(libs.androidx.navigation.compose) // Unused: custom state routing in MainActivity
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)

@@ -22,3 +22,14 @@
 
 # Coroutines
 -dontwarn kotlinx.coroutines.**
+
+# WebRTC native JNI bindings (required for release audio/video calls)
+-dontwarn org.webrtc.**
+-keep class org.webrtc.** { *; }
+-keep class io.getstream.webrtc.** { *; }
+-keepattributes *Annotation*
+-keepclassmembers class * {
+    @org.webrtc.CalledByNative <methods>;
+    @org.webrtc.CalledByNative <init>(...);
+}
+
