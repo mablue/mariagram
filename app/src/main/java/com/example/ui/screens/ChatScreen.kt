@@ -8,8 +8,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -164,10 +172,6 @@ import java.util.Date
 import java.util.Locale
 
 private val QUICK_EMOJIS = listOf("👍", "❤️", "🔥", "😂", "😮", "🎉")
-private val PICKER_EMOJIS = listOf(
-    "👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "🎉",
-    "🚀", "✨", "👀", "💯", "🤝", "😍", "🥳", "⚡"
-)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -228,10 +232,15 @@ fun ChatScreen(
     onOpenOnMap: (Double, Double) -> Unit,
     onSendAvatarSticker: (AvatarPose) -> Unit,
     onSendAnimatedSticker: (com.example.avatar.AnimatedStickerId) -> Unit = { onSendAvatarSticker(it.pose) },
+    onSendEmojiTwin: (String) -> Unit = {},
     onStartAudioCall: (String) -> Unit = {},
     onSendMiniAppCard: (String, BotAppEntity) -> Unit,
     onCreateBot: (String, String, String, String, String, List<Pair<String, String>>) -> Unit,
     onEditBot: (String, String, String, String, String, String, List<Pair<String, String>>) -> Unit = { _, _, _, _, _, _, _ -> },
+    onCreateBotFlow: ((String, String, String, String, String, String) -> Unit)? = null,
+    onEditBotFlow: ((String, String, String, String, String, String, String) -> Unit)? = null,
+    onDuplicateBot: ((BotAppEntity) -> Unit)? = null,
+    onBotCardButtonTap: (com.example.bot.BotCardPayload, com.example.bot.BotCardButton, (BotAppEntity) -> Unit) -> Unit = { _, _, _ -> },
     onLikeBot: (String) -> Unit = {},
     onDeleteBot: (String) -> Unit,
     onUpdateBotHighScore: (String, Int) -> Unit,
@@ -284,18 +293,18 @@ fun ChatScreen(
     }
     val peerHandle = peerProfile?.username?.takeIf { NostrRepository.isValidUsername(it) }?.let { "@$it" }
     val subtitle = when {
-        sendingMedia -> "sending encrypted media…"
-        isSavedMessages -> "cloud notes & media"
-        isGroup && group?.isChannel == true -> "Broadcast Channel • ${groupMembers.size.coerceAtLeast(1)} subscribers"
+        sendingMedia -> stringResource(R.string.chat_sending_media)
+        isSavedMessages -> stringResource(R.string.saved_messages_subtitle)
+        isGroup && group?.isChannel == true -> stringResource(R.string.chat_channel_subs_fmt, groupMembers.size.coerceAtLeast(1))
         isGroup -> buildString {
-            append("${groupMembers.size.coerceAtLeast(1)} members")
-            if ((group?.slowModeSec ?: 0) > 0) append(" • Slow ${group?.slowModeSec}s")
+            append(stringResource(R.string.chat_group_members_fmt, groupMembers.size.coerceAtLeast(1)))
+            if ((group?.slowModeSec ?: 0) > 0) append(" • ${group?.slowModeSec}s")
             if (group?.antiSpamEnabled == true) append(" • Anti-Spam")
         }
-        isSecretChat -> "Secret Chat • Auto-delete ${if (autoDeleteSec > 0L) "${autoDeleteSec}s" else "on"}"
-        autoDeleteSec > 0L -> "NIP-17 • Auto-delete ${autoDeleteSec}s"
-        peerHandle != null -> "$peerHandle • NIP-17 encrypted"
-        else -> peerProfile?.nip05 ?: "NIP-17 encrypted"
+        isSecretChat -> "Secret Chat • ${if (autoDeleteSec > 0L) "${autoDeleteSec}s" else "E2EE"}"
+        autoDeleteSec > 0L -> "NIP-17 • ${autoDeleteSec}s"
+        peerHandle != null -> "${com.example.ui.theme.LocaleHelper.ltrIsolate(peerHandle)} • ${stringResource(R.string.chat_encrypted_nip17)}"
+        else -> peerProfile?.nip05 ?: stringResource(R.string.chat_encrypted_nip17)
     }
 
     var input by remember(dialogKey) { mutableStateOf(dialogState?.draftText.orEmpty()) }
@@ -367,7 +376,7 @@ fun ChatScreen(
             val s = VoiceRecorderSession(context)
             if (s.start()) voiceSession = s
         } else {
-            scope.launch { snackbarHostState.showSnackbar("Microphone permission required for voice notes") }
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.chat_mic_permission_required)) }
         }
     }
 
@@ -396,8 +405,9 @@ fun ChatScreen(
         }
     }
 
+    val youLabel = stringResource(R.string.chat_you)
     fun resolveSenderName(msg: MessageEntity): String {
-        if (msg.isOutgoing) return "You"
+        if (msg.isOutgoing) return youLabel
         val prof = allProfiles[msg.senderPubkey]
         return prof?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(msg.senderPubkey)
     }
@@ -452,13 +462,13 @@ fun ChatScreen(
                                 modifier = Modifier.weight(1f)
                             ) { inner ->
                                 if (inChatQuery.isEmpty()) {
-                                    Text("Search in chat…", color = tg.textSecondary, style = MaterialTheme.typography.bodyLarge)
+                                    Text(stringResource(R.string.chat_search_in_chat), color = tg.textSecondary, style = MaterialTheme.typography.bodyLarge)
                                 }
                                 inner()
                             }
                             if (matchingIndices.isNotEmpty()) {
                                 Text(
-                                    text = "${searchMatchIdx + 1}/${matchingIndices.size}",
+                                    text = com.example.ui.theme.LocaleHelper.ltrIsolate("${searchMatchIdx + 1}/${matchingIndices.size}"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = tg.textSecondary
                                 )
@@ -577,7 +587,7 @@ fun ChatScreen(
                                     onDismissRequest = { showOverflowMenu = false }
                                 ) {
                                     DropdownMenuItem(
-                                        text = { Text("View Info") },
+                                        text = { Text(stringResource(R.string.chat_view_info)) },
                                         onClick = {
                                             showOverflowMenu = false
                                             showInfoSheet = true
@@ -624,28 +634,28 @@ fun ChatScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Mini-Apps & Games") },
+                                        text = { Text(stringResource(R.string.chat_mini_apps)) },
                                         onClick = {
                                             showOverflowMenu = false
                                             showBotStudio = true
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Schedule Message") },
+                                        text = { Text(stringResource(R.string.chat_schedule_message)) },
                                         onClick = {
                                             showOverflowMenu = false
                                             showScheduleDialog = true
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Search") },
+                                        text = { Text(stringResource(R.string.search_content_desc)) },
                                         onClick = {
                                             showOverflowMenu = false
                                             showInChatSearch = true
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text(if (isMuted) "Unmute" else "Mute") },
+                                        text = { Text(stringResource(if (isMuted) R.string.action_unmute else R.string.action_mute)) },
                                         onClick = {
                                             showOverflowMenu = false
                                             onToggleMute(dialogKey)
@@ -681,9 +691,9 @@ fun ChatScreen(
                                             text = {
                                                 Text(
                                                     when {
-                                                        group?.isChannel == true -> "Report Channel"
-                                                        isGroup -> "Report Group"
-                                                        else -> "Report User"
+                                                        group?.isChannel == true -> stringResource(R.string.chat_report_channel)
+                                                        isGroup -> stringResource(R.string.chat_report_group)
+                                                        else -> stringResource(R.string.chat_report_user)
                                                     },
                                                     color = TgRoseError
                                                 )
@@ -710,14 +720,14 @@ fun ChatScreen(
                                         )
                                     }
                                     DropdownMenuItem(
-                                        text = { Text("Nuke / Shred History", color = TgRoseError) },
+                                        text = { Text(stringResource(R.string.chat_nuke_history), color = TgRoseError) },
                                         onClick = {
                                             showOverflowMenu = false
                                             onNukeChat(dialogKey)
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Delete Chat", color = TgRoseError) },
+                                        text = { Text(stringResource(R.string.chat_delete_chat), color = TgRoseError) },
                                         onClick = {
                                             showOverflowMenu = false
                                             onDeleteDialog(dialogKey)
@@ -754,7 +764,7 @@ fun ChatScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Pinned Message", style = MaterialTheme.typography.labelSmall, color = tg.accent, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.chat_pinned_message), style = MaterialTheme.typography.labelSmall, color = tg.accent, fontWeight = FontWeight.Bold)
                                 Text(pinnedPreview, style = MaterialTheme.typography.bodySmall, color = tg.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             IconButton(onClick = { onUnpinMessage(dialogKey) }) {
@@ -848,14 +858,14 @@ fun ChatScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Edit Message", style = MaterialTheme.typography.labelMedium, color = tg.accent, fontWeight = FontWeight.SemiBold)
+                                    Text(stringResource(R.string.chat_edit_message), style = MaterialTheme.typography.labelMedium, color = tg.accent, fontWeight = FontWeight.SemiBold)
                                     Text(edPreview, style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 IconButton(onClick = {
                                     editTarget = null
                                     input = ""
                                 }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Cancel edit", tint = tg.textSecondary)
+                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.action_cancel), tint = tg.textSecondary)
                                 }
                             }
                         }
@@ -881,7 +891,7 @@ fun ChatScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Reply to ${resolveSenderName(rep)}",
+                                        text = stringResource(R.string.chat_reply_to_fmt, resolveSenderName(rep)),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = tg.accent,
                                         fontWeight = FontWeight.SemiBold
@@ -899,6 +909,29 @@ fun ChatScreen(
                                 }
                             }
                         }
+                    }
+
+                    val myAvatar = remember(selfProfile?.avatarJson, selfPubkey) {
+                        AvatarConfig.fromJsonString(selfProfile?.avatarJson) ?: AvatarConfig.fromSeed(selfPubkey)
+                    }
+
+                    // Smart Offline Context-Aware Emoji-Twin & Animated Sticker Suggestion Strip
+                    if (!isBroadcastLocked && !isMutedOrBanned && voiceSession == null && editTarget == null) {
+                        com.example.avatar.SmartComposerSuggestionStrip(
+                            queryText = input,
+                            selfAvatar = myAvatar,
+                            onInsertEmoji = { emoji -> input += emoji },
+                            onSendTwinEmoji = { emoji ->
+                                onSendEmojiTwin(emoji)
+                                input = ""
+                                showEmojiTray = false
+                            },
+                            onSendSticker = { sticker ->
+                                onSendAnimatedSticker(sticker)
+                                input = ""
+                                showEmojiTray = false
+                            }
+                        )
                     }
 
                     // Voice Recording Active Bar or Restricted Channel Banner or Standard Telegram Composer
@@ -921,9 +954,9 @@ fun ChatScreen(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = when {
-                                    selfGroupRole == GroupRoles.BANNED -> "You are banned from posting in this group"
-                                    selfGroupRole == GroupRoles.MUTED -> "You are muted by group moderators"
-                                    else -> "Broadcast Channel — Only Owners & Admins can post"
+                                    selfGroupRole == GroupRoles.BANNED -> stringResource(R.string.chat_banned_banner)
+                                    selfGroupRole == GroupRoles.MUTED -> stringResource(R.string.chat_muted_banner)
+                                    else -> stringResource(R.string.chat_broadcast_locked)
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = tg.textSecondary,
@@ -941,7 +974,7 @@ fun ChatScreen(
                                 activeRec.cancel()
                                 voiceSession = null
                             }) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Cancel voice note", tint = TgRoseError)
+                                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_cancel), tint = TgRoseError)
                             }
                             Box(
                                 modifier = Modifier
@@ -950,8 +983,11 @@ fun ChatScreen(
                                     .background(TgRoseError)
                             )
                             Spacer(Modifier.width(8.dp))
+                            val recTimer = com.example.ui.theme.LocaleHelper.ltrIsolate(
+                                String.format(Locale.US, "%d:%02d", recordingElapsedSec / 60, recordingElapsedSec % 60)
+                            )
                             Text(
-                                text = String.format(Locale.US, "Recording %d:%02d", recordingElapsedSec / 60, recordingElapsedSec % 60),
+                                text = stringResource(R.string.chat_recording_fmt, recTimer),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = tg.textPrimary,
                                 modifier = Modifier.weight(1f)
@@ -967,7 +1003,7 @@ fun ChatScreen(
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send voice note", tint = Color.White)
+                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.chat_send_voice_cd), tint = Color.White)
                                 }
                             }
                         }
@@ -985,19 +1021,20 @@ fun ChatScreen(
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.Bottom
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     IconButton(onClick = { showEmojiTray = !showEmojiTray }) {
                                         Icon(
                                             imageVector = Icons.Filled.EmojiEmotions,
-                                            contentDescription = "Emoji & Stickers",
+                                            contentDescription = stringResource(R.string.chat_emoji_stickers_cd),
                                             tint = if (showEmojiTray) tg.accent else tg.textSecondary
                                         )
                                     }
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .padding(vertical = 12.dp)
+                                            .padding(horizontal = 6.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.CenterStart
                                     ) {
                                         BasicTextField(
                                             value = input,
@@ -1015,7 +1052,9 @@ fun ChatScreen(
                                                 Text(
                                                     text = stringResource(R.string.type_message_hint),
                                                     style = MaterialTheme.typography.bodyLarge,
-                                                    color = tg.textSecondary
+                                                    color = tg.textSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                             inner()
@@ -1026,7 +1065,7 @@ fun ChatScreen(
                                         enabled = !sendingMedia,
                                         modifier = Modifier.testTag("attach_file_button")
                                     ) {
-                                        Icon(Icons.Filled.AttachFile, contentDescription = "Attach", tint = tg.textSecondary)
+                                        Icon(Icons.Filled.AttachFile, contentDescription = stringResource(R.string.chat_attach_cd), tint = tg.textSecondary)
                                     }
                                 }
                             }
@@ -1065,7 +1104,7 @@ fun ChatScreen(
                                                 input.isNotBlank() -> Icons.AutoMirrored.Filled.Send
                                                 else -> Icons.Filled.Mic
                                             },
-                                            contentDescription = if (input.isNotBlank()) stringResource(R.string.send) else "Record voice message",
+                                            contentDescription = if (input.isNotBlank()) stringResource(R.string.send) else stringResource(R.string.chat_record_voice_cd),
                                             tint = if (input.isNotBlank()) Color.White else tg.textSecondary,
                                             modifier = Modifier.size(22.dp)
                                         )
@@ -1075,90 +1114,22 @@ fun ChatScreen(
                         }
                     }
 
-                    // Toggleable Emoji & Full-Body Avatar Stickers Tray
+                    // Toggleable Vertical Avatar-Emoji Twin & Full-Body Animated Stickers Tray
                     AnimatedVisibility(visible = showEmojiTray) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(tg.groupedBg)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FilterChip(
-                                    selected = trayTabIndex == 0,
-                                    onClick = { trayTabIndex = 0 },
-                                    label = { Text("Emojis") }
-                                )
-                                FilterChip(
-                                    selected = trayTabIndex == 1,
-                                    onClick = { trayTabIndex = 1 },
-                                    label = { Text("Avatar Stickers") }
-                                )
+                        com.example.avatar.ChatEmojiStickerTray(
+                            selfAvatar = myAvatar,
+                            trayTabIndex = trayTabIndex,
+                            onSelectTab = { trayTabIndex = it },
+                            onInsertEmoji = { emoji -> input += emoji },
+                            onSendTwinEmoji = { emoji ->
+                                onSendEmojiTwin(emoji)
+                                showEmojiTray = false
+                            },
+                            onSendSticker = { sticker ->
+                                onSendAnimatedSticker(sticker)
+                                showEmojiTray = false
                             }
-                            if (trayTabIndex == 0) {
-                                FlowRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    PICKER_EMOJIS.forEach { emoji ->
-                                        Box(
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .clickable { input += emoji },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(text = emoji, fontSize = 24.sp)
-                                        }
-                                    }
-                                }
-                            } else {
-                                val myAvatar = remember(selfProfile?.avatarJson, selfPubkey) {
-                                    AvatarConfig.fromJsonString(selfProfile?.avatarJson) ?: AvatarConfig.fromSeed(selfPubkey)
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    com.example.avatar.AnimatedStickerId.entries.forEach { sticker ->
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .clickable {
-                                                    onSendAnimatedSticker(sticker)
-                                                    showEmojiTray = false
-                                                }
-                                                .padding(2.dp)
-                                                .testTag("chat_sticker_${sticker.name.lowercase()}")
-                                        ) {
-                                            com.example.avatar.AnimatedAvatarSticker(
-                                                config = myAvatar,
-                                                sticker = sticker,
-                                                size = 92.dp,
-                                                showBadge = true
-                                            )
-                                            Spacer(Modifier.height(3.dp))
-                                            Text(
-                                                text = sticker.label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = tg.textPrimary
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        )
                     }
                 }
             }
@@ -1183,15 +1154,15 @@ fun ChatScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "No messages here yet…",
+                            text = stringResource(R.string.chat_empty_title),
                             style = MaterialTheme.typography.titleMedium,
                             color = tg.datePillText
                         )
                         Text(
                             text = when {
-                                isSavedMessages -> "Write notes or save encrypted files to yourself"
-                                isGroup -> "Send a message to this NIP-29 group"
-                                else -> "Messages are sealed with NIP-44 & NIP-59"
+                                isSavedMessages -> stringResource(R.string.chat_empty_saved)
+                                isGroup -> stringResource(R.string.chat_empty_group)
+                                else -> stringResource(R.string.chat_empty_dm)
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = tg.datePillText.copy(alpha = 0.85f)
@@ -1226,7 +1197,11 @@ fun ChatScreen(
                                     shape = RoundedCornerShape(999.dp)
                                 ) {
                                     Text(
-                                        text = formatDatePill(msg.dateSec),
+                                        text = formatDatePill(
+                                            msg.dateSec,
+                                            todayLabel = stringResource(R.string.chat_today),
+                                            yesterdayLabel = stringResource(R.string.chat_yesterday)
+                                        ),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = tg.datePillText,
                                         fontWeight = FontWeight.Medium,
@@ -1256,6 +1231,11 @@ fun ChatScreen(
                             onVotePoll = { idxOpt -> onVotePoll(msg.eventId, idxOpt) },
                             onOpenOnMap = onOpenOnMap,
                             onLaunchMiniApp = { botApp -> runningMiniApp = botApp },
+                            isGroupChat = isGroup,
+                            isGroupStaff = isStaff,
+                            onBotCardButtonTap = { card, btn ->
+                                onBotCardButtonTap(card, btn) { launchBot -> runningMiniApp = launchBot }
+                            },
                             onJumpToReply = { replyId ->
                                 val targetIdx = messages.indexOfFirst { it.eventId == replyId }
                                 if (targetIdx >= 0) {
@@ -1314,7 +1294,7 @@ fun ChatScreen(
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text(stringResource(R.string.attach_photo), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
-                        Text("Pick image from Android Photo Picker", style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
+                        Text(stringResource(R.string.chat_attach_photo_sub), style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
                     }
                 }
                 Row(
@@ -1331,7 +1311,7 @@ fun ChatScreen(
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text(stringResource(R.string.attach_file), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
-                        Text("Upload encrypted document to Blossom", style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
+                        Text(stringResource(R.string.chat_attach_file_sub), style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
                     }
                 }
                 Row(
@@ -1347,8 +1327,8 @@ fun ChatScreen(
                     TelegramSettingsIcon(icon = Icons.Filled.Poll, containerColor = Color(0xFFF59E0B))
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Poll", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
-                        Text("Ask a question with multiple choices", style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
+                        Text(stringResource(R.string.chat_attach_poll), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                        Text(stringResource(R.string.chat_attach_poll_sub), style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
                     }
                 }
                 Row(
@@ -1364,8 +1344,8 @@ fun ChatScreen(
                     TelegramSettingsIcon(icon = Icons.Filled.LocationOn, containerColor = Color(0xFFE53935))
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Location Pin", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
-                        Text("Share coordinates or view on World Map", style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
+                        Text(stringResource(R.string.chat_attach_location), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                        Text(stringResource(R.string.chat_attach_location_sub), style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
                     }
                 }
                 Row(
@@ -1381,8 +1361,8 @@ fun ChatScreen(
                     TelegramSettingsIcon(icon = Icons.Filled.Apps, containerColor = Color(0xFF8E44AD))
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Mini-App / Game", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
-                        Text("Share an interactive bot or playable game card", style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
+                        Text(stringResource(R.string.chat_attach_miniapp), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                        Text(stringResource(R.string.chat_attach_miniapp_sub), style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
                     }
                 }
                 Row(
@@ -1398,8 +1378,8 @@ fun ChatScreen(
                     TelegramSettingsIcon(icon = Icons.Filled.Schedule, containerColor = Color(0xFF00897B))
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Schedule Message", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
-                        Text("Send automatically after 10s, 1m, or 1h", style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
+                        Text(stringResource(R.string.chat_schedule_message), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                        Text(stringResource(R.string.chat_attach_schedule_sub), style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
                     }
                 }
             }
@@ -1718,6 +1698,11 @@ fun ChatScreen(
             onDismiss = { showBotStudio = false },
             onCreateBot = onCreateBot,
             onEditBot = onEditBot,
+            onCreateBotFlow = onCreateBotFlow,
+            onEditBotFlow = onEditBotFlow,
+            onDuplicateBot = onDuplicateBot,
+            isGroupContext = isGroup,
+            isGroupStaff = isStaff,
             onLikeBot = onLikeBot,
             onReportBot = { bot ->
                 reportRequest = ReportRequest(
@@ -1749,13 +1734,13 @@ fun ChatScreen(
         var delaySec by remember { mutableIntStateOf(60) }
         AlertDialog(
             onDismissRequest = { showScheduleDialog = false },
-            title = { Text("Schedule Message") },
+            title = { Text(stringResource(R.string.chat_schedule_message)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = schedText,
                         onValueChange = { schedText = it },
-                        label = { Text("Message text") },
+                        label = { Text(stringResource(R.string.chat_schedule_msg_label)) },
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1764,7 +1749,7 @@ fun ChatScreen(
                             FilterChip(
                                 selected = delaySec == s,
                                 onClick = { delaySec = s },
-                                label = { Text("+$label") }
+                                label = { Text(com.example.ui.theme.LocaleHelper.ltrIsolate("+$label")) }
                             )
                         }
                     }
@@ -1781,11 +1766,11 @@ fun ChatScreen(
                     },
                     enabled = schedText.isNotBlank()
                 ) {
-                    Text("Schedule")
+                    Text(stringResource(R.string.chat_schedule_confirm))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showScheduleDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showScheduleDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -1835,6 +1820,9 @@ private fun TelegramMessageBubble(
     onVotePoll: (Int) -> Unit,
     onOpenOnMap: (Double, Double) -> Unit,
     onLaunchMiniApp: (BotAppEntity) -> Unit,
+    isGroupChat: Boolean = false,
+    isGroupStaff: Boolean = true,
+    onBotCardButtonTap: (com.example.bot.BotCardPayload, com.example.bot.BotCardButton) -> Unit = { _, _ -> },
     onJumpToReply: (String) -> Unit,
     onToggleReaction: (String) -> Unit,
     onLongPress: () -> Unit,
@@ -1860,11 +1848,6 @@ private fun TelegramMessageBubble(
         return
     }
     val alignment = if (message.isOutgoing) Alignment.CenterEnd else Alignment.CenterStart
-    val bubbleColor = when {
-        highlighted -> tg.accent.copy(alpha = 0.28f)
-        message.isOutgoing -> tg.outBubble
-        else -> tg.inBubble
-    }
     val textColor = if (message.isOutgoing) tg.outText else tg.inText
     val metaColor = if (message.isOutgoing) tg.outMeta else tg.inMeta
     val shape = when {
@@ -1888,15 +1871,69 @@ private fun TelegramMessageBubble(
         list
     }
 
+    var showHeartBurst by remember { mutableStateOf(false) }
+    LaunchedEffect(showHeartBurst) {
+        if (showHeartBurst) {
+            delay(700L)
+            showHeartBurst = false
+        }
+    }
+    val bubbleBrush = remember(highlighted, message.isOutgoing, tg.accent, tg.outBubbleGradient, tg.inBubble) {
+        when {
+            highlighted -> Brush.linearGradient(listOf(tg.accent.copy(alpha = 0.30f), tg.accent.copy(alpha = 0.20f)))
+            message.isOutgoing -> Brush.linearGradient(tg.outBubbleGradient)
+            else -> Brush.linearGradient(listOf(tg.inBubble, tg.inBubble))
+        }
+    }
+    val bubbleBorder = remember(message.isOutgoing, tg.isDark, tg.divider, tg.accent) {
+        when {
+            message.isOutgoing && tg.isDark -> BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f))
+            message.isOutgoing -> BorderStroke(0.8.dp, tg.accent.copy(alpha = 0.22f))
+            tg.isDark -> BorderStroke(0.8.dp, tg.divider.copy(alpha = 0.85f))
+            else -> BorderStroke(0.8.dp, tg.divider.copy(alpha = 0.7f))
+        }
+    }
+
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = alignment) {
         Column(horizontalAlignment = if (message.isOutgoing) Alignment.End else Alignment.Start) {
             if (message.messageType == "STICKER") {
                 Box(
                     modifier = Modifier
-                        .combinedClickable(onClick = {}, onLongClick = onLongPress)
+                        .combinedClickable(
+                            onClick = {},
+                            onDoubleClick = {
+                                showHeartBurst = true
+                                onToggleReaction("❤️")
+                            },
+                            onLongClick = onLongPress
+                        )
                         .padding(vertical = 2.dp)
                 ) {
                     AvatarStickerContent(message = message)
+                    if (reactions.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(4.dp)
+                        ) {
+                            reactions.forEach { (emoji, count) ->
+                                Surface(
+                                    onClick = { onToggleReaction(emoji) },
+                                    color = Color.Black.copy(alpha = 0.62f),
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = com.example.ui.theme.LocaleHelper.ltrIsolate("$emoji $count"),
+                                        fontSize = 11.sp,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Surface(
                         color = Color.Black.copy(alpha = 0.5f),
                         shape = RoundedCornerShape(999.dp),
@@ -1909,27 +1946,38 @@ private fun TelegramMessageBubble(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Text(formatTime(message.dateSec), fontSize = 10.sp, color = Color.White)
+                            Text(com.example.ui.theme.LocaleHelper.ltrIsolate(formatTime(message.dateSec)), fontSize = 10.sp, color = Color.White)
                             if (message.isOutgoing) {
                                 Icon(Icons.Filled.DoneAll, contentDescription = "Sent", tint = Color.White, modifier = Modifier.size(12.dp))
                             }
                         }
                     }
+                    HeartBurstOverlay(
+                        visible = showHeartBurst,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
                 }
             } else {
-                Surface(
-                    color = bubbleColor,
-                    shape = shape,
-                    shadowElevation = if (tg.isDark) 0.dp else 1.dp,
-                    modifier = Modifier
-                        .widthIn(min = 76.dp, max = 310.dp)
-                        .clip(shape)
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = onLongPress
-                        )
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
+                Box {
+                    Surface(
+                        color = Color.Transparent,
+                        shape = shape,
+                        border = bubbleBorder,
+                        shadowElevation = if (tg.isDark) 2.dp else 2.dp,
+                        modifier = Modifier
+                            .widthIn(min = 76.dp, max = 310.dp)
+                            .clip(shape)
+                            .background(bubbleBrush, shape)
+                            .combinedClickable(
+                                onClick = {},
+                                onDoubleClick = {
+                                    showHeartBurst = true
+                                    onToggleReaction("❤️")
+                                },
+                                onLongClick = onLongPress
+                            )
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
                     if (senderName != null) {
                         Text(
                             text = senderName,
@@ -1978,7 +2026,16 @@ private fun TelegramMessageBubble(
                         Spacer(Modifier.height(5.dp))
                     }
 
-                    if (message.messageType == "MINIAPP") {
+                    if (message.messageType == "BOT_CARD") {
+                        BotCardBubbleContent(
+                            message = message,
+                            textColor = textColor,
+                            metaColor = metaColor,
+                            isGroup = isGroupChat,
+                            isGroupStaff = isGroupStaff,
+                            onButtonTap = onBotCardButtonTap
+                        )
+                    } else if (message.messageType == "MINIAPP") {
                         MiniAppBubbleContent(
                             message = message,
                             textColor = textColor,
@@ -2120,93 +2177,138 @@ private fun TelegramMessageBubble(
                         }
                     }
 
-                    if (message.messageType != "MEDIA" || message.text.isNotBlank() || media == null || media.mime?.startsWith("image/") != true) {
-                        Spacer(Modifier.height(2.dp))
-                        Row(
-                            modifier = Modifier.align(Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (message.expiresAtSec > nowSec) {
-                                val rem = (message.expiresAtSec - nowSec).coerceAtLeast(1L)
-                                Text(
-                                    text = "🔥 ${rem}s",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (message.isOutgoing) Color.White else TgRoseError
-                                )
-                            }
-                            if (message.scheduledAtSec > 0L) {
-                                Text(
-                                    text = "⏰ Scheduled",
-                                    fontSize = 10.sp,
-                                    color = metaColor
-                                )
-                            }
-                            if (message.isEdited) {
-                                Text(
-                                    text = "edited",
-                                    fontSize = 10.sp,
-                                    color = metaColor
-                                )
-                            }
-                            Text(
-                                text = formatTime(message.dateSec),
-                                fontSize = 11.sp,
-                                color = metaColor
-                            )
-                            if (message.isOutgoing) {
-                                Icon(
-                                    imageVector = Icons.Filled.DoneAll,
-                                    contentDescription = "Sent",
-                                    tint = tg.checkmarkTint,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            }
+                    // Reactions rendered compactly INSIDE the message bubble (no outside vertical bloat!)
+                    val hasInlineFooter = message.messageType != "MEDIA" ||
+                        message.text.isNotBlank() ||
+                        media == null ||
+                        media.mime?.startsWith("image/") != true
 
-            Spacer(Modifier.height(2.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                reactions.forEach { (emoji, count) ->
-                    SnugPillButton(
-                        onClick = { onToggleReaction(emoji) },
-                        color = tg.accent.copy(alpha = 0.22f)
-                    ) {
-                        Text(
-                            text = "$emoji $count",
-                            fontSize = 12.sp,
-                            color = tg.textPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-                if (reactions.none { it.first == "❤️" }) {
-                    SnugPillButton(
-                        onClick = { onToggleReaction("❤️") },
-                        color = tg.composerFieldBg.copy(alpha = 0.7f),
-                        modifier = Modifier.testTag("msg_like_${message.eventId}")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    if (reactions.isNotEmpty() || hasInlineFooter) {
+                        Spacer(Modifier.height(if (reactions.isNotEmpty()) 4.dp else 2.dp))
+                        FlowRow(
+                            modifier = Modifier.align(if (reactions.isEmpty()) Alignment.End else Alignment.Start),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.FavoriteBorder,
-                                contentDescription = stringResource(R.string.action_like),
-                                tint = tg.textSecondary,
-                                modifier = Modifier.size(13.dp)
-                            )
+                            reactions.forEach { (emoji, count) ->
+                                Surface(
+                                    onClick = { onToggleReaction(emoji) },
+                                    color = if (message.isOutgoing) {
+                                        Color.White.copy(alpha = 0.20f)
+                                    } else {
+                                        tg.accent.copy(alpha = 0.16f)
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.CenterVertically)
+                                        .testTag("msg_reaction_${message.eventId}_$emoji")
+                                ) {
+                                    Text(
+                                        text = com.example.ui.theme.LocaleHelper.ltrIsolate("$emoji $count"),
+                                        fontSize = 11.5.sp,
+                                        color = textColor,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            if (hasInlineFooter) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.CenterVertically)
+                                        .padding(start = if (reactions.isNotEmpty()) 4.dp else 0.dp)
+                                ) {
+                                    if (message.expiresAtSec > nowSec) {
+                                        val rem = (message.expiresAtSec - nowSec).coerceAtLeast(1L)
+                                        Text(
+                                            text = com.example.ui.theme.LocaleHelper.ltrIsolate("🔥 ${rem}s"),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (message.isOutgoing) Color.White else TgRoseError
+                                        )
+                                    }
+                                    if (message.scheduledAtSec > 0L) {
+                                        Text(
+                                            text = "⏰ ${stringResource(R.string.chat_scheduled_label)}",
+                                            fontSize = 10.sp,
+                                            color = metaColor
+                                        )
+                                    }
+                                    if (message.isEdited) {
+                                        Text(
+                                            text = stringResource(R.string.chat_edited_label),
+                                            fontSize = 10.sp,
+                                            color = metaColor
+                                        )
+                                    }
+                                    Text(
+                                        text = com.example.ui.theme.LocaleHelper.ltrIsolate(formatTime(message.dateSec)),
+                                        fontSize = 11.sp,
+                                        color = metaColor
+                                    )
+                                    if (message.isOutgoing) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DoneAll,
+                                            contentDescription = "Sent",
+                                            tint = tg.checkmarkTint,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
+                    }
+                    }
+                    HeartBurstOverlay(
+                        visible = showHeartBurst,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HeartBurstOverlay(
+    visible: Boolean,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = scaleIn(
+            initialScale = 0.25f,
+            animationSpec = spring(
+                dampingRatio = 0.45f,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        ) + fadeIn(),
+        exit = scaleOut(targetScale = 1.45f) + fadeOut(),
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .background(
+                    Brush.radialGradient(
+                        listOf(
+                            Color(0xFFFF4F79).copy(alpha = 0.42f),
+                            Color.Transparent
+                        )
+                    ),
+                    CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Favorite,
+                contentDescription = null,
+                tint = Color(0xFFFF4F79),
+                modifier = Modifier.size(40.dp)
+            )
         }
     }
 }
@@ -2245,19 +2347,19 @@ private fun isSameDay(aSec: Long, bSec: Long): Boolean {
         ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR)
 }
 
-private fun formatDatePill(epochSec: Long): String {
+private fun formatDatePill(epochSec: Long, todayLabel: String, yesterdayLabel: String): String {
     val msgCal = Calendar.getInstance().apply { timeInMillis = epochSec * 1000L }
     val nowCal = Calendar.getInstance()
     if (msgCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR) &&
         msgCal.get(Calendar.DAY_OF_YEAR) == nowCal.get(Calendar.DAY_OF_YEAR)
     ) {
-        return "Today"
+        return todayLabel
     }
     nowCal.add(Calendar.DAY_OF_YEAR, -1)
     if (msgCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR) &&
         msgCal.get(Calendar.DAY_OF_YEAR) == nowCal.get(Calendar.DAY_OF_YEAR)
     ) {
-        return "Yesterday"
+        return yesterdayLabel
     }
     return SimpleDateFormat("MMMM d", Locale.getDefault()).format(Date(epochSec * 1000L))
 }

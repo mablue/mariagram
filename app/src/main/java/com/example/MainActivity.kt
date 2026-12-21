@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -45,10 +46,16 @@ import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.MainTabsScreen
 import com.example.ui.screens.PasscodeLockScreen
 import com.example.ui.theme.LocalTelegramColors
+import com.example.ui.theme.LocaleHelper
 import com.example.ui.theme.MariagramTheme
 import com.example.ui.theme.rememberLocalizedContextAndConfig
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        val savedLang = LocaleHelper.getSavedLanguage(newBase)
+        super.attachBaseContext(LocaleHelper.wrapContext(newBase, savedLang))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -80,6 +87,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(initialized, appLanguage) {
+                if (initialized) {
+                    val savedPref = LocaleHelper.getSavedLanguage(this@MainActivity)
+                    if (savedPref != LocaleHelper.normalizeLanguage(appLanguage)) {
+                        LocaleHelper.saveLanguage(this@MainActivity, appLanguage)
+                        recreate()
+                    }
+                }
+            }
+
             val (locCtx, locCfg, layoutDir) = rememberLocalizedContextAndConfig(appLanguage)
 
             CompositionLocalProvider(
@@ -91,7 +108,7 @@ class MainActivity : ComponentActivity() {
                 LocalActivityResultRegistryOwner provides this@MainActivity,
                 LocalOnBackPressedDispatcherOwner provides this@MainActivity
             ) {
-                MariagramTheme(darkTheme = darkTheme) {
+                MariagramTheme(darkTheme = darkTheme, appLanguage = appLanguage) {
                     val tg = LocalTelegramColors.current
                     Surface(modifier = Modifier.fillMaxSize(), color = tg.windowBg) {
                         when {
@@ -139,7 +156,7 @@ class MainActivity : ComponentActivity() {
                                                             modifier = Modifier.align(Alignment.Center)
                                                         ) {
                                                             Text(
-                                                                text = "Select a chat to start messaging",
+                                                                text = androidx.compose.ui.res.stringResource(R.string.select_chat_placeholder),
                                                                 style = MaterialTheme.typography.bodyMedium,
                                                                 color = tg.datePillText,
                                                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -343,6 +360,9 @@ private fun MariagramMainTabsHost(
         onUpdateAvatar = vm::updateAvatar,
         onCreateBot = vm::createBotOrApp,
         onEditBot = vm::editBotOrApp,
+        onCreateBotFlow = vm::createBotFlow,
+        onEditBotFlow = vm::editBotFlow,
+        onDuplicateBot = vm::duplicateBot,
         onLikeBot = vm::toggleBotLike,
         onDeleteBot = vm::deleteBotOrApp,
         onUpdateBotHighScore = vm::updateBotHighScore,
@@ -495,10 +515,17 @@ private fun MariagramChatHost(
         onOpenOnMap = vm::focusOnMap,
         onSendAvatarSticker = vm::sendAvatarSticker,
         onSendAnimatedSticker = vm::sendAnimatedSticker,
+        onSendEmojiTwin = vm::sendEmojiTwin,
         onStartAudioCall = vm::startAudioCall,
         onSendMiniAppCard = vm::sendMiniAppCard,
         onCreateBot = vm::createBotOrApp,
         onEditBot = vm::editBotOrApp,
+        onCreateBotFlow = vm::createBotFlow,
+        onEditBotFlow = vm::editBotFlow,
+        onDuplicateBot = vm::duplicateBot,
+        onBotCardButtonTap = { card, btn, onLaunch ->
+            vm.executeBotCardButton(dialogKey, card, btn, onLaunch)
+        },
         onLikeBot = vm::toggleBotLike,
         onDeleteBot = vm::deleteBotOrApp,
         onUpdateBotHighScore = vm::updateBotHighScore,

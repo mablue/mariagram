@@ -117,7 +117,7 @@ fun AudioCallOverlay(
                 ) {
                     Icon(Icons.Filled.Lock, contentDescription = null, tint = MariagramLightPink, modifier = Modifier.size(14.dp))
                     Text(
-                        text = "Encrypted WebRTC Voice Call",
+                        text = androidx.compose.ui.res.stringResource(com.example.R.string.call_encrypted_badge),
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold
@@ -141,7 +141,7 @@ fun AudioCallOverlay(
                         )
                     }
                     NostrAvatar(
-                        title = callState.peerName.ifBlank { "Peer" },
+                        title = callState.peerName.ifBlank { androidx.compose.ui.res.stringResource(com.example.R.string.call_peer_default) },
                         imageUrl = callState.peerAvatarUrl,
                         isGroup = false,
                         seed = callState.peerPubkey,
@@ -160,11 +160,11 @@ fun AudioCallOverlay(
 
                 Text(
                     text = when (callState.phase) {
-                        CallPhase.INCOMING_RINGING -> "Incoming voice call…"
-                        CallPhase.OUTGOING_RINGING -> "Ringing…"
-                        CallPhase.CONNECTING -> "Establishing direct audio…"
-                        CallPhase.ACTIVE -> elapsedText
-                        CallPhase.ENDED -> callState.statusText.ifBlank { "Call ended" }
+                        CallPhase.INCOMING_RINGING -> androidx.compose.ui.res.stringResource(com.example.R.string.call_incoming)
+                        CallPhase.OUTGOING_RINGING -> androidx.compose.ui.res.stringResource(com.example.R.string.call_ringing)
+                        CallPhase.CONNECTING -> androidx.compose.ui.res.stringResource(com.example.R.string.call_connecting)
+                        CallPhase.ACTIVE -> com.example.ui.theme.LocaleHelper.ltrIsolate(elapsedText)
+                        CallPhase.ENDED -> callState.statusText.ifBlank { androidx.compose.ui.res.stringResource(com.example.R.string.call_ended) }
                         CallPhase.IDLE -> ""
                     },
                     style = MaterialTheme.typography.titleMedium,

@@ -2,6 +2,10 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -103,10 +107,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -148,9 +155,12 @@ import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.ReportRequest
 import com.example.ui.components.ResolveTargetDialog
 import com.example.ui.components.TelegramSettingsIcon
+import com.example.ui.components.localizedFolderTitle
 import com.example.ui.theme.LocalTelegramColors
 import com.example.ui.theme.LocaleHelper
+import com.example.ui.theme.ProvideLocalizedContent
 import com.example.ui.theme.TgBlue
+import com.example.ui.theme.TgBlueDeep
 import com.example.ui.theme.TgOnlineGreen
 import com.example.ui.theme.TgRoseError
 import kotlinx.coroutines.launch
@@ -242,6 +252,9 @@ fun MainTabsScreen(
     onUpdateAvatar: (AvatarConfig) -> Unit,
     onCreateBot: (String, String, String, String, String, List<Pair<String, String>>) -> Unit,
     onEditBot: (String, String, String, String, String, String, List<Pair<String, String>>) -> Unit = { _, _, _, _, _, _, _ -> },
+    onCreateBotFlow: ((String, String, String, String, String, String) -> Unit)? = null,
+    onEditBotFlow: ((String, String, String, String, String, String, String) -> Unit)? = null,
+    onDuplicateBot: ((BotAppEntity) -> Unit)? = null,
     onLikeBot: (String) -> Unit = {},
     onDeleteBot: (String) -> Unit,
     onUpdateBotHighScore: (String, Int) -> Unit,
@@ -311,6 +324,7 @@ fun MainTabsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val profilesByPubkey = remember(allProfiles) { allProfiles.associateBy { it.pubkey } }
     val contactPubkeys = remember(contacts) { contacts.map { it.pubkey }.toSet() }
     val activePeerPubkeys = remember(dialogs, messageRequests) {
@@ -398,15 +412,33 @@ fun MainTabsScreen(
                     FloatingActionButton(
                         onClick = { showNewMessageSheet = true },
                         shape = CircleShape,
-                        containerColor = TgBlue,
+                        containerColor = Color.Transparent,
                         contentColor = Color.White,
-                        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 5.dp),
+                        elevation = FloatingActionButtonDefaults.elevation(
+                            defaultElevation = 8.dp,
+                            pressedElevation = 12.dp
+                        ),
                         modifier = Modifier
                             .padding(bottom = if (useRail) 8.dp else 82.dp)
-                            .size(56.dp)
+                            .size(58.dp)
+                            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                             .testTag("new_chat_fab")
                     ) {
-                        Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.new_chat))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.linearGradient(listOf(TgBlue, TgBlueDeep)),
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = stringResource(R.string.new_chat),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -477,11 +509,11 @@ fun MainTabsScreen(
                                 },
                                 onHideSearchResult = { key, type, name ->
                                     onHideSearchResult(key, type, name)
-                                    scope.launch { snackbarHostState.showSnackbar("Hidden \"$name\" from search") }
+                                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_hidden_fmt, name)) }
                                 },
                                 onReportTarget = { key, type, name, pubOrId, reason, alsoHide ->
                                     onReportTarget(key, type, name, pubOrId, reason, alsoHide)
-                                    scope.launch { snackbarHostState.showSnackbar("Reported \"$name\" (NIP-56)") }
+                                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_reported_fmt, name)) }
                                 },
                                 onToggleProfileLike = onToggleProfileLike,
                                 onToggleGroupLike = onToggleGroupLike,
@@ -492,6 +524,7 @@ fun MainTabsScreen(
                                 0 -> ChatsTab(
                                     selfPubkey = selfPubkey,
                                     selfProfile = selfProfile,
+                                    appLanguage = appLanguage,
                                     dialogs = dialogs,
                                     messageRequests = messageRequests,
                                     blockedSpamDialogs = blockedSpamDialogs,
@@ -515,11 +548,11 @@ fun MainTabsScreen(
                                     onAcceptMessageRequest = onAcceptMessageRequest,
                                     onBlockSpammer = { pub, name, dKey ->
                                         onBlockSpammer(pub, name, dKey)
-                                        scope.launch { snackbarHostState.showSnackbar("Blocked & reported \"$name\"") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_spam_blocked_fmt, name)) }
                                     },
                                     onPurgeAllSpam = { includeRequests ->
                                         onPurgeAllSpam(includeRequests)
-                                        scope.launch { snackbarHostState.showSnackbar("Cleaned spam & scam DMs") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_spam_cleaned)) }
                                     },
                                     onRestoreQuarantined = onRestoreQuarantined,
                                     onDeleteQuarantined = onDeleteQuarantined,
@@ -553,7 +586,7 @@ fun MainTabsScreen(
                                     },
                                     onPublishStory = { text ->
                                         onPublishStory(text)
-                                        scope.launch { snackbarHostState.showSnackbar("Story published to Nostr relays") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_story_published)) }
                                     },
                                     onMarkStoryViewed = onMarkStoryViewed,
                                     onEditStory = onEditStory,
@@ -561,7 +594,7 @@ fun MainTabsScreen(
                                     onLikeStory = onLikeStory,
                                     onReportTarget = { key, type, name, pubOrId, reason, alsoHide ->
                                         onReportTarget(key, type, name, pubOrId, reason, alsoHide)
-                                        scope.launch { snackbarHostState.showSnackbar("Reported \"$name\" (NIP-56)") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_reported_fmt, name)) }
                                     }
                                 )
                                 1 -> WorldMapScreen(
@@ -576,7 +609,7 @@ fun MainTabsScreen(
                                     onUpdateViewportLocation = onUpdateViewportLocation,
                                     onBroadcastLocation = { lat, lon, label, tags ->
                                         onBroadcastLocation(lat, lon, label, tags)
-                                        scope.launch { snackbarHostState.showSnackbar("Location pin shared on World Map") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_pin_shared)) }
                                     },
                                     onCreateLocalGroup = { title, lat, lon, tags ->
                                         onCreateGroup(title, emptyList(), false, lat, lon, tags, "", false) {}
@@ -591,7 +624,7 @@ fun MainTabsScreen(
                                     onToggleMapEventRsvp = onToggleMapEventRsvp,
                                     onReportTarget = { key, type, name, pubOrId, reason, alsoHide ->
                                         onReportTarget(key, type, name, pubOrId, reason, alsoHide)
-                                        scope.launch { snackbarHostState.showSnackbar("Reported \"$name\" (NIP-56)") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_reported_fmt, name)) }
                                     }
                                 )
                                 2 -> ContactsTab(
@@ -613,11 +646,11 @@ fun MainTabsScreen(
                                     onToggleContact = onToggleContact,
                                     onHideSearchResult = { key, type, name ->
                                         onHideSearchResult(key, type, name)
-                                        scope.launch { snackbarHostState.showSnackbar("Hidden \"$name\"") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_hidden_fmt, name)) }
                                     },
                                     onReportTarget = { key, type, name, pubOrId, reason, alsoHide ->
                                         onReportTarget(key, type, name, pubOrId, reason, alsoHide)
-                                        scope.launch { snackbarHostState.showSnackbar("Reported \"$name\" (NIP-56)") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_reported_fmt, name)) }
                                     },
                                     onToggleProfileLike = onToggleProfileLike
                                 )
@@ -631,11 +664,11 @@ fun MainTabsScreen(
                                         onRemoveRelay = onRemoveRelay,
                                         onUpdateBlossomServer = {
                                             onUpdateBlossomServer(it)
-                                            scope.launch { snackbarHostState.showSnackbar("Blossom server updated") }
+                                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_blossom_updated)) }
                                         },
                                         onUpdateGroupRelay = {
                                             onUpdateGroupRelay(it)
-                                            scope.launch { snackbarHostState.showSnackbar("Group relay updated") }
+                                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_group_relay_updated)) }
                                         },
                                         meshRelayEnabled = meshRelayEnabled,
                                         coverBridgeEnabled = coverBridgeEnabled,
@@ -653,28 +686,28 @@ fun MainTabsScreen(
                                         onRefreshBlePermissions = onRefreshBlePermissions,
                                         onSaveTransportConfig = {
                                             onSaveTransportConfig(it)
-                                            scope.launch { snackbarHostState.showSnackbar("Resilient transport settings applied") }
+                                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_transport_applied)) }
                                         },
                                         onAddManualMeshPeer = onAddManualMeshPeer,
                                         onSyncMeshNow = {
                                             onSyncMeshNow()
-                                            scope.launch { snackbarHostState.showSnackbar("Local peer sync triggered") }
+                                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_mesh_sync)) }
                                         },
                                         relayFailoverStatus = relayFailoverStatus,
                                         onToggleAutoFailover = onToggleAutoFailover,
                                         onHealRelaysNow = {
                                             onHealRelaysNow()
-                                            scope.launch { snackbarHostState.showSnackbar("Checking free relay directories & probing…") }
+                                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_relays_checking)) }
                                         },
                                         turnConfig = turnConfig,
                                         turnProbeStatus = turnProbeStatus,
                                         onSaveTurnConfig = {
                                             onSaveTurnConfig(it)
-                                            scope.launch { snackbarHostState.showSnackbar("TURN settings saved") }
+                                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_turn_saved)) }
                                         },
                                         onTestTurnServers = {
                                             onTestTurnServers(it)
-                                            scope.launch { snackbarHostState.showSnackbar("Testing TURN relays…") }
+                                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_turn_testing)) }
                                         }
                                     )
                                 } else SettingsTab(
@@ -704,7 +737,11 @@ fun MainTabsScreen(
                                     onCopyUsername = { handle ->
                                         val formatted = if (handle.startsWith("@")) handle else "@$handle"
                                         clipboard.setText(AnnotatedString(formatted))
-                                        scope.launch { snackbarHostState.showSnackbar("Copied $formatted to clipboard") }
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                context.getString(R.string.snackbar_copied_handle_fmt, LocaleHelper.ltrIsolate(formatted))
+                                            )
+                                        }
                                     },
                                     onToggleTheme = onToggleTheme,
                                     onToggleHideReportedContent = onToggleHideReportedContent,
@@ -726,34 +763,41 @@ fun MainTabsScreen(
                                     onCopyNpub = {
                                         val npub = onExportNpub() ?: selfPubkey
                                         clipboard.setText(AnnotatedString(npub))
-                                        scope.launch { snackbarHostState.showSnackbar("Copied npub to clipboard") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_copied_npub)) }
                                     },
                                     onExportNsec = onExportNsec,
                                     onCopyNsec = { nsec ->
                                         clipboard.setText(AnnotatedString(nsec))
-                                        scope.launch { snackbarHostState.showSnackbar("Copied nsec to clipboard") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_copied_nsec)) }
                                     },
                                     onUpdateProfile = { name, about, tags, username ->
                                         onUpdateProfile(name, about, tags, username)
-                                        scope.launch { snackbarHostState.showSnackbar("Profile saved & published to relays") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_profile_saved)) }
                                     },
                                     onUpdateAvatar = { cfg ->
                                         onUpdateAvatar(cfg)
-                                        scope.launch { snackbarHostState.showSnackbar("Funny avatar saved & published!") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_avatar_saved)) }
                                     },
                                     onCreateBot = onCreateBot,
                                     onEditBot = onEditBot,
+                                    onCreateBotFlow = onCreateBotFlow,
+                                    onEditBotFlow = onEditBotFlow,
+                                    onDuplicateBot = onDuplicateBot,
                                     onLikeBot = onLikeBot,
                                     onDeleteBot = onDeleteBot,
                                     onUpdateBotHighScore = onUpdateBotHighScore,
                                     onReportTarget = { key, type, name, pubOrId, reason, alsoHide ->
                                         onReportTarget(key, type, name, pubOrId, reason, alsoHide)
-                                        scope.launch { snackbarHostState.showSnackbar("Reported \"$name\" (NIP-56)") }
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_reported_fmt, name)) }
                                     },
                                     onSetPasscode = { pin ->
                                         onSetPasscode(pin)
                                         scope.launch {
-                                            snackbarHostState.showSnackbar(if (pin != null) "Passcode Lock enabled" else "Passcode Lock turned off")
+                                            snackbarHostState.showSnackbar(
+                                                context.getString(
+                                                    if (pin != null) R.string.snackbar_passcode_on else R.string.snackbar_passcode_off
+                                                )
+                                            )
                                         }
                                     },
                                     onLogout = onLogout,
@@ -792,6 +836,7 @@ fun MainTabsScreen(
             onDismissRequest = { showNewMessageSheet = false },
             containerColor = tg.cardBg
         ) {
+            ProvideLocalizedContent(appLanguage = appLanguage) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -799,7 +844,7 @@ fun MainTabsScreen(
                     .padding(bottom = 18.dp)
             ) {
                 Text(
-                    text = "New Message",
+                    text = stringResource(R.string.new_chat),
                     style = MaterialTheme.typography.titleLarge,
                     color = tg.textPrimary,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
@@ -807,8 +852,8 @@ fun MainTabsScreen(
                 SheetActionRow(
                     icon = Icons.Filled.PersonAdd,
                     iconBg = TgBlue,
-                    title = "New Encrypted Chat",
-                    subtitle = "Find by @username, npub, NIP-05, or group ID",
+                    title = stringResource(R.string.new_chat_encrypted_title),
+                    subtitle = stringResource(R.string.new_chat_encrypted_subtitle),
                     onClick = {
                         showNewMessageSheet = false
                         onClearResolveError()
@@ -819,7 +864,10 @@ fun MainTabsScreen(
                     icon = Icons.Filled.GroupAdd,
                     iconBg = Color(0xFF28B463),
                     title = stringResource(R.string.new_group),
-                    subtitle = "Create a NIP-29 group on ${groupRelay.removePrefix("wss://")}",
+                    subtitle = stringResource(
+                        R.string.new_group_subtitle_fmt,
+                        LocaleHelper.ltrIsolate(groupRelay.removePrefix("wss://"))
+                    ),
                     onClick = {
                         showNewMessageSheet = false
                         createGroupIsChannel = false
@@ -829,8 +877,8 @@ fun MainTabsScreen(
                 SheetActionRow(
                     icon = Icons.Filled.Campaign,
                     iconBg = Color(0xFF8E44AD),
-                    title = "New Broadcast Channel",
-                    subtitle = "Publish announcements to subscribers",
+                    title = stringResource(R.string.new_channel),
+                    subtitle = stringResource(R.string.new_channel_subtitle),
                     onClick = {
                         showNewMessageSheet = false
                         createGroupIsChannel = true
@@ -840,8 +888,8 @@ fun MainTabsScreen(
                 SheetActionRow(
                     icon = Icons.Filled.Search,
                     iconBg = Color(0xFF0288D1),
-                    title = "Discover Public Groups & Channels",
-                    subtitle = "Browse global directory with lazy loading",
+                    title = stringResource(R.string.discover_groups_title),
+                    subtitle = stringResource(R.string.discover_groups_subtitle),
                     onClick = {
                         showNewMessageSheet = false
                         selectedTab = 0
@@ -854,7 +902,7 @@ fun MainTabsScreen(
                     icon = Icons.Filled.Bookmark,
                     iconBg = Color(0xFFF59E0B),
                     title = stringResource(R.string.saved_messages),
-                    subtitle = "Keep private notes & encrypted files",
+                    subtitle = stringResource(R.string.saved_messages_short_subtitle),
                     onClick = {
                         showNewMessageSheet = false
                         onOpenSavedMessages()
@@ -863,8 +911,8 @@ fun MainTabsScreen(
                 SheetActionRow(
                     icon = Icons.Filled.SmartToy,
                     iconBg = Color(0xFF00897B),
-                    title = "Bots, Games & Mini-Apps",
-                    subtitle = "Build custom bots or launch arcade games",
+                    title = stringResource(R.string.bots_studio_title),
+                    subtitle = stringResource(R.string.bots_studio_subtitle),
                     onClick = {
                         showNewMessageSheet = false
                         showBotStudio = true
@@ -873,7 +921,7 @@ fun MainTabsScreen(
                 if (contacts.isNotEmpty()) {
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(vertical = 8.dp))
                     Text(
-                        text = "CONTACTS (TAP LOCK FOR SECRET CHAT)",
+                        text = stringResource(R.string.contacts_secret_chat_hint),
                         style = MaterialTheme.typography.labelMedium,
                         color = tg.accent,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
@@ -904,11 +952,12 @@ fun MainTabsScreen(
                                 showNewMessageSheet = false
                                 onStartSecretChat(contact.pubkey)
                             }) {
-                                Icon(Icons.Filled.Lock, contentDescription = "Start Secret Chat", tint = TgOnlineGreen)
+                                Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.start_secret_chat_cd), tint = TgOnlineGreen)
                             }
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -1012,7 +1061,7 @@ private fun TelegramMainTopBar(
             ) {
                 if (searchActive && selectedTab in listOf(0, 1, 2)) {
                     IconButton(onClick = onToggleSearch) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close search", tint = tg.textPrimary)
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.search_close), tint = tg.textPrimary)
                     }
                     Box(
                         modifier = Modifier
@@ -1033,11 +1082,9 @@ private fun TelegramMainTopBar(
                         ) { innerTextField ->
                             if (searchQuery.isEmpty()) {
                                 Text(
-                                    text = if (selectedTab == 1) {
-                                        "Search pins, geohashes, or #tags…"
-                                    } else {
-                                        "Search users, groups, channels, #tags…"
-                                    },
+                                    text = stringResource(
+                                        if (selectedTab == 1) R.string.search_map_hint else R.string.search_chats_hint
+                                    ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = tg.textSecondary
                                 )
@@ -1048,7 +1095,7 @@ private fun TelegramMainTopBar(
                 } else {
                     if (showArchivedView && selectedTab == 0) {
                         IconButton(onClick = onBackArchived) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close archive", tint = tg.textPrimary)
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close_archive), tint = tg.textPrimary)
                         }
                     } else if (showRelaysInSettings && selectedTab == 3) {
                         IconButton(
@@ -1057,7 +1104,7 @@ private fun TelegramMainTopBar(
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back to settings",
+                                contentDescription = stringResource(R.string.back_to_settings),
                                 tint = tg.textPrimary
                             )
                         }
@@ -1074,9 +1121,9 @@ private fun TelegramMainTopBar(
                         Text(
                             text = when {
                                 selectedTab == 0 && showArchivedView -> stringResource(R.string.archived_chats)
-                                selectedTab == 0 && connectedRelays == 0 -> "Connecting…"
+                                selectedTab == 0 && connectedRelays == 0 -> stringResource(R.string.status_connecting)
                                 selectedTab == 0 -> stringResource(R.string.app_name)
-                                selectedTab == 1 -> "World Map"
+                                selectedTab == 1 -> stringResource(R.string.map_title)
                                 selectedTab == 2 -> stringResource(R.string.nav_contacts)
                                 selectedTab == 3 && showRelaysInSettings -> stringResource(R.string.nav_relays)
                                 else -> stringResource(R.string.nav_settings)
@@ -1096,7 +1143,7 @@ private fun TelegramMainTopBar(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Search,
-                            contentDescription = "Search",
+                            contentDescription = stringResource(R.string.search_content_desc),
                             tint = tg.textPrimary
                         )
                     }
@@ -1116,14 +1163,24 @@ private fun TelegramFloatingBottomBar(
     modifier: Modifier = Modifier
 ) {
     val tg = LocalTelegramColors.current
+    val barBorderBrush = remember(tg.glassNavBorder, tg.divider, tg.accent) {
+        Brush.linearGradient(
+            listOf(
+                tg.glassNavBorder,
+                tg.divider.copy(alpha = 0.3f),
+                tg.accent.copy(alpha = 0.4f)
+            )
+        )
+    }
+    val badgeBrush = remember { Brush.linearGradient(listOf(TgBlue, TgBlueDeep)) }
     Surface(
         color = tg.glassNavBg,
         shape = RoundedCornerShape(32.dp),
-        shadowElevation = 10.dp,
+        shadowElevation = 14.dp,
         modifier = modifier
             .widthIn(max = 460.dp)
             .fillMaxWidth()
-            .border(1.dp, tg.glassNavBorder, RoundedCornerShape(32.dp))
+            .border(1.dp, barBorderBrush, RoundedCornerShape(32.dp))
     ) {
         Row(
             modifier = Modifier
@@ -1134,13 +1191,38 @@ private fun TelegramFloatingBottomBar(
         ) {
             items.forEachIndexed { index, (label, filled, outlined) ->
                 val selected = selectedIndex == index
-                val pillBg = if (selected) tg.accent.copy(alpha = 0.14f) else Color.Transparent
-                val itemTint = if (selected) tg.accent else tg.textSecondary
+                val pillBg by animateColorAsState(
+                    targetValue = if (selected) tg.accent.copy(alpha = 0.16f) else Color.Transparent,
+                    label = "navPillBg_$index"
+                )
+                val itemTint by animateColorAsState(
+                    targetValue = if (selected) tg.accent else tg.textSecondary,
+                    label = "navItemTint_$index"
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.12f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "navIconScale_$index"
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(24.dp))
                         .background(pillBg)
+                        .then(
+                            if (selected) {
+                                Modifier.border(
+                                    width = 0.75.dp,
+                                    color = tg.accent.copy(alpha = 0.25f),
+                                    shape = RoundedCornerShape(24.dp)
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                         .clickable { onSelect(index) }
                         .padding(vertical = 6.dp)
                         .testTag("nav_tab_$index"),
@@ -1152,13 +1234,19 @@ private fun TelegramFloatingBottomBar(
                                 imageVector = if (selected) filled else outlined,
                                 contentDescription = label,
                                 tint = itemTint,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
                             )
                             if (index == 0 && unreadChats > 0) {
-                                Surface(
-                                    color = TgBlue,
-                                    shape = CircleShape,
-                                    modifier = Modifier.align(Alignment.TopEnd)
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .background(badgeBrush, CircleShape)
+                                        .border(1.dp, tg.glassNavBg, CircleShape)
                                 ) {
                                     Text(
                                         text = if (unreadChats > 99) "99+" else unreadChats.toString(),
@@ -1174,7 +1262,7 @@ private fun TelegramFloatingBottomBar(
                         Text(
                             text = label,
                             fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = itemTint,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1191,6 +1279,7 @@ private fun TelegramFloatingBottomBar(
 private fun ChatsTab(
     selfPubkey: String,
     selfProfile: ProfileEntity?,
+    appLanguage: String = LocaleHelper.LANG_SYSTEM,
     dialogs: List<DialogItem>,
     messageRequests: List<DialogItem>,
     blockedSpamDialogs: List<DialogItem>,
@@ -1346,18 +1435,18 @@ private fun ChatsTab(
                                         showFoldersEditor = true
                                     }
                                 )
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .padding(horizontal = 10.dp, vertical = 10.dp)
                                 .testTag("chat_folder_tab_${folder.id}"),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
-                                    text = folder.title,
+                                    text = localizedFolderTitle(folder),
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontSize = 14.5.sp,
+                                    fontSize = 14.sp,
                                     maxLines = 1,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isSelected) tg.accent else tg.textSecondary
@@ -1397,7 +1486,7 @@ private fun ChatsTab(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Tune,
-                        contentDescription = "Edit chat folders",
+                        contentDescription = stringResource(R.string.folder_edit_cd),
                         tint = tg.textSecondary,
                         modifier = Modifier.size(20.dp)
                     )
@@ -1420,7 +1509,11 @@ private fun ChatsTab(
                 ) {
                     Icon(Icons.Filled.Search, contentDescription = null, tint = tg.accent)
                     Text(
-                        text = if (resolveBusy) "Resolving…" else "Open Nostr target: ${searchQuery.trim()}",
+                        text = if (resolveBusy) {
+                            stringResource(R.string.resolving)
+                        } else {
+                            stringResource(R.string.open_nostr_target_fmt, LocaleHelper.ltrIsolate(searchQuery.trim()))
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         color = tg.accent,
                         maxLines = 1,
@@ -1531,6 +1624,7 @@ private fun ChatsTab(
             onDismissRequest = { actionTarget = null },
             containerColor = tg.cardBg
         ) {
+            ProvideLocalizedContent(appLanguage = appLanguage) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1538,7 +1632,7 @@ private fun ChatsTab(
                     .padding(bottom = 18.dp)
             ) {
                 Text(
-                    text = item.title,
+                    text = if (item.isSavedMessages) stringResource(R.string.saved_messages) else item.title,
                     style = MaterialTheme.typography.titleLarge,
                     color = tg.textPrimary,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
@@ -1546,8 +1640,8 @@ private fun ChatsTab(
                 SheetActionRow(
                     icon = Icons.Filled.PushPin,
                     iconBg = TgBlue,
-                    title = if (item.isPinned) "Unpin from top" else "Pin to top",
-                    subtitle = "Keep conversation pinned in folder",
+                    title = stringResource(if (item.isPinned) R.string.action_unpin else R.string.action_pin),
+                    subtitle = stringResource(R.string.action_pin_subtitle),
                     onClick = {
                         onTogglePin(item.dialogKey)
                         actionTarget = null
@@ -1556,8 +1650,8 @@ private fun ChatsTab(
                 SheetActionRow(
                     icon = Icons.Filled.Folder,
                     iconBg = Color(0xFFF39C12),
-                    title = "Add to Folder…",
-                    subtitle = "Assign or exclude this chat from tabs",
+                    title = stringResource(R.string.action_add_to_folder),
+                    subtitle = stringResource(R.string.action_add_to_folder_subtitle),
                     onClick = {
                         folderAssignTarget = item
                         actionTarget = null
@@ -1566,8 +1660,8 @@ private fun ChatsTab(
                 SheetActionRow(
                     icon = if (item.isMuted) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsOff,
                     iconBg = Color(0xFFF59E0B),
-                    title = if (item.isMuted) "Unmute notifications" else "Mute notifications",
-                    subtitle = "Control unread badge highlight",
+                    title = stringResource(if (item.isMuted) R.string.action_unmute else R.string.action_mute),
+                    subtitle = stringResource(R.string.action_mute_subtitle),
                     onClick = {
                         onToggleMute(item.dialogKey)
                         actionTarget = null
@@ -1577,8 +1671,8 @@ private fun ChatsTab(
                     SheetActionRow(
                         icon = Icons.Filled.MarkChatRead,
                         iconBg = Color(0xFF28B463),
-                        title = "Mark as read",
-                        subtitle = "Clear unread counter",
+                        title = stringResource(R.string.action_mark_read),
+                        subtitle = stringResource(R.string.action_mark_read_subtitle),
                         onClick = {
                             onMarkRead(item.dialogKey)
                             actionTarget = null
@@ -1588,8 +1682,8 @@ private fun ChatsTab(
                 SheetActionRow(
                     icon = if (item.isArchived) Icons.Filled.Unarchive else Icons.Filled.Archive,
                     iconBg = Color(0xFF5C6BC0),
-                    title = if (item.isArchived) "Unarchive chat" else "Archive chat",
-                    subtitle = if (item.isArchived) "Move back to main chat list" else "Hide from main chat list",
+                    title = stringResource(if (item.isArchived) R.string.action_unarchive else R.string.action_archive),
+                    subtitle = stringResource(if (item.isArchived) R.string.action_unarchive_subtitle else R.string.action_archive_subtitle),
                     onClick = {
                         onToggleArchive(item.dialogKey)
                         actionTarget = null
@@ -1599,8 +1693,8 @@ private fun ChatsTab(
                     SheetActionRow(
                         icon = Icons.Filled.Block,
                         iconBg = Color(0xFFD81B60),
-                        title = "Block & Report Spam (NIP-56)",
-                        subtitle = "Delete chat & permanently block this sender",
+                        title = stringResource(R.string.action_block_report_spam),
+                        subtitle = stringResource(R.string.action_block_report_spam_subtitle),
                         onClick = {
                             onBlockSpammer(item.pubkeyOrGroupId, item.title, item.dialogKey)
                             actionTarget = null
@@ -1610,13 +1704,14 @@ private fun ChatsTab(
                 SheetActionRow(
                     icon = Icons.Filled.Delete,
                     iconBg = TgRoseError,
-                    title = "Delete chat",
-                    subtitle = "Remove local history",
+                    title = stringResource(R.string.action_delete_chat),
+                    subtitle = stringResource(R.string.action_delete_chat_subtitle),
                     onClick = {
                         pendingDelete = item
                         actionTarget = null
                     }
                 )
+            }
             }
         }
     }
@@ -1626,7 +1721,7 @@ private fun ChatsTab(
             onDismissRequest = { folderAssignTarget = null },
             title = {
                 Text(
-                    text = "Folders for \"${target.title}\"",
+                    text = stringResource(R.string.folder_for_title_fmt, target.title),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1636,7 +1731,7 @@ private fun ChatsTab(
                     val editableFolders = chatFolders.filterNot { it.isAllChats }
                     if (editableFolders.isEmpty()) {
                         Text(
-                            text = "No custom folders yet. Create one in Folder Editor.",
+                            text = stringResource(R.string.folder_none_custom),
                             style = MaterialTheme.typography.bodySmall,
                             color = tg.textSecondary
                         )
@@ -1673,14 +1768,16 @@ private fun ChatsTab(
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = folder.title,
+                                        text = localizedFolderTitle(folder),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = tg.textPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = if (folder.isVisible) "Visible tab" else "Hidden tab",
+                                        text = stringResource(
+                                            if (folder.isVisible) R.string.folder_visible_tab else R.string.folder_hidden_tab
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = tg.textSecondary
                                     )
@@ -1698,7 +1795,7 @@ private fun ChatsTab(
                         showFoldersEditor = true
                     }
                 ) {
-                    Text("Manage Folders", color = tg.accent)
+                    Text(stringResource(R.string.folder_manage), color = tg.accent)
                 }
             },
             confirmButton = {
@@ -1729,12 +1826,12 @@ private fun ChatsTab(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Stranger Requests & Spam Shield",
+                            text = stringResource(R.string.requests_sheet_title),
                             style = MaterialTheme.typography.titleLarge,
                             color = tg.textPrimary
                         )
                         Text(
-                            text = "Non-contacts & scam lures stay out of your Chats inbox",
+                            text = stringResource(R.string.requests_sheet_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = tg.textSecondary
                         )
@@ -1750,7 +1847,9 @@ private fun ChatsTab(
                             Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp), tint = TgRoseError)
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (blockedSpamDialogs.isNotEmpty()) "Purge Spam" else "Clear All",
+                                text = stringResource(
+                                    if (blockedSpamDialogs.isNotEmpty()) R.string.requests_purge_spam else R.string.requests_clear_all
+                                ),
                                 color = TgRoseError,
                                 fontSize = 12.sp
                             )
@@ -1775,7 +1874,7 @@ private fun ChatsTab(
                 HorizontalDivider(color = tg.divider, modifier = Modifier.padding(top = 6.dp))
                 if (messageRequests.isEmpty() && blockedSpamDialogs.isEmpty()) {
                     Text(
-                        text = "$blockedSpamCount scam message(s) were automatically blocked before reaching your inbox.",
+                        text = stringResource(R.string.requests_blocked_summary_fmt, blockedSpamCount),
                         style = MaterialTheme.typography.bodyMedium,
                         color = tg.textSecondary,
                         modifier = Modifier.padding(20.dp)
@@ -1785,7 +1884,7 @@ private fun ChatsTab(
                         if (messageRequests.isNotEmpty()) {
                             item {
                                 Text(
-                                    text = "UNKNOWN MESSAGE REQUESTS (${messageRequests.size})",
+                                    text = stringResource(R.string.requests_unknown_header_fmt, messageRequests.size),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = tg.accent,
                                     fontWeight = FontWeight.SemiBold,
@@ -1795,7 +1894,7 @@ private fun ChatsTab(
                             items(messageRequests, key = { "req_${it.dialogKey}" }) { req ->
                                 ShieldDialogRow(
                                     item = req,
-                                    badgeText = "Unknown Sender",
+                                    badgeText = stringResource(R.string.requests_unknown_badge),
                                     badgeColor = TgBlue,
                                     onAccept = {
                                         showRequestsSheet = false
@@ -1810,7 +1909,7 @@ private fun ChatsTab(
                         if (blockedSpamDialogs.isNotEmpty()) {
                             item {
                                 Text(
-                                    text = "QUARANTINED SCAM & SPAM (${blockedSpamDialogs.size})",
+                                    text = stringResource(R.string.requests_spam_header_fmt, blockedSpamDialogs.size),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TgRoseError,
                                     fontWeight = FontWeight.SemiBold,
@@ -1820,7 +1919,7 @@ private fun ChatsTab(
                             items(blockedSpamDialogs, key = { "spam_${it.dialogKey}" }) { spam ->
                                 ShieldDialogRow(
                                     item = spam,
-                                    badgeText = spam.spamReason.ifBlank { "Suspected Scam" },
+                                    badgeText = spam.spamReason.ifBlank { stringResource(R.string.requests_suspected_scam) },
                                     badgeColor = TgRoseError,
                                     onAccept = {
                                         showRequestsSheet = false
@@ -1841,8 +1940,8 @@ private fun ChatsTab(
     pendingDelete?.let { item ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text("Delete chat?") },
-            text = { Text("Remove local message history for ${item.title}?") },
+            title = { Text(stringResource(R.string.delete_chat_title)) },
+            text = { Text(stringResource(R.string.delete_chat_body_fmt, item.title)) },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -1851,12 +1950,12 @@ private fun ChatsTab(
                         pendingDelete = null
                     }
                 ) {
-                    Text("Delete")
+                    Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -1958,7 +2057,7 @@ private fun ShieldDialogRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = item.lastText.ifBlank { if (item.hasMedia) "Attachment" else "" },
+                    text = item.lastText.ifBlank { if (item.hasMedia) stringResource(R.string.attachment_generic) else "" },
                     style = MaterialTheme.typography.bodySmall,
                     color = tg.textSecondary,
                     maxLines = 2,
@@ -1968,14 +2067,14 @@ private fun ShieldDialogRow(
             IconButton(onClick = onAccept) {
                 Icon(
                     imageVector = Icons.Filled.Check,
-                    contentDescription = "Accept chat",
+                    contentDescription = stringResource(R.string.accept_chat_cd),
                     tint = TgOnlineGreen
                 )
             }
             IconButton(onClick = onBlock) {
                 Icon(
                     imageVector = Icons.Filled.Block,
-                    contentDescription = "Block & report spam",
+                    contentDescription = stringResource(R.string.block_report_cd),
                     tint = TgRoseError
                 )
             }

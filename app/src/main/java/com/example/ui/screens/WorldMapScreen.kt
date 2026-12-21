@@ -104,6 +104,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -112,6 +113,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.avatar.AvatarConfig
 import com.example.avatar.FunnyAvatarCanvas
 import com.example.data.MapPin
@@ -121,11 +123,13 @@ import com.example.nostr.Geohash
 import com.example.nostr.NostrEvent
 import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.ReportRequest
+import com.example.ui.components.SnugPillButton
 import com.example.ui.components.TagPillRow
+import com.example.ui.components.localizedDistance
 import com.example.ui.theme.LocalTelegramColors
+import com.example.ui.theme.LocaleHelper
 import com.example.ui.theme.TgBlue
 import com.example.ui.theme.TgOnlineGreen
-import com.example.ui.components.SnugPillButton
 import com.example.ui.theme.TgRoseError
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -133,11 +137,11 @@ import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
-private enum class MapFilter(val label: String, val icon: ImageVector) {
-    ALL("All", Icons.Filled.Public),
-    USERS("People", Icons.Filled.Person),
-    GROUPS("Groups", Icons.Filled.Group),
-    CHANNELS("Channels", Icons.Filled.Campaign)
+private enum class MapFilter(val labelRes: Int, val icon: ImageVector) {
+    ALL(R.string.map_filter_all, Icons.Filled.Public),
+    USERS(R.string.map_filter_people, Icons.Filled.Person),
+    GROUPS(R.string.map_filter_groups, Icons.Filled.Group),
+    CHANNELS(R.string.map_filter_channels, Icons.Filled.Campaign)
 }
 
 private const val MAX_FULL_AVATAR_PINS = 28
@@ -769,7 +773,7 @@ fun WorldMapScreen(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = f.label,
+                                text = stringResource(f.labelRes),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (selected) Color.White else tg.textPrimary
@@ -800,7 +804,7 @@ fun WorldMapScreen(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = selectedTagFilter?.let { "#$it" } ?: "Tags",
+                            text = selectedTagFilter?.let { "#$it" } ?: stringResource(R.string.map_tags),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = if (hasActiveTag || showTagBar) Color.White else tg.textPrimary
@@ -878,7 +882,12 @@ fun WorldMapScreen(
                     ) {
                         Icon(Icons.Filled.Explore, contentDescription = null, tint = tg.accent, modifier = Modifier.size(15.dp))
                         Text(
-                            text = "$currentGh • z${zoomLevel.roundToInt()} • ${filteredPins.size} pins",
+                            text = stringResource(
+                                R.string.map_coords_fmt,
+                                LocaleHelper.ltrIsolate(currentGh),
+                                zoomLevel.roundToInt(),
+                                filteredPins.size
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = tg.textPrimary
@@ -987,7 +996,7 @@ fun WorldMapScreen(
                         .border(1.dp, tg.accent.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                 ) {
                     Text(
-                        text = "GPS permission declined — pan & tap anywhere on the map to set your position.",
+                        text = stringResource(R.string.map_gps_denied),
                         style = MaterialTheme.typography.labelSmall,
                         color = tg.accent,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -996,152 +1005,156 @@ fun WorldMapScreen(
             }
         }
 
-        // Sleek Floating Glass Bottom Nearby Card (neatly above floating bottom bar)
-        Surface(
-            color = tg.glassNavBg,
-            shape = RoundedCornerShape(22.dp),
-            shadowElevation = 10.dp,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 12.dp, end = 12.dp, bottom = bottomNavClearance)
-                .border(1.dp, tg.glassNavBorder, RoundedCornerShape(22.dp))
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                val stripPins = remember(sortedNearby) { sortedNearby.take(MAX_NEARBY_STRIP_ITEMS) }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (sortedNearby.size > MAX_NEARBY_STRIP_ITEMS) {
-                            "Nearby • Top $MAX_NEARBY_STRIP_ITEMS of ${sortedNearby.size}"
-                        } else {
-                            "Nearby • ${sortedNearby.size}"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = tg.textPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (stripPins.isEmpty()) {
-                        SnugPillButton(
-                            onClick = { showBroadcastDialog = true },
-                            color = TgBlue.copy(alpha = 0.16f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(Icons.Filled.ShareLocation, contentDescription = null, tint = TgBlue, modifier = Modifier.size(15.dp))
-                                Text("Drop Pin", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TgBlue)
-                            }
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        SnugPillButton(
-                            onClick = { showCreateGroupDialog = true },
-                            color = TgOnlineGreen.copy(alpha = 0.16f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(Icons.Filled.AddLocationAlt, contentDescription = null, tint = TgOnlineGreen, modifier = Modifier.size(15.dp))
-                                Text("Local Group", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TgOnlineGreen)
-                            }
-                        }
-                    } else {
-                        IconButton(onClick = { nearbyExpanded = !nearbyExpanded }) {
-                            Icon(
-                                imageVector = if (nearbyExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
-                                contentDescription = if (nearbyExpanded) "Collapse nearby" else "Expand nearby",
-                                tint = tg.textSecondary
-                            )
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = nearbyExpanded && stripPins.isNotEmpty()) {
-                    LazyRow(
-                        contentPadding = PaddingValues(top = 6.dp, bottom = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        // Sleek Floating Glass Bottom Nearby Card (hidden while a cluster or pin sheet is open)
+        if (selectedCluster == null && selectedPin == null) {
+            Surface(
+                color = tg.glassNavBg,
+                shape = RoundedCornerShape(22.dp),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 12.dp, end = 12.dp, bottom = bottomNavClearance)
+                    .border(1.dp, tg.glassNavBorder, RoundedCornerShape(22.dp))
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    val stripPins = remember(sortedNearby) { sortedNearby.take(MAX_NEARBY_STRIP_ITEMS) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items(stripPins, key = { it.id }) { pin ->
-                            val refLat = userLocation?.first ?: centerLat
-                            val refLon = userLocation?.second ?: centerLon
-                            val dist = Geohash.formatDistance(Geohash.distanceKm(refLat, refLon, pin.lat, pin.lon))
-                            val cardAlpha = NostrRepository.mapPinOpacity(pin.lastActiveSec, nowSec)
-                            Surface(
-                                onClick = {
-                                    centerLat = pin.lat
-                                    centerLon = pin.lon
-                                    if (zoomLevel < 9f) zoomLevel = 11.0f
-                                    selectedPin = pin
-                                },
-                                color = tg.cardBg,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .width(208.dp)
-                                    .alpha(cardAlpha)
-                                    .border(1.dp, tg.divider, RoundedCornerShape(14.dp))
+                        Text(
+                            text = if (sortedNearby.size > MAX_NEARBY_STRIP_ITEMS) {
+                                stringResource(R.string.map_nearby_top_fmt, MAX_NEARBY_STRIP_ITEMS, sortedNearby.size)
+                            } else {
+                                stringResource(R.string.map_nearby_fmt, sortedNearby.size)
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tg.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (stripPins.isEmpty()) {
+                            SnugPillButton(
+                                onClick = { showBroadcastDialog = true },
+                                color = TgBlue.copy(alpha = 0.16f)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    when {
-                                        pin.isChannel -> {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(40.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFF8E44AD)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(Icons.Filled.Campaign, contentDescription = null, tint = Color.White)
+                                    Icon(Icons.Filled.ShareLocation, contentDescription = null, tint = TgBlue, modifier = Modifier.size(15.dp))
+                                    Text(stringResource(R.string.map_drop_pin), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TgBlue)
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            SnugPillButton(
+                                onClick = { showCreateGroupDialog = true },
+                                color = TgOnlineGreen.copy(alpha = 0.16f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Filled.AddLocationAlt, contentDescription = null, tint = TgOnlineGreen, modifier = Modifier.size(15.dp))
+                                    Text(stringResource(R.string.map_local_group), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TgOnlineGreen)
+                                }
+                            }
+                        } else {
+                            IconButton(onClick = { nearbyExpanded = !nearbyExpanded }) {
+                                Icon(
+                                    imageVector = if (nearbyExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                                    contentDescription = stringResource(
+                                        if (nearbyExpanded) R.string.map_collapse_nearby else R.string.map_expand_nearby
+                                    ),
+                                    tint = tg.textSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = nearbyExpanded && stripPins.isNotEmpty()) {
+                        LazyRow(
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(stripPins, key = { it.id }) { pin ->
+                                val refLat = userLocation?.first ?: centerLat
+                                val refLon = userLocation?.second ?: centerLon
+                                val dist = localizedDistance(Geohash.distanceKm(refLat, refLon, pin.lat, pin.lon))
+                                val cardAlpha = NostrRepository.mapPinOpacity(pin.lastActiveSec, nowSec)
+                                Surface(
+                                    onClick = {
+                                        centerLat = pin.lat
+                                        centerLon = pin.lon
+                                        if (zoomLevel < 9f) zoomLevel = 11.0f
+                                        selectedPin = pin
+                                    },
+                                    color = tg.cardBg,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .width(208.dp)
+                                        .alpha(cardAlpha)
+                                        .border(1.dp, tg.divider, RoundedCornerShape(14.dp))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        when {
+                                            pin.isChannel -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFF8E44AD)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(Icons.Filled.Campaign, contentDescription = null, tint = Color.White)
+                                                }
+                                            }
+                                            pin.isGroup -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(CircleShape)
+                                                        .background(TgBlue),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(Icons.Filled.Group, contentDescription = null, tint = Color.White)
+                                                }
+                                            }
+                                            else -> {
+                                                val cfg = remember(pin.avatarJson, pin.pubkey) {
+                                                    AvatarConfig.fromJsonString(pin.avatarJson) ?: AvatarConfig.fromSeed(pin.pubkey ?: pin.id)
+                                                }
+                                                FunnyAvatarCanvas(config = cfg, headOnly = false, modifier = Modifier.size(42.dp))
                                             }
                                         }
-                                        pin.isGroup -> {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(40.dp)
-                                                    .clip(CircleShape)
-                                                    .background(TgBlue),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(Icons.Filled.Group, contentDescription = null, tint = Color.White)
-                                            }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = pin.title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = tg.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (pin.tags.isNotEmpty()) {
+                                                    "$dist • ${pin.tags.take(2).joinToString(" ") { "#$it" }}"
+                                                } else {
+                                                    dist
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = tg.accent,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
-                                        else -> {
-                                            val cfg = remember(pin.avatarJson, pin.pubkey) {
-                                                AvatarConfig.fromJsonString(pin.avatarJson) ?: AvatarConfig.fromSeed(pin.pubkey ?: pin.id)
-                                            }
-                                            FunnyAvatarCanvas(config = cfg, headOnly = false, modifier = Modifier.size(42.dp))
-                                        }
-                                    }
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = pin.title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = tg.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (pin.tags.isNotEmpty()) {
-                                                "$dist • ${pin.tags.take(2).joinToString(" ") { "#$it" }}"
-                                            } else {
-                                                dist
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = tg.accent,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
                                 }
                             }
@@ -1173,12 +1186,17 @@ fun WorldMapScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${cluster.pins.size} Merged Pins in Area",
+                            text = stringResource(R.string.map_cluster_title_fmt, cluster.pins.size),
                             style = MaterialTheme.typography.titleLarge,
                             color = tg.textPrimary
                         )
                         Text(
-                            text = "${cluster.userCount} people • ${cluster.groupCount} groups • ${cluster.channelCount} channels",
+                            text = stringResource(
+                                R.string.map_cluster_breakdown_fmt,
+                                cluster.userCount,
+                                cluster.groupCount,
+                                cluster.channelCount
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = tg.textSecondary
                         )
@@ -1193,7 +1211,7 @@ fun WorldMapScreen(
                     ) {
                         Icon(Icons.Filled.ZoomIn, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Zoom In")
+                        Text(stringResource(R.string.map_zoom_in))
                     }
                 }
                 if (cluster.topTags.isNotEmpty()) {
@@ -1273,7 +1291,7 @@ fun WorldMapScreen(
     selectedPin?.let { pin ->
         val refLat = userLocation?.first ?: centerLat
         val refLon = userLocation?.second ?: centerLon
-        val dist = Geohash.formatDistance(Geohash.distanceKm(refLat, refLon, pin.lat, pin.lon))
+        val dist = localizedDistance(Geohash.distanceKm(refLat, refLon, pin.lat, pin.lon))
         ModalBottomSheet(
             onDismissRequest = { selectedPin = null },
             containerColor = tg.cardBg
@@ -1314,7 +1332,11 @@ fun WorldMapScreen(
                 Text(pin.subtitle, style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "$dist • Geohash ${pin.geohash}",
+                    text = stringResource(
+                        R.string.map_geohash_fmt,
+                        dist,
+                        LocaleHelper.ltrIsolate(pin.geohash)
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                     color = tg.accent
                 )
@@ -1361,7 +1383,10 @@ fun WorldMapScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (pin.likeCount > 0) "Like (${pin.likeCount})" else "Like")
+                        Text(
+                            if (pin.likeCount > 0) stringResource(R.string.map_like_count_fmt, pin.likeCount)
+                            else stringResource(R.string.action_like)
+                        )
                     }
                     Spacer(Modifier.height(10.dp))
                 } else {
@@ -1390,11 +1415,13 @@ fun WorldMapScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            when {
-                                pin.isChannel -> "Join Channel"
-                                pin.isGroup -> "Join Group"
-                                else -> "Message"
-                            }
+                            stringResource(
+                                when {
+                                    pin.isChannel -> R.string.map_join_channel
+                                    pin.isGroup -> R.string.map_join_group
+                                    else -> R.string.map_message
+                                }
+                            )
                         )
                     }
                     OutlinedButton(
@@ -1406,9 +1433,9 @@ fun WorldMapScreen(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.height(48.dp)
                     ) {
-                        Icon(Icons.Filled.Flag, contentDescription = "Report", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Flag, contentDescription = stringResource(R.string.action_report), modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Report")
+                        Text(stringResource(R.string.action_report))
                     }
                 }
                 if (isOwnPin) {
@@ -1428,7 +1455,7 @@ fun WorldMapScreen(
                             ) {
                                 Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Update Pin")
+                                Text(stringResource(R.string.map_update_pin))
                             }
                             OutlinedButton(
                                 onClick = {
@@ -1441,7 +1468,7 @@ fun WorldMapScreen(
                             ) {
                                 Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Remove Pin")
+                                Text(stringResource(R.string.map_remove_pin))
                             }
                         } else if (pin.groupId != null) {
                             val relay = pin.groupRelay ?: NostrRepository.DEFAULT_GROUP_RELAY
@@ -1457,7 +1484,7 @@ fun WorldMapScreen(
                             ) {
                                 Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (pin.isChannel) "Delete Channel" else "Delete Group")
+                                Text(stringResource(if (pin.isChannel) R.string.delete_channel else R.string.delete_group))
                             }
                         }
                     }
@@ -1487,25 +1514,25 @@ fun WorldMapScreen(
         val gh = Geohash.encode(lat, lon, 5)
         AlertDialog(
             onDismissRequest = { showBroadcastDialog = false },
-            title = { Text("Share Pin on World Map") },
+            title = { Text(stringResource(R.string.map_share_pin_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Publishes your geohash ($gh) and full-body avatar to Nostr relays so nearby users can see you.",
+                        stringResource(R.string.map_share_pin_body_fmt, LocaleHelper.ltrIsolate(gh)),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     OutlinedTextField(
                         value = note,
                         onValueChange = { note = it },
-                        label = { Text("Status / greeting (optional)") },
+                        label = { Text(stringResource(R.string.map_share_pin_status_label)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = tagsInput,
                         onValueChange = { tagsInput = it },
-                        label = { Text("Your tags (optional)") },
-                        placeholder = { Text("#nostr, #coffee, #dev") },
+                        label = { Text(stringResource(R.string.map_share_pin_tags_label)) },
+                        placeholder = { Text(LocaleHelper.ltrIsolate("#nostr, #coffee, #dev")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1516,11 +1543,11 @@ fun WorldMapScreen(
                     onBroadcastLocation(lat, lon, note, tagsInput)
                     showBroadcastDialog = false
                 }) {
-                    Text("Broadcast")
+                    Text(stringResource(R.string.map_broadcast))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showBroadcastDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showBroadcastDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -1533,25 +1560,30 @@ fun WorldMapScreen(
         val gh = Geohash.encode(lat, lon, 5)
         AlertDialog(
             onDismissRequest = { showCreateGroupDialog = false },
-            title = { Text("Create Location-Based Group") },
+            title = { Text(stringResource(R.string.map_create_group_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Pins a public NIP-29 group at geohash $gh (${"%.2f".format(lat)}, ${"%.2f".format(lon)}).",
+                        stringResource(
+                            R.string.map_create_group_body_fmt,
+                            LocaleHelper.ltrIsolate(gh),
+                            LocaleHelper.ltrIsolate("%.2f".format(lat)),
+                            LocaleHelper.ltrIsolate("%.2f".format(lon))
+                        ),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
-                        label = { Text("Local group name") },
+                        label = { Text(stringResource(R.string.map_create_group_name_label)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = tagsInput,
                         onValueChange = { tagsInput = it },
-                        label = { Text("Group tags (optional)") },
-                        placeholder = { Text("#meetup, #local, #gaming") },
+                        label = { Text(stringResource(R.string.map_create_group_tags_label)) },
+                        placeholder = { Text(LocaleHelper.ltrIsolate("#meetup, #local, #gaming")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1565,11 +1597,11 @@ fun WorldMapScreen(
                         showCreateGroupDialog = false
                     }
                 ) {
-                    Text("Create")
+                    Text(stringResource(R.string.map_create_btn))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateGroupDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showCreateGroupDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }

@@ -496,7 +496,7 @@ fun RelayStatusBadge(statuses: List<RelayStatus>, onClick: () -> Unit) {
                     .background(dotColor)
             )
             Text(
-                text = "$connected/$total",
+                text = com.example.ui.theme.LocaleHelper.ltrIsolate("$connected/$total"),
                 style = MaterialTheme.typography.labelMedium,
                 color = tg.textPrimary
             )
@@ -517,21 +517,21 @@ fun ResolveTargetDialog(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("New Encrypted Chat")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.resolve_title))
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Enter a unique @username, Nostr npub, NIP-05 (user@domain), or NIP-29 group address (host'groupId).",
+                    androidx.compose.ui.res.stringResource(com.example.R.string.resolve_desc),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("Username, npub, or Group") },
-                    placeholder = { Text("@username, npub1…, or host'id") },
+                    label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.resolve_input_label)) },
+                    placeholder = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.resolve_input_placeholder)) },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -555,13 +555,13 @@ fun ResolveTargetDialog(
                 if (busy) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 } else {
-                    Text("Open")
+                    Text(androidx.compose.ui.res.stringResource(com.example.R.string.common_open))
                 }
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.common_cancel))
             }
         }
     )
@@ -596,11 +596,20 @@ fun CreateGroupDialog(
             onClearUsernameCheck()
             onDismiss()
         },
-        title = { Text(if (isChannel) "New Broadcast Channel" else "New Group") },
+        title = {
+            Text(
+                androidx.compose.ui.res.stringResource(
+                    if (isChannel) com.example.R.string.new_channel else com.example.R.string.new_group
+                )
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "NIP-29 Relay: ${groupRelay.removePrefix("wss://")}",
+                    androidx.compose.ui.res.stringResource(
+                        com.example.R.string.create_group_relay_fmt,
+                        com.example.ui.theme.LocaleHelper.ltrIsolate(groupRelay.removePrefix("wss://"))
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -609,7 +618,7 @@ fun CreateGroupDialog(
                         selected = !isPrivate,
                         onClick = { isPrivate = false },
                         leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Public") },
+                        label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.create_group_public)) },
                         modifier = Modifier.testTag("create_group_public_chip")
                     )
                     FilterChip(
@@ -620,14 +629,20 @@ fun CreateGroupDialog(
                             onClearUsernameCheck()
                         },
                         leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Private") },
+                        label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.create_group_private)) },
                         modifier = Modifier.testTag("create_group_private_chip")
                     )
                 }
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text(if (isChannel) "Channel name" else "Group name") },
+                    label = {
+                        Text(
+                            androidx.compose.ui.res.stringResource(
+                                if (isChannel) com.example.R.string.create_channel_name else com.example.R.string.create_group_name
+                            )
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -645,20 +660,20 @@ fun CreateGroupDialog(
                         trailingIcon = {
                             when (usernameAvailability) {
                                 is UsernameAvailability.Checking -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                is UsernameAvailability.Available -> if (cleanHandle.isNotEmpty()) Icon(Icons.Filled.CheckCircle, contentDescription = "Available", tint = TgOnlineGreen)
+                                is UsernameAvailability.Available -> if (cleanHandle.isNotEmpty()) Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = TgOnlineGreen)
                                 else -> {}
                             }
                         },
-                        label = { Text("Public @username (optional)") },
-                        placeholder = { Text("e.g. tech_talk") },
+                        label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.create_group_username_label)) },
+                        placeholder = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.create_group_username_placeholder)) },
                         supportingText = {
                             when {
-                                cleanHandle.isEmpty() -> Text("Makes it searchable as @handle in Public Directory")
-                                !NostrRepository.isValidUsername(cleanHandle) -> Text("4–24 lowercase letters, numbers, or _", color = TgRoseError)
-                                usernameAvailability is UsernameAvailability.Available -> Text("@$cleanHandle is available", color = TgOnlineGreen)
-                                usernameAvailability is UsernameAvailability.Taken -> Text("@${usernameAvailability.handle} is already taken", color = TgRoseError)
+                                cleanHandle.isEmpty() -> Text(androidx.compose.ui.res.stringResource(com.example.R.string.create_group_username_hint))
+                                !NostrRepository.isValidUsername(cleanHandle) -> Text(androidx.compose.ui.res.stringResource(com.example.R.string.create_group_username_rules), color = TgRoseError)
+                                usernameAvailability is UsernameAvailability.Available -> Text(androidx.compose.ui.res.stringResource(com.example.R.string.create_group_username_available_fmt, com.example.ui.theme.LocaleHelper.ltrIsolate(cleanHandle)), color = TgOnlineGreen)
+                                usernameAvailability is UsernameAvailability.Taken -> Text(androidx.compose.ui.res.stringResource(com.example.R.string.create_group_username_taken_fmt, com.example.ui.theme.LocaleHelper.ltrIsolate(usernameAvailability.handle)), color = TgRoseError)
                                 usernameAvailability is UsernameAvailability.Invalid -> Text(usernameAvailability.message, color = TgRoseError)
-                                usernameAvailability is UsernameAvailability.Checking -> Text("Checking availability…")
+                                usernameAvailability is UsernameAvailability.Checking -> Text(androidx.compose.ui.res.stringResource(com.example.R.string.create_group_username_checking))
                                 else -> {}
                             }
                         },
@@ -670,7 +685,7 @@ fun CreateGroupDialog(
                     OutlinedTextField(
                         value = tagsInput,
                         onValueChange = { tagsInput = it },
-                        label = { Text("Discovery tags (optional)") },
+                        label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.create_group_tags_label)) },
                         placeholder = { Text("#nostr, #tech, #music") },
                         singleLine = true,
                         modifier = Modifier
@@ -690,7 +705,7 @@ fun CreateGroupDialog(
                         ) {
                             Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "Private rooms cannot have a public @username and are hidden from global search.",
+                                text = androidx.compose.ui.res.stringResource(com.example.R.string.create_group_private_note),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -698,7 +713,12 @@ fun CreateGroupDialog(
                     }
                 }
                 if (contacts.isNotEmpty()) {
-                    Text(if (isChannel) "Invite subscribers" else "Add members", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        androidx.compose.ui.res.stringResource(
+                            if (isChannel) com.example.R.string.create_channel_invite else com.example.R.string.create_group_add_members
+                        ),
+                        style = MaterialTheme.typography.titleMedium
+                    )
                     LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
                         items(contacts, key = { it.pubkey }) { profile ->
                             val checked = profile.pubkey in selected
@@ -740,7 +760,7 @@ fun CreateGroupDialog(
                 enabled = title.isNotBlank() && !usernameBlocked,
                 modifier = Modifier.testTag("create_group_confirm_button")
             ) {
-                Text("Create")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.common_create))
             }
         },
         dismissButton = {
@@ -748,7 +768,7 @@ fun CreateGroupDialog(
                 onClearUsernameCheck()
                 onDismiss()
             }) {
-                Text("Cancel")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.common_cancel))
             }
         }
     )

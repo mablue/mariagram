@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AlternateEmail
@@ -31,7 +33,6 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
@@ -88,6 +89,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -130,9 +132,13 @@ import com.example.ui.components.ReportRequest
 import com.example.ui.components.SnugPillButton
 import com.example.ui.components.TagPillRow
 import com.example.ui.components.TelegramSettingsIcon
+import com.example.ui.components.localizedSafeModeLabel
+import com.example.ui.components.localizedSafeModeSubtitle
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalTelegramColors
 import com.example.ui.theme.LocaleHelper
+import com.example.ui.theme.MariagramLightPink
+import com.example.ui.theme.MariagramRoyalBlue
 import com.example.ui.theme.TgAmberConnecting
 import com.example.ui.theme.TgBlue
 import com.example.ui.theme.TgBlueDeep
@@ -186,7 +192,7 @@ fun ContactsTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 NostrAvatar(
-                    title = "Saved Messages",
+                    title = stringResource(R.string.saved_messages),
                     imageUrl = null,
                     isGroup = false,
                     seed = selfPubkey,
@@ -201,7 +207,7 @@ fun ContactsTab(
                         color = tg.textPrimary
                     )
                     Text(
-                        text = "Personal encrypted notes & media",
+                        text = stringResource(R.string.contacts_saved_subtitle),
                         style = MaterialTheme.typography.bodyMedium,
                         color = tg.textSecondary
                     )
@@ -233,7 +239,7 @@ fun ContactsTab(
                 }
                 Spacer(Modifier.width(14.dp))
                 Text(
-                    text = "Invite or Find via @username, npub, or NIP-05",
+                    text = stringResource(R.string.contacts_invite_find),
                     style = MaterialTheme.typography.titleMedium,
                     color = tg.accent
                 )
@@ -248,7 +254,7 @@ fun ContactsTab(
 
         item {
             Text(
-                text = "FOLLOW LIST (${visibleContacts.size})",
+                text = stringResource(R.string.contacts_follow_list_fmt, visibleContacts.size),
                 style = MaterialTheme.typography.labelMedium,
                 color = tg.accent,
                 fontWeight = FontWeight.SemiBold,
@@ -259,7 +265,7 @@ fun ContactsTab(
         if (visibleContacts.isEmpty()) {
             item {
                 Text(
-                    text = "No contacts yet. Tap above to resolve a @username, npub, or NIP-05 identifier.",
+                    text = stringResource(R.string.contacts_empty),
                     style = MaterialTheme.typography.bodyMedium,
                     color = tg.textSecondary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -299,7 +305,7 @@ fun ContactsTab(
                         .background(tg.groupedBg)
                 )
                 Text(
-                    text = "DISCOVERED PEERS",
+                    text = stringResource(R.string.contacts_discovered),
                     style = MaterialTheme.typography.labelMedium,
                     color = tg.textSecondary,
                     fontWeight = FontWeight.SemiBold,
@@ -430,7 +436,7 @@ private fun TelegramContactRow(
                     onDismissRequest = { menuExpanded = false }
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Hide from search") },
+                        text = { Text(stringResource(R.string.contacts_hide_search)) },
                         leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
@@ -438,7 +444,7 @@ private fun TelegramContactRow(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Report user", color = TgRoseError) },
+                        text = { Text(stringResource(R.string.contacts_report_user), color = TgRoseError) },
                         leadingIcon = { Icon(Icons.Filled.Flag, contentDescription = null, tint = TgRoseError) },
                         onClick = {
                             menuExpanded = false
@@ -531,7 +537,7 @@ fun RelaysTab(
     ) {
         item {
             Text(
-                text = "AUTO-DISCOVERY & FAILOVER",
+                text = stringResource(R.string.relays_section_failover),
                 style = MaterialTheme.typography.labelMedium,
                 color = tg.accent,
                 fontWeight = FontWeight.SemiBold,
@@ -549,13 +555,18 @@ fun RelaysTab(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Self-Healing Relay Pool",
+                                text = stringResource(R.string.relays_pool_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = tg.textPrimary
                             )
                             Text(
-                                text = "${relayFailoverStatus.connectedCount}/${relayFailoverStatus.activeCount} connected • ${relayFailoverStatus.candidatePoolSize} backups cached",
+                                text = stringResource(
+                                    R.string.relays_pool_sub_fmt,
+                                    relayFailoverStatus.connectedCount,
+                                    relayFailoverStatus.activeCount,
+                                    relayFailoverStatus.candidatePoolSize
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tg.textSecondary
                             )
@@ -592,11 +603,11 @@ fun RelaysTab(
                                 color = Color.White
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Discovering & Probing…")
+                            Text(stringResource(R.string.relays_discovering))
                         } else {
                             Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Find & Heal Relays Now")
+                            Text(stringResource(R.string.relays_heal_now))
                         }
                     }
                 }
@@ -684,8 +695,8 @@ fun RelaysTab(
                     OutlinedTextField(
                         value = turnUrlsDraft,
                         onValueChange = { turnUrlsDraft = it },
-                        label = { Text("TURN URL(s)") },
-                        placeholder = { Text("turns:turn.example.com:443?transport=tcp") },
+                        label = { Text(stringResource(R.string.relays_turn_url_label)) },
+                        placeholder = { Text(LocaleHelper.ltrIsolate("turns:turn.example.com:443?transport=tcp")) },
                         singleLine = false,
                         maxLines = 3,
                         shape = RoundedCornerShape(12.dp),
@@ -700,7 +711,7 @@ fun RelaysTab(
                         OutlinedTextField(
                             value = turnUserDraft,
                             onValueChange = { turnUserDraft = it },
-                            label = { Text("Username") },
+                            label = { Text(stringResource(R.string.relays_turn_user_label)) },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -710,7 +721,7 @@ fun RelaysTab(
                         OutlinedTextField(
                             value = turnCredDraft,
                             onValueChange = { turnCredDraft = it },
-                            label = { Text("Credential") },
+                            label = { Text(stringResource(R.string.relays_turn_cred_label)) },
                             singleLine = true,
                             visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                             shape = RoundedCornerShape(12.dp),
@@ -743,11 +754,11 @@ fun RelaysTab(
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Testing…")
+                                Text(stringResource(R.string.relays_turn_testing))
                             } else {
                                 Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Test TURN")
+                                Text(stringResource(R.string.relays_turn_test_btn))
                             }
                         }
                         Button(
@@ -762,7 +773,7 @@ fun RelaysTab(
                                 .height(48.dp)
                                 .testTag("turn_save_button")
                         ) {
-                            Text("Save TURN")
+                            Text(stringResource(R.string.relays_turn_save_btn))
                         }
                     }
                 }
@@ -871,7 +882,7 @@ fun RelaysTab(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         TelegramSettingsIcon(Icons.Filled.CloudUpload, Color(0xFF28B463))
-                        Text("Blossom Media Server", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                        Text(stringResource(R.string.relays_blossom_title), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
@@ -882,13 +893,13 @@ fun RelaysTab(
                             modifier = Modifier.weight(1f)
                         )
                         Button(onClick = { onUpdateBlossomServer(blossomInput) }, shape = RoundedCornerShape(12.dp)) {
-                            Text("Save")
+                            Text(stringResource(R.string.action_save))
                         }
                     }
                     HorizontalDivider(color = tg.divider)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         TelegramSettingsIcon(Icons.Filled.Groups, TgBlue)
-                        Text("Default NIP-29 Group Relay", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                        Text(stringResource(R.string.relays_group_relay_title), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
@@ -899,7 +910,7 @@ fun RelaysTab(
                             modifier = Modifier.weight(1f)
                         )
                         Button(onClick = { onUpdateGroupRelay(groupRelayInput) }, shape = RoundedCornerShape(12.dp)) {
-                            Text("Save")
+                            Text(stringResource(R.string.action_save))
                         }
                     }
                 }
@@ -927,7 +938,7 @@ fun RelaysTab(
                     ) {
                         TelegramSettingsIcon(Icons.Filled.Router, Color(0xFF00897B))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Local Micro-Relay", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                            Text(stringResource(R.string.relays_local_micro_title), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
                             Text(
                                 text = "Store & carry encrypted NIP-59 capsules on LAN & hotspot without inspecting payloads",
                                 style = MaterialTheme.typography.bodySmall,
@@ -956,7 +967,7 @@ fun RelaysTab(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = if (meshServerStats.running && primaryLocalUrl != null) {
-                                            primaryLocalUrl
+                                            LocaleHelper.ltrIsolate(primaryLocalUrl)
                                         } else {
                                             "Micro-Relay port ${meshServerStats.port.takeIf { it > 0 } ?: 18080}"
                                         },
@@ -993,7 +1004,7 @@ fun RelaysTab(
                             ) {
                                 Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Sync Now")
+                                Text(stringResource(R.string.relays_sync_now))
                             }
                         }
                     }
@@ -1007,7 +1018,7 @@ fun RelaysTab(
                     ) {
                         TelegramSettingsIcon(Icons.Filled.Hub, Color(0xFF5C6BC0))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Upstream Cover Bridge", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                            Text(stringResource(R.string.relays_cover_bridge_title), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
                             Text(
                                 text = "When connected to upstream relays, blindly forward peer capsules to keep connectivity alive",
                                 style = MaterialTheme.typography.bodySmall,
@@ -1029,7 +1040,7 @@ fun RelaysTab(
                     ) {
                         TelegramSettingsIcon(Icons.Filled.Bluetooth, Color(0xFF1E88E5))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Bluetooth Peer Sync", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                            Text(stringResource(R.string.relays_ble_sync_title), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
                             Text(
                                 text = "Proximity BLE capsule exchange ($bleMeshStatus • $bleSyncCount synced)",
                                 style = MaterialTheme.typography.bodySmall,
@@ -1169,7 +1180,7 @@ fun RelaysTab(
                     ) {
                         TelegramSettingsIcon(Icons.Filled.Dns, Color(0xFF8E24AA))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("DNS-over-HTTPS Fallback", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                            Text(stringResource(R.string.relays_doh_title), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
                             Text(
                                 text = "Detect invalid local DNS sinkholes and resolve public relays via DoH",
                                 style = MaterialTheme.typography.bodySmall,
@@ -1188,7 +1199,7 @@ fun RelaysTab(
                     ) {
                         TelegramSettingsIcon(Icons.Filled.Shield, Color(0xFF00897B))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Uniform Envelope Padding", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                            Text(stringResource(R.string.relays_padding_title), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
                             Text(
                                 text = "Pad blind gift-wrapped packets to fixed bucket sizes with anti-flood PoW",
                                 style = MaterialTheme.typography.bodySmall,
@@ -1207,7 +1218,7 @@ fun RelaysTab(
                     ) {
                         TelegramSettingsIcon(Icons.Filled.VpnLock, Color(0xFFF59E0B))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("SOCKS5 / HTTP Proxy Tunnel", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
+                            Text(stringResource(R.string.relays_proxy_title), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
                             Text(
                                 text = "Route public relays through Orbot or a local tunnel while keeping LAN peers direct",
                                 style = MaterialTheme.typography.bodySmall,
@@ -1231,7 +1242,7 @@ fun RelaysTab(
                             OutlinedTextField(
                                 value = proxyHostDraft,
                                 onValueChange = { proxyHostDraft = it },
-                                label = { Text("Proxy Host") },
+                                label = { Text(stringResource(R.string.relays_proxy_host_label)) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1.6f)
@@ -1239,7 +1250,7 @@ fun RelaysTab(
                             OutlinedTextField(
                                 value = proxyPortDraft,
                                 onValueChange = { proxyPortDraft = it.filter { ch -> ch.isDigit() }.take(5) },
-                                label = { Text("Port") },
+                                label = { Text(stringResource(R.string.relays_proxy_port_label)) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 shape = RoundedCornerShape(12.dp),
@@ -1267,7 +1278,7 @@ fun RelaysTab(
                             .fillMaxWidth()
                             .testTag("transport_save_button")
                     ) {
-                        Text("Apply Transport Settings")
+                        Text(stringResource(R.string.relays_apply_transport))
                     }
                 }
             }
@@ -1322,6 +1333,9 @@ fun SettingsTab(
     onUpdateAvatar: (AvatarConfig) -> Unit,
     onCreateBot: (String, String, String, String, String, List<Pair<String, String>>) -> Unit,
     onEditBot: (String, String, String, String, String, String, List<Pair<String, String>>) -> Unit = { _, _, _, _, _, _, _ -> },
+    onCreateBotFlow: ((String, String, String, String, String, String) -> Unit)? = null,
+    onEditBotFlow: ((String, String, String, String, String, String, String) -> Unit)? = null,
+    onDuplicateBot: ((BotAppEntity) -> Unit)? = null,
     onLikeBot: (String) -> Unit = {},
     onDeleteBot: (String) -> Unit,
     onUpdateBotHighScore: (String, Int) -> Unit,
@@ -1403,7 +1417,7 @@ fun SettingsTab(
                             )
                         }
                         Icon(
-                            imageVector = Icons.Filled.ChevronRight,
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = null,
                             tint = TgRoseError
                         )
@@ -1419,37 +1433,72 @@ fun SettingsTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    Box(
+                    Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(140.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        tg.accent.copy(alpha = 0.16f),
-                                        Color.Transparent
-                                    )
-                                )
-                            )
-                    )
+                            .height(220.dp)
+                    ) {
+                        val w = size.width
+                        val h = size.height
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(tg.auroraOrbPrimary, Color.Transparent),
+                                center = Offset(w * 0.2f, h * 0.24f),
+                                radius = w * 0.56f
+                            ),
+                            center = Offset(w * 0.2f, h * 0.24f),
+                            radius = w * 0.56f
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(tg.auroraOrbSecondary, Color.Transparent),
+                                center = Offset(w * 0.84f, h * 0.22f),
+                                radius = w * 0.52f
+                            ),
+                            center = Offset(w * 0.84f, h * 0.22f),
+                            radius = w * 0.52f
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(tg.auroraOrbTertiary, Color.Transparent),
+                                center = Offset(w * 0.52f, h * 0.62f),
+                                radius = w * 0.44f
+                            ),
+                            center = Offset(w * 0.52f, h * 0.62f),
+                            radius = w * 0.44f
+                        )
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 20.dp),
+                            .padding(horizontal = 20.dp, vertical = 22.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Surface(
                             onClick = { showAvatarStudio = true },
-                            shape = RoundedCornerShape(28.dp),
-                            border = BorderStroke(2.dp, Color.White.copy(alpha = 0.28f)),
-                            shadowElevation = 6.dp,
+                            shape = RoundedCornerShape(30.dp),
+                            border = BorderStroke(
+                                2.5.dp,
+                                Brush.linearGradient(
+                                    listOf(MariagramLightPink, TgBlue, MariagramRoyalBlue)
+                                )
+                            ),
+                            shadowElevation = 12.dp,
                             color = Color.Transparent,
-                            modifier = Modifier.size(width = 128.dp, height = 148.dp)
+                            modifier = Modifier.size(width = 132.dp, height = 152.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Brush.verticalGradient(listOf(TgBlueDeep, TgBlue))),
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                TgBlueDeep,
+                                                TgBlue,
+                                                MariagramRoyalBlue.copy(alpha = 0.88f)
+                                            )
+                                        )
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 FunnyAvatarCanvas(
@@ -1466,7 +1515,7 @@ fun SettingsTab(
                         ) {
                             Icon(Icons.Filled.Style, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Customize Full-Body Avatar")
+                            Text(stringResource(R.string.settings_customize_avatar))
                         }
                         Spacer(Modifier.height(12.dp))
                         Text(
@@ -1491,14 +1540,14 @@ fun SettingsTab(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = "@$handle",
+                                        text = LocaleHelper.ltrIsolate("@$handle"),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = tg.accent,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Icon(
                                         imageVector = Icons.Filled.ContentCopy,
-                                        contentDescription = "Copy @username",
+                                        contentDescription = stringResource(R.string.copy_npub),
                                         tint = tg.accent,
                                         modifier = Modifier.size(14.dp)
                                     )
@@ -1515,13 +1564,13 @@ fun SettingsTab(
                             ) {
                                 Icon(Icons.Filled.AlternateEmail, contentDescription = null, modifier = Modifier.size(16.dp), tint = tg.accent)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Claim unique @username", color = tg.accent)
+                                Text(stringResource(R.string.settings_claim_username), color = tg.accent)
                             }
                         }
 
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = selfProfile?.about?.takeIf { it.isNotBlank() } ?: "Nostr End-to-End Encrypted Identity",
+                            text = selfProfile?.about?.takeIf { it.isNotBlank() } ?: stringResource(R.string.settings_default_bio),
                             style = MaterialTheme.typography.bodyMedium,
                             color = tg.textSecondary,
                             maxLines = 2,
@@ -1546,7 +1595,7 @@ fun SettingsTab(
                                     .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 4.dp)
                             ) {
                                 Text(
-                                    text = "PUBLIC ID (npub • always works)",
+                                    text = stringResource(R.string.settings_public_id_label),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = tg.textSecondary,
                                     fontWeight = FontWeight.SemiBold
@@ -1556,7 +1605,7 @@ fun SettingsTab(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = npub,
+                                        text = LocaleHelper.ltrIsolate(npub),
                                         style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
                                         color = tg.textSecondary,
                                         maxLines = 1,
@@ -1576,14 +1625,14 @@ fun SettingsTab(
                                             c = c.baseContext
                                         }
                                         val activity = c as? android.app.Activity
-                                        val chooser = Intent.createChooser(intent, "Share Nostr npub").apply {
+                                        val chooser = Intent.createChooser(intent, context.getString(R.string.settings_share_npub_cd)).apply {
                                             if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         }
                                         runCatching {
                                             (activity ?: context).startActivity(chooser)
                                         }
                                     }) {
-                                        Icon(Icons.Filled.Share, contentDescription = "Share npub", tint = tg.accent)
+                                        Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.settings_share_npub_cd), tint = tg.accent)
                                     }
                                 }
                             }
@@ -1607,11 +1656,14 @@ fun SettingsTab(
                     TelegramSettingsRow(
                         icon = Icons.Filled.Edit,
                         iconBg = TgBlue,
-                        title = "Edit Profile & @username",
+                        title = stringResource(R.string.settings_edit_profile_title),
                         subtitle = if (selfProfile?.username.isNullOrBlank()) {
-                            "Set display name, @username & bio"
+                            stringResource(R.string.settings_edit_profile_sub_empty)
                         } else {
-                            "@${selfProfile.username} • Display name & bio"
+                            stringResource(
+                                R.string.settings_edit_profile_sub_fmt,
+                                LocaleHelper.ltrIsolate("@${selfProfile.username}")
+                            )
                         },
                         onClick = {
                             onClearUsernameCheck()
@@ -1623,7 +1675,7 @@ fun SettingsTab(
                         icon = Icons.Filled.Bookmark,
                         iconBg = Color(0xFFF59E0B),
                         title = stringResource(R.string.saved_messages),
-                        subtitle = "Personal encrypted cloud notes",
+                        subtitle = stringResource(R.string.settings_saved_messages_sub),
                         onClick = onOpenSavedMessages
                     )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
@@ -1631,11 +1683,9 @@ fun SettingsTab(
                         icon = Icons.Filled.Key,
                         iconBg = if (nsecBackedUp) Color(0xFF00897B) else TgRoseError,
                         title = stringResource(R.string.export_nsec),
-                        subtitle = if (nsecBackedUp) {
-                            "Backed up ✓ • Copy, Save File, or Share"
-                        } else {
-                            "NOT BACKED UP • Tap to save your nsec now"
-                        },
+                        subtitle = stringResource(
+                            if (nsecBackedUp) R.string.settings_nsec_backed_up_sub else R.string.settings_nsec_not_backed_up_sub
+                        ),
                         modifier = Modifier.testTag("settings_backup_nsec_row"),
                         onClick = { revealedNsec = onExportNsec() }
                     )
@@ -1668,12 +1718,14 @@ fun SettingsTab(
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Night Flamingo Theme",
+                                text = stringResource(R.string.settings_theme_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = tg.textPrimary
                             )
                             Text(
-                                text = if (darkTheme) "Mariagram Night Flamingo active" else "Mariagram Day Blush active",
+                                text = stringResource(
+                                    if (darkTheme) R.string.settings_theme_dark_sub else R.string.settings_theme_light_sub
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = tg.textSecondary
                             )
@@ -1699,16 +1751,14 @@ fun SettingsTab(
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "DM Anti-Spam & Stranger Shield",
+                                text = stringResource(R.string.settings_spam_shield_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = tg.textPrimary
                             )
                             Text(
-                                text = if (dmSpamShield) {
-                                    "ON • Blocks scam bots, isolates unknown DMs & hides stranger photos"
-                                } else {
-                                    "OFF • Unsolicited DMs appear directly in Chats"
-                                },
+                                text = stringResource(
+                                    if (dmSpamShield) R.string.settings_spam_shield_on else R.string.settings_spam_shield_off
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = tg.textSecondary
                             )
@@ -1735,16 +1785,14 @@ fun SettingsTab(
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Mariagram-Only & Child-Safe Mode",
+                                text = stringResource(R.string.settings_mariagram_only_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = tg.textPrimary
                             )
                             Text(
-                                text = if (strictMariagramOnly) {
-                                    "ON • Shows only verified Mariagram traffic; blocks external Nostr spam, explicit content & stranger photos"
-                                } else {
-                                    "OFF • Allows unverified external Nostr messages into Requests"
-                                },
+                                text = stringResource(
+                                    if (strictMariagramOnly) R.string.settings_mariagram_only_on else R.string.settings_mariagram_only_off
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = tg.textSecondary
                             )
@@ -1771,16 +1819,14 @@ fun SettingsTab(
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Hide Reported Contents",
+                                text = stringResource(R.string.settings_hide_reported_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = tg.textPrimary
                             )
                             Text(
-                                text = if (hideReportedContent) {
-                                    "ON by default • Reported users, groups & messages are hidden"
-                                } else {
-                                    "OFF • Reported contents stay visible with a flag"
-                                },
+                                text = stringResource(
+                                    if (hideReportedContent) R.string.settings_hide_reported_on else R.string.settings_hide_reported_off
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = tg.textSecondary
                             )
@@ -1810,26 +1856,34 @@ fun SettingsTab(
                         icon = Icons.Filled.Security,
                         iconBg = TgOnlineGreen,
                         title = stringResource(R.string.collective_safety_title),
-                        subtitle = "${quarantinedMessages.size} quarantined • ${collectiveSnapshot.rankedTargets.size} peer reports • ${collectiveSnapshot.rankedReporters.size} reporters",
+                        subtitle = stringResource(
+                            R.string.settings_collective_sub_fmt,
+                            quarantinedMessages.size,
+                            collectiveSnapshot.rankedTargets.size,
+                            collectiveSnapshot.rankedReporters.size
+                        ),
                         onClick = { showCollectiveSafety = true }
                     )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
                         icon = Icons.Filled.Shield,
                         iconBg = com.example.ui.theme.TgBlue,
-                        title = "Media Safety Shield (Offline)",
-                        subtitle = "${safeVisualMode.label} • Protects avatars & photos locally",
+                        title = stringResource(R.string.settings_media_safety_title),
+                        subtitle = stringResource(
+                            R.string.settings_media_safety_sub_fmt,
+                            localizedSafeModeLabel(safeVisualMode)
+                        ),
                         onClick = { showMediaSafetyDialog = true }
                     )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
                         icon = Icons.Filled.VisibilityOff,
                         iconBg = Color(0xFF546E7A),
-                        title = "Hidden & Reported Items",
+                        title = stringResource(R.string.settings_hidden_reported_title),
                         subtitle = if (moderationFlags.isEmpty()) {
-                            "No hidden search results or reports yet"
+                            stringResource(R.string.settings_hidden_reported_empty)
                         } else {
-                            "${moderationFlags.size} flagged • tap to inspect or restore"
+                            stringResource(R.string.settings_hidden_reported_count_fmt, moderationFlags.size)
                         },
                         onClick = { showModerationManager = true }
                     )
@@ -1837,40 +1891,45 @@ fun SettingsTab(
                     TelegramSettingsRow(
                         icon = Icons.Filled.SmartToy,
                         iconBg = Color(0xFF8E44AD),
-                        title = "Bots, Games & Mini-Apps Studio",
-                        subtitle = "Create Nostr bots, slash commands & play games (${bots.size})",
+                        title = stringResource(R.string.settings_bot_studio_title),
+                        subtitle = stringResource(R.string.settings_bot_studio_sub_fmt, bots.size),
                         onClick = { showBotStudio = true }
                     )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
                         icon = Icons.Filled.Folder,
                         iconBg = Color(0xFFF39C12),
-                        title = "Chat Folders (Tabs)",
-                        subtitle = "${chatFolders.count { it.isVisible }} visible • rename, reorder, hide & group chats",
+                        title = stringResource(R.string.settings_folders_title),
+                        subtitle = stringResource(
+                            R.string.settings_folders_sub_fmt,
+                            chatFolders.count { it.isVisible }
+                        ),
                         onClick = { showChatFoldersEditor = true }
                     )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
                         icon = Icons.Filled.Hub,
                         iconBg = Color(0xFF28B463),
-                        title = "Relays & Blossom Media",
-                        subtitle = "Manage WebSocket relays & file storage",
+                        title = stringResource(R.string.settings_relays_title),
+                        subtitle = stringResource(R.string.settings_relays_sub),
                         onClick = onOpenRelaysTab
                     )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
                         icon = Icons.Filled.PhonelinkLock,
                         iconBg = Color(0xFF0288D1),
-                        title = "Passcode Lock",
-                        subtitle = if (hasPasscode) "4-digit PIN enabled" else "Off — tap to protect Mariagram",
+                        title = stringResource(R.string.settings_passcode_title),
+                        subtitle = stringResource(
+                            if (hasPasscode) R.string.settings_passcode_on_sub else R.string.settings_passcode_off_sub
+                        ),
                         onClick = { showPasscodeDialog = true }
                     )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
                         icon = Icons.Filled.Lock,
                         iconBg = Color(0xFF00897B),
-                        title = "Privacy & Encryption",
-                        subtitle = "Android Keystore • NIP-44 • NIP-59",
+                        title = stringResource(R.string.settings_privacy_title),
+                        subtitle = stringResource(R.string.settings_privacy_sub),
                         onClick = { showPrivacyDialog = true }
                     )
                 }
@@ -1878,7 +1937,7 @@ fun SettingsTab(
             Spacer(Modifier.height(14.dp))
         }
 
-        // One-Click Right to Be Forgotten (حق فراموشی با یک کلیک) & Log Out
+        // One-Click Right to Be Forgotten & Log Out
         item {
             Surface(
                 color = tg.cardBg,
@@ -1902,13 +1961,13 @@ fun SettingsTab(
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "One-Click Right to Be Forgotten",
+                                text = stringResource(R.string.settings_vanish_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = TgRoseError
                             )
                             Text(
-                                text = "حق فراموشی با یک کلیک • NIP-62 Vanish + NIP-09 Wipe",
+                                text = stringResource(R.string.settings_vanish_sub),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tg.textSecondary
                             )
@@ -1955,13 +2014,13 @@ fun SettingsTab(
                 onClearUsernameCheck()
                 showEditProfile = false
             },
-            title = { Text("Edit Profile & @username") },
+            title = { Text(stringResource(R.string.settings_edit_profile_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text("Display name") },
+                        label = { Text(stringResource(R.string.settings_display_name_label)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1982,7 +2041,7 @@ fun SettingsTab(
                         singleLine = true,
                         trailingIcon = {
                             if (isUnchangedHandle || usernameAvailability is UsernameAvailability.Available) {
-                                Icon(Icons.Filled.CheckCircle, contentDescription = "Available", tint = TgOnlineGreen)
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = TgOnlineGreen)
                             }
                         },
                         modifier = Modifier
@@ -1991,11 +2050,17 @@ fun SettingsTab(
                     )
                     if (normalizedInput.isNotEmpty() && !isUnchangedHandle) {
                         val (statusText, statusColor) = when (usernameAvailability) {
-                            UsernameAvailability.Checking -> "Checking relay availability…" to tg.textSecondary
-                            is UsernameAvailability.Available -> "@${usernameAvailability.handle} is available" to TgOnlineGreen
-                            is UsernameAvailability.Taken -> "@${usernameAvailability.handle} is already taken" to TgRoseError
+                            UsernameAvailability.Checking -> stringResource(R.string.settings_username_checking) to tg.textSecondary
+                            is UsernameAvailability.Available -> stringResource(
+                                R.string.settings_username_available_fmt,
+                                LocaleHelper.ltrIsolate(usernameAvailability.handle)
+                            ) to TgOnlineGreen
+                            is UsernameAvailability.Taken -> stringResource(
+                                R.string.settings_username_taken_fmt,
+                                LocaleHelper.ltrIsolate(usernameAvailability.handle)
+                            ) to TgRoseError
                             is UsernameAvailability.Invalid -> usernameAvailability.message to TgRoseError
-                            UsernameAvailability.Idle -> "Unique handle checked across Nostr relays" to tg.textSecondary
+                            UsernameAvailability.Idle -> stringResource(R.string.settings_username_idle) to tg.textSecondary
                         }
                         Text(
                             text = statusText,
@@ -2006,15 +2071,15 @@ fun SettingsTab(
                     OutlinedTextField(
                         value = about,
                         onValueChange = { about = it },
-                        label = { Text("Bio") },
+                        label = { Text(stringResource(R.string.settings_bio_label)) },
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = tags,
                         onValueChange = { tags = it },
-                        label = { Text("Discovery #tags (optional)") },
-                        placeholder = { Text("#nostr, #bitcoin, #dev") },
+                        label = { Text(stringResource(R.string.settings_tags_label)) },
+                        placeholder = { Text(LocaleHelper.ltrIsolate("#nostr, #bitcoin, #dev")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -2066,17 +2131,15 @@ fun SettingsTab(
     if (showPrivacyDialog) {
         AlertDialog(
             onDismissRequest = { showPrivacyDialog = false },
-            title = { Text("Encryption Architecture") },
+            title = { Text(stringResource(R.string.settings_privacy_dialog_title)) },
             text = {
                 Text(
-                    "• Private DMs use NIP-17 rumors sealed in NIP-59 gift wraps with NIP-44 v2 (secp256k1 ECDH + ChaCha20 + HMAC-SHA256) and randomized timestamps.\n\n" +
-                        "• Private attachments are encrypted client-side with AES-256-GCM before uploading to Blossom.\n\n" +
-                        "• Your secp256k1 secret key is encrypted at rest using the hardware-backed Android Keystore.",
+                    stringResource(R.string.settings_privacy_dialog_body),
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showPrivacyDialog = false }) { Text("OK") }
+                TextButton(onClick = { showPrivacyDialog = false }) { Text(stringResource(R.string.action_ok)) }
             }
         )
     }
@@ -2097,8 +2160,8 @@ fun SettingsTab(
     if (confirmLogout) {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
-            title = { Text("Log out?") },
-            text = { Text("This will wipe the encrypted secret key from Android Keystore and delete local messages. Make sure you backed up your nsec.") },
+            title = { Text(stringResource(R.string.settings_logout_title)) },
+            text = { Text(stringResource(R.string.settings_logout_body)) },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -2107,11 +2170,11 @@ fun SettingsTab(
                         onLogout()
                     }
                 ) {
-                    Text("Log out")
+                    Text(stringResource(R.string.log_out))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLogout = false }) { Text("Cancel") }
+                TextButton(onClick = { confirmLogout = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -2119,16 +2182,9 @@ fun SettingsTab(
     if (confirmVanish) {
         AlertDialog(
             onDismissRequest = { confirmVanish = false },
-            title = { Text("حق فراموشی با یک کلیک • Vanish Permanently?") },
+            title = { Text(stringResource(R.string.settings_vanish_dialog_title)) },
             text = {
-                Text(
-                    "This single action will:\n" +
-                        "• Broadcast NIP-62 Request to Vanish (ALL_RELAYS)\n" +
-                        "• Publish NIP-09 deletion events for your posts & stories\n" +
-                        "• Tombstone your Nostr profile & clear follow list\n" +
-                        "• Leave all joined NIP-29 groups\n" +
-                        "• Shred encrypted media cache, Keystore key & local DB"
-                )
+                Text(stringResource(R.string.settings_vanish_dialog_body))
             },
             confirmButton = {
                 Button(
@@ -2138,11 +2194,11 @@ fun SettingsTab(
                         onForgetEverythingAndVanish()
                     }
                 ) {
-                    Text("Forget Everything Now")
+                    Text(stringResource(R.string.settings_vanish_confirm))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmVanish = false }) { Text("Cancel") }
+                TextButton(onClick = { confirmVanish = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -2154,6 +2210,9 @@ fun SettingsTab(
             onDismiss = { showBotStudio = false },
             onCreateBot = onCreateBot,
             onEditBot = onEditBot,
+            onCreateBotFlow = onCreateBotFlow,
+            onEditBotFlow = onEditBotFlow,
+            onDuplicateBot = onDuplicateBot,
             onLikeBot = onLikeBot,
             onReportBot = { bot ->
                 botReportRequest = ReportRequest(
@@ -2199,11 +2258,11 @@ fun SettingsTab(
     if (showMediaSafetyDialog) {
         AlertDialog(
             onDismissRequest = { showMediaSafetyDialog = false },
-            title = { Text("Media Safety Shield") },
+            title = { Text(stringResource(R.string.settings_media_safety_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Runs 100% offline on your device using lightweight skin-exposure & graphic-intensity screening combined with decentralized member reports.",
+                        text = stringResource(R.string.settings_media_safety_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = tg.textSecondary
                     )
@@ -2234,13 +2293,13 @@ fun SettingsTab(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = option.label,
+                                        text = localizedSafeModeLabel(option),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = tg.textPrimary
                                     )
                                     Text(
-                                        text = option.subtitle,
+                                        text = localizedSafeModeSubtitle(option),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = tg.textSecondary
                                     )
@@ -2346,6 +2405,10 @@ private fun TelegramSettingsRow(
             Text(text = title, style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
             Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = tg.textSecondary)
         }
-        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = tg.textSecondary.copy(alpha = 0.65f))
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = tg.textSecondary.copy(alpha = 0.65f)
+        )
     }
 }

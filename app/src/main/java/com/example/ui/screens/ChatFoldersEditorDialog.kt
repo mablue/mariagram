@@ -62,14 +62,17 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.R
 import com.example.data.ChatFolderConfig
 import com.example.data.ChatFolderDefaults
 import com.example.data.DialogItem
+import com.example.ui.components.localizedFolderTitle
 import com.example.ui.theme.LocalTelegramColors
 import com.example.ui.theme.TgBlue
 import com.example.ui.theme.TgRoseError
@@ -111,15 +114,16 @@ fun ChatFoldersEditorDialog(
                 .fillMaxSize()
                 .testTag("chat_folders_editor_dialog")
         ) {
-            if (editingFolder != null) {
+            val activeEditing = editingFolder
+            if (activeEditing != null) {
                 BackHandler {
                     editingFolder = null
                     isCreatingNew = false
                 }
                 FolderRuleEditorPane(
-                    folder = editingFolder!!,
+                    folder = activeEditing,
                     isNew = isCreatingNew,
-                    canDelete = !editingFolder!!.isAllChats && draftFolders.size > 1,
+                    canDelete = !activeEditing.isAllChats && draftFolders.size > 1,
                     allDialogs = allDialogs,
                     onCancel = {
                         editingFolder = null
@@ -170,10 +174,10 @@ fun ChatFoldersEditorDialog(
                                     },
                                     modifier = Modifier.testTag("folders_editor_close")
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close", tint = tg.textPrimary)
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_close), tint = tg.textPrimary)
                                 }
                                 Text(
-                                    text = "Chat Folders",
+                                    text = stringResource(R.string.folder_editor_title),
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = tg.textPrimary,
@@ -186,7 +190,7 @@ fun ChatFoldersEditorDialog(
                                     },
                                     modifier = Modifier.testTag("folders_editor_reset")
                                 ) {
-                                    Icon(Icons.Filled.RestartAlt, contentDescription = "Reset default folders", tint = tg.accent)
+                                    Icon(Icons.Filled.RestartAlt, contentDescription = stringResource(R.string.folder_reset_cd), tint = tg.accent)
                                 }
                                 TextButton(
                                     onClick = {
@@ -195,7 +199,7 @@ fun ChatFoldersEditorDialog(
                                     },
                                     modifier = Modifier.testTag("folders_editor_done")
                                 ) {
-                                    Text("Done", color = tg.accent, fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.action_done), color = tg.accent, fontWeight = FontWeight.Bold)
                                 }
                             }
                             HorizontalDivider(color = tg.divider, thickness = 0.7.dp)
@@ -232,13 +236,13 @@ fun ChatFoldersEditorDialog(
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Organize your tabs like Telegram",
+                                            text = stringResource(R.string.folder_editor_intro_title),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = tg.textPrimary
                                         )
                                         Text(
-                                            text = "Rename, reorder, hide, or group chats into tabs. Swipe left/right on Chats to switch tabs, or long-press a tab to edit.",
+                                            text = stringResource(R.string.folder_editor_intro_body),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = tg.textSecondary
                                         )
@@ -307,7 +311,7 @@ fun ChatFoldersEditorDialog(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = folder.title,
+                                                text = localizedFolderTitle(folder),
                                                 style = MaterialTheme.typography.titleMedium,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = tg.textPrimary,
@@ -332,7 +336,7 @@ fun ChatFoldersEditorDialog(
                                                     shape = RoundedCornerShape(6.dp)
                                                 ) {
                                                     Text(
-                                                        text = "Hidden",
+                                                        text = stringResource(R.string.folder_hidden_tab),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = tg.textSecondary,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
@@ -451,7 +455,7 @@ fun ChatFoldersEditorDialog(
                                                 leadingIcon = {
                                                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 },
-                                                label = { Text(preset.title) },
+                                                label = { Text(localizedFolderTitle(preset)) },
                                                 modifier = Modifier.testTag("folder_preset_${preset.id}")
                                             )
                                         }
@@ -535,7 +539,7 @@ private fun FolderRuleEditorPane(
                     ) {
                         Icon(Icons.Filled.Check, contentDescription = null, tint = tg.accent, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Save", color = tg.accent, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.action_save), color = tg.accent, fontWeight = FontWeight.Bold)
                     }
                 }
                 HorizontalDivider(color = tg.divider, thickness = 0.7.dp)
@@ -590,15 +594,15 @@ private fun FolderRuleEditorPane(
                                 color = tg.accent,
                                 modifier = Modifier.padding(bottom = 4.dp)
                             )
-                            FolderToggleRow("Contacts", includeContacts) { includeContacts = it }
+                            FolderToggleRow(androidx.compose.ui.res.stringResource(com.example.R.string.folder_cat_contacts), includeContacts) { includeContacts = it }
                             HorizontalDivider(color = tg.divider)
-                            FolderToggleRow("Non-Contacts", includeNonContacts) { includeNonContacts = it }
+                            FolderToggleRow(androidx.compose.ui.res.stringResource(com.example.R.string.folder_cat_non_contacts), includeNonContacts) { includeNonContacts = it }
                             HorizontalDivider(color = tg.divider)
-                            FolderToggleRow("Groups", includeGroups) { includeGroups = it }
+                            FolderToggleRow(androidx.compose.ui.res.stringResource(com.example.R.string.folder_cat_groups), includeGroups) { includeGroups = it }
                             HorizontalDivider(color = tg.divider)
-                            FolderToggleRow("Channels", includeChannels) { includeChannels = it }
+                            FolderToggleRow(androidx.compose.ui.res.stringResource(com.example.R.string.folder_cat_channels), includeChannels) { includeChannels = it }
                             HorizontalDivider(color = tg.divider)
-                            FolderToggleRow("Saved Messages", includeSavedMessages) { includeSavedMessages = it }
+                            FolderToggleRow(androidx.compose.ui.res.stringResource(com.example.R.string.saved_messages), includeSavedMessages) { includeSavedMessages = it }
                         }
                     }
                 }
@@ -608,7 +612,7 @@ private fun FolderRuleEditorPane(
                 Surface(color = tg.cardBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
-                            text = "EXCLUDED CATEGORIES",
+                            text = androidx.compose.ui.res.stringResource(com.example.R.string.folder_excluded_categories),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = tg.accent,
@@ -711,10 +715,10 @@ private fun FolderRuleEditorPane(
                                             )
                                             Text(
                                                 text = when {
-                                                    d.isSavedMessages -> "Saved Messages"
-                                                    d.isChannel -> "Channel"
-                                                    d.isGroup -> "Group"
-                                                    else -> "Direct Message"
+                                                    d.isSavedMessages -> androidx.compose.ui.res.stringResource(com.example.R.string.saved_messages)
+                                                    d.isChannel -> androidx.compose.ui.res.stringResource(com.example.R.string.folder_cat_channels)
+                                                    d.isGroup -> androidx.compose.ui.res.stringResource(com.example.R.string.folder_cat_groups)
+                                                    else -> androidx.compose.ui.res.stringResource(com.example.R.string.folder_cat_dm)
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = tg.textSecondary

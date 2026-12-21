@@ -85,21 +85,25 @@ fun CreateMapEventDialog(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.Event, contentDescription = null, tint = TgBlue)
-                Text("Create Live Map Event")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.map_event_create_title))
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Pinned at ${String.format(Locale.US, "%.3f, %.3f", lat, lon)} • Auto-expires when timer ends.",
+                    text = androidx.compose.ui.res.stringResource(
+                        com.example.R.string.map_event_pinned_fmt,
+                        String.format(Locale.US, "%.3f", lat),
+                        String.format(Locale.US, "%.3f", lon)
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = tg.textSecondary
                 )
                 OutlinedTextField(
                     value = title,
                     onValueChange = { if (it.length <= 80) title = it },
-                    label = { Text("Event title") },
-                    placeholder = { Text("e.g. Board games, coffee meetup…") },
+                    label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.map_event_title_label)) },
+                    placeholder = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.map_event_title_hint)) },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -108,12 +112,12 @@ fun CreateMapEventDialog(
                 OutlinedTextField(
                     value = description,
                     onValueChange = { if (it.length <= 240) description = it },
-                    label = { Text("Details (optional)") },
+                    label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.map_event_details_label)) },
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "Category",
+                    text = androidx.compose.ui.res.stringResource(com.example.R.string.map_event_category),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = tg.textSecondary
@@ -128,12 +132,12 @@ fun CreateMapEventDialog(
                         FilterChip(
                             selected = category == cat,
                             onClick = { category = cat },
-                            label = { Text("${cat.emoji} ${cat.label}") }
+                            label = { Text("${cat.emoji} ${com.example.ui.components.localizedMapEventCategory(cat)}") }
                         )
                     }
                 }
                 Text(
-                    text = "Duration",
+                    text = androidx.compose.ui.res.stringResource(com.example.R.string.map_event_duration),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = tg.textSecondary
@@ -148,7 +152,7 @@ fun CreateMapEventDialog(
                         FilterChip(
                             selected = durationHours == hrs,
                             onClick = { durationHours = hrs },
-                            label = { Text("${hrs}h") }
+                            label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.map_duration_hours_fmt, hrs)) }
                         )
                     }
                 }
@@ -161,12 +165,12 @@ fun CreateMapEventDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
                 modifier = Modifier.testTag("map_event_submit_button")
             ) {
-                Text("Pin Event")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.map_event_pin_btn))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_cancel))
             }
         }
     )
@@ -209,13 +213,13 @@ fun LiveMapEventsSheet(
                 Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Live Map Events (${activeEvents.size})",
+                        text = androidx.compose.ui.res.stringResource(com.example.R.string.map_events_title_fmt, activeEvents.size),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = tg.textPrimary
                     )
                     Text(
-                        text = "Timed meetups that auto-expire when finished",
+                        text = androidx.compose.ui.res.stringResource(com.example.R.string.map_events_subtitle),
                         style = MaterialTheme.typography.labelSmall,
                         color = tg.textSecondary
                     )
@@ -228,7 +232,7 @@ fun LiveMapEventsSheet(
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("New")
+                    Text(androidx.compose.ui.res.stringResource(com.example.R.string.map_events_new))
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -245,7 +249,7 @@ fun LiveMapEventsSheet(
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("🎉", fontSize = 32.sp)
                         Text(
-                            text = "No live events right now",
+                            text = androidx.compose.ui.res.stringResource(com.example.R.string.map_events_empty),
                             style = MaterialTheme.typography.titleSmall,
                             color = tg.textPrimary,
                             fontWeight = FontWeight.SemiBold

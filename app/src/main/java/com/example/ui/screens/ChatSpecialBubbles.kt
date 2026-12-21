@@ -417,19 +417,31 @@ fun AvatarStickerContent(message: MessageEntity) {
             val obj = JSONObject(message.extraJson ?: "{}")
             val poseName = obj.optString("pose", AvatarPose.WAVE.name)
             val pose = AvatarPose.entries.firstOrNull { it.name == poseName } ?: AvatarPose.WAVE
-            val anim = com.example.avatar.AnimatedStickerId.fromName(obj.optString("anim"), pose)
+            val animRaw = obj.optString("anim")
             val cfg = AvatarConfig.fromJsonString(obj.optString("avatar"))
                 ?: AvatarConfig.fromSeed(message.senderPubkey)
-            cfg.copy(pose = pose) to anim
-        }.getOrElse { AvatarConfig.fromSeed(message.senderPubkey) to com.example.avatar.AnimatedStickerId.WAVE }
+            Triple(cfg.copy(pose = pose), animRaw, pose)
+        }.getOrElse { Triple(AvatarConfig.fromSeed(message.senderPubkey), "", AvatarPose.WAVE) }
     }
 
-    com.example.avatar.AnimatedAvatarSticker(
-        config = parsed.first,
-        sticker = parsed.second,
-        size = 152.dp,
-        showBadge = true
-    )
+    val twinEmoji = com.example.avatar.AvatarEmojiTwinEngine.decodeTwinEmoji(parsed.second)
+    if (twinEmoji != null) {
+        com.example.avatar.AvatarEmojiTwinSticker(
+            config = parsed.first,
+            emoji = twinEmoji,
+            size = 152.dp,
+            animate = true,
+            showReferenceBadge = true
+        )
+    } else {
+        val anim = com.example.avatar.AnimatedStickerId.fromName(parsed.second, parsed.third)
+        com.example.avatar.AnimatedAvatarSticker(
+            config = parsed.first,
+            sticker = anim,
+            size = 152.dp,
+            showBadge = false
+        )
+    }
 }
 
 @Composable
@@ -496,7 +508,7 @@ fun SendLocationDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(androidx.compose.ui.res.stringResource(com.example.R.string.common_cancel)) }
         }
     )
 }

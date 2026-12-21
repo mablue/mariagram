@@ -70,6 +70,7 @@ import com.example.ui.components.MariagramBrandLogo
 import com.example.ui.components.NostrAvatar
 import com.example.ui.theme.LocalTelegramColors
 import com.example.ui.theme.TgBlue
+import com.example.ui.theme.TgBlueDeep
 import com.example.ui.theme.TgRoseError
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -112,14 +113,14 @@ fun TelegramStoriesRow(
             item(key = "my_story") {
                 val hasMyStories = myStories.isNotEmpty()
                 val ringBrush = if (hasMyStories) {
-                    Brush.linearGradient(listOf(TgBlue, Color(0xFF00C853)))
+                    Brush.sweepGradient(listOf(TgBlue, Color(0xFF00E5FF), Color(0xFFA855F7), TgBlueDeep, TgBlue))
                 } else {
-                    Brush.linearGradient(listOf(tg.divider, tg.divider))
+                    Brush.linearGradient(listOf(tg.accent.copy(alpha = 0.55f), Color(0xFF6366F1).copy(alpha = 0.45f)))
                 }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .width(66.dp)
+                        .width(68.dp)
                         .clickable {
                             if (hasMyStories) viewingGroupPubkey = selfPubkey else showAddStory = true
                         }
@@ -128,8 +129,8 @@ fun TelegramStoriesRow(
                     Box(contentAlignment = Alignment.Center) {
                         Box(
                             modifier = Modifier
-                                .size(62.dp)
-                                .border(2.2.dp, ringBrush, CircleShape)
+                                .size(64.dp)
+                                .border(2.4.dp, ringBrush, CircleShape)
                                 .padding(4.dp)
                         ) {
                             NostrAvatar(
@@ -138,24 +139,24 @@ fun TelegramStoriesRow(
                                 isGroup = false,
                                 seed = selfPubkey,
                                 avatarJson = selfProfile?.avatarJson,
-                                size = 54.dp
+                                size = 56.dp
                             )
                         }
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .size(22.dp)
+                                .size(23.dp)
                                 .clip(CircleShape)
                                 .background(tg.windowBg)
                                 .padding(2.dp)
                                 .clip(CircleShape)
-                                .background(TgBlue)
+                                .background(Brush.linearGradient(listOf(TgBlue, TgBlueDeep)))
                                 .clickable { showAddStory = true },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Add,
-                                contentDescription = "Add story",
+                                contentDescription = androidx.compose.ui.res.stringResource(com.example.R.string.story_add_story),
                                 tint = Color.White,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -163,8 +164,13 @@ fun TelegramStoriesRow(
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = if (hasMyStories) "My Story" else "Add Story",
+                        text = if (hasMyStories) {
+                            androidx.compose.ui.res.stringResource(com.example.R.string.story_my_story)
+                        } else {
+                            androidx.compose.ui.res.stringResource(com.example.R.string.story_add_story)
+                        },
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
                         color = tg.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -177,20 +183,20 @@ fun TelegramStoriesRow(
                 val name = prof?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(pubkey)
                 val allViewed = list.all { it.viewed }
                 val ringBrush = if (allViewed) {
-                    Brush.linearGradient(listOf(tg.textSecondary.copy(alpha = 0.45f), tg.textSecondary.copy(alpha = 0.45f)))
+                    Brush.linearGradient(listOf(tg.textSecondary.copy(alpha = 0.40f), tg.textSecondary.copy(alpha = 0.40f)))
                 } else {
-                    Brush.linearGradient(listOf(TgBlue, Color(0xFF00D2A0), Color(0xFF9C27B0)))
+                    Brush.sweepGradient(listOf(TgBlue, TgBlueDeep, Color(0xFFFFB703), Color(0xFF00E5FF), Color(0xFF9333EA), TgBlue))
                 }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .width(66.dp)
+                        .width(68.dp)
                         .clickable { viewingGroupPubkey = pubkey }
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(62.dp)
-                            .border(2.4.dp, ringBrush, CircleShape)
+                            .size(64.dp)
+                            .border(2.6.dp, ringBrush, CircleShape)
                             .padding(4.dp)
                     ) {
                         NostrAvatar(
@@ -199,7 +205,7 @@ fun TelegramStoriesRow(
                             isGroup = false,
                             seed = pubkey,
                             avatarJson = prof?.avatarJson,
-                            size = 54.dp
+                            size = 56.dp
                         )
                     }
                     Spacer(Modifier.height(4.dp))
@@ -267,19 +273,25 @@ fun AddStoryDialog(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = TgBlue)
-                Text(if (isEdit) "Edit Story" else "Post Mariagram Story")
+                Text(
+                    if (isEdit) {
+                        androidx.compose.ui.res.stringResource(com.example.R.string.story_edit_title)
+                    } else {
+                        androidx.compose.ui.res.stringResource(com.example.R.string.story_add_title)
+                    }
+                )
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Share a 48-hour status story with your contacts and relays.",
+                    androidx.compose.ui.res.stringResource(com.example.R.string.story_subtitle),
                     style = MaterialTheme.typography.bodyMedium
                 )
                 OutlinedTextField(
                     value = storyText,
                     onValueChange = { storyText = it },
-                    label = { Text("What's on your mind?") },
+                    label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.story_hint)) },
                     minLines = 3,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth()
@@ -291,11 +303,19 @@ fun AddStoryDialog(
                 onClick = { onPublish(storyText) },
                 enabled = storyText.isNotBlank()
             ) {
-                Text(if (isEdit) "Save" else "Publish Story")
+                Text(
+                    if (isEdit) {
+                        androidx.compose.ui.res.stringResource(com.example.R.string.action_save)
+                    } else {
+                        androidx.compose.ui.res.stringResource(com.example.R.string.story_publish)
+                    }
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) {
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_cancel))
+            }
         }
     )
 }
@@ -388,7 +408,11 @@ private fun StoryViewerDialog(
                             val timeText = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
                                 .format(Date(it.createdAt * 1000L))
                             Text(
-                                text = if (it.isEdited) "$timeText • edited" else timeText,
+                                text = if (it.isEdited) {
+                                    androidx.compose.ui.res.stringResource(com.example.R.string.story_edited_fmt, timeText)
+                                } else {
+                                    timeText
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.78f)
                             )
@@ -396,11 +420,15 @@ private fun StoryViewerDialog(
                     }
                     if (isSelf) {
                         TextButton(onClick = onAddAnother) {
-                            Text("+ New", color = Color.White)
+                            Text(androidx.compose.ui.res.stringResource(com.example.R.string.story_new_btn), color = Color.White)
                         }
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close story", tint = Color.White)
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = androidx.compose.ui.res.stringResource(com.example.R.string.story_close_cd),
+                            tint = Color.White
+                        )
                     }
                 }
 
@@ -452,7 +480,7 @@ private fun StoryViewerDialog(
                                     onClick = { editingStory = st },
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("✏️ Edit", color = Color.White)
+                                    Text("✏️ ${androidx.compose.ui.res.stringResource(com.example.R.string.action_edit)}", color = Color.White)
                                 }
                                 TextButton(
                                     onClick = {
@@ -461,14 +489,14 @@ private fun StoryViewerDialog(
                                     },
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("🗑️ Delete", color = Color(0xFFFF8A80))
+                                    Text("🗑️ ${androidx.compose.ui.res.stringResource(com.example.R.string.action_delete)}", color = Color(0xFFFF8A80))
                                 }
                             } else {
                                 TextButton(
                                     onClick = { onReportStory(st) },
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("🚩 Report", color = Color(0xFFFF8A80))
+                                    Text("🚩 ${androidx.compose.ui.res.stringResource(com.example.R.string.action_report)}", color = Color(0xFFFF8A80))
                                 }
                             }
                         }
@@ -476,7 +504,11 @@ private fun StoryViewerDialog(
                 }
 
                 Text(
-                    text = if (safeIndex + 1 < stories.size) "Tap anywhere for next (${safeIndex + 1}/${stories.size})" else "Tap anywhere to close",
+                    text = if (safeIndex + 1 < stories.size) {
+                        androidx.compose.ui.res.stringResource(com.example.R.string.story_tap_next_fmt, safeIndex + 1, stories.size)
+                    } else {
+                        androidx.compose.ui.res.stringResource(com.example.R.string.story_tap_close)
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White.copy(alpha = 0.72f),
                     textAlign = TextAlign.Center,
@@ -509,7 +541,7 @@ fun CreatePollDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Create Poll") },
+        title = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.poll_create_title)) },
         text = {
             Column(
                 modifier = Modifier
@@ -521,17 +553,21 @@ fun CreatePollDialog(
                 OutlinedTextField(
                     value = question,
                     onValueChange = { question = it },
-                    label = { Text("Ask a question") },
+                    label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.poll_question_label)) },
                     singleLine = false,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Answer Options", style = MaterialTheme.typography.labelMedium, color = TgBlue)
+                Text(
+                    androidx.compose.ui.res.stringResource(com.example.R.string.poll_options_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TgBlue
+                )
                 options.forEachIndexed { idx, value ->
                     OutlinedTextField(
                         value = value,
                         onValueChange = { options[idx] = it },
-                        label = { Text("Option ${idx + 1}") },
+                        label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.poll_option_fmt, idx + 1)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -543,7 +579,7 @@ fun CreatePollDialog(
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Add Option")
+                        Text(androidx.compose.ui.res.stringResource(com.example.R.string.poll_add_option))
                     }
                 }
             }
@@ -554,11 +590,11 @@ fun CreatePollDialog(
                 onClick = { onCreate(question.trim(), validOpts) },
                 enabled = question.isNotBlank() && validOpts.size >= 2
             ) {
-                Text("Send Poll")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.poll_send))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_cancel)) }
         }
     )
 }
@@ -571,6 +607,7 @@ fun PasscodeLockScreen(
     val tg = LocalTelegramColors.current
     var entered by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    val incorrectText = androidx.compose.ui.res.stringResource(com.example.R.string.passcode_incorrect)
 
     fun pushDigit(d: String) {
         if (entered.length >= 4) return
@@ -579,7 +616,7 @@ fun PasscodeLockScreen(
         entered = next
         if (next.length == 4) {
             if (!onVerifyPin(next)) {
-                errorMsg = "Incorrect passcode"
+                errorMsg = incorrectText
                 entered = ""
             }
         }
@@ -603,7 +640,7 @@ fun PasscodeLockScreen(
                 showRing = true
             )
             Text(
-                text = "Enter Mariagram Passcode",
+                text = androidx.compose.ui.res.stringResource(com.example.R.string.passcode_enter_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = tg.textPrimary
@@ -676,7 +713,7 @@ fun PasscodeLockScreen(
             }
 
             TextButton(onClick = onLogout) {
-                Text("Forgot passcode? Log out", color = TgRoseError)
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.passcode_forgot_logout), color = TgRoseError)
             }
         }
     }
@@ -691,17 +728,25 @@ fun SetPasscodeDialog(
     var pin by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (hasPasscode) "Manage Passcode Lock" else "Set 4-Digit Passcode") },
+        title = {
+            Text(
+                if (hasPasscode) {
+                    androidx.compose.ui.res.stringResource(com.example.R.string.passcode_manage_title)
+                } else {
+                    androidx.compose.ui.res.stringResource(com.example.R.string.passcode_set_title)
+                }
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Protect Mariagram chats with a 4-digit passcode lock on startup.",
+                    androidx.compose.ui.res.stringResource(com.example.R.string.passcode_desc),
                     style = MaterialTheme.typography.bodyMedium
                 )
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin = it },
-                    label = { Text("4-digit PIN") },
+                    label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.passcode_pin_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -715,7 +760,7 @@ fun SetPasscodeDialog(
                 },
                 enabled = pin.length == 4
             ) {
-                Text("Enable")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.passcode_enable))
             }
         },
         dismissButton = {
@@ -728,10 +773,10 @@ fun SetPasscodeDialog(
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = TgRoseError)
                     ) {
-                        Text("Turn Off")
+                        Text(androidx.compose.ui.res.stringResource(com.example.R.string.passcode_turn_off))
                     }
                 }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = onDismiss) { Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_cancel)) }
             }
         }
     )

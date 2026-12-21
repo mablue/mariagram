@@ -719,7 +719,7 @@ fun ChatInfoSheet(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmNuke = false }) { Text("Cancel") }
+                TextButton(onClick = { confirmNuke = false }) { Text(androidx.compose.ui.res.stringResource(com.example.R.string.common_cancel)) }
             }
         )
     }

@@ -35,14 +35,59 @@ fun FunnyAvatarCanvas(
     }
 }
 
+private fun skinColorAt(idx: Int): Color =
+    AvatarPalettes.skinTones[idx.coerceIn(0, AvatarPalettes.skinTones.lastIndex)]
+
+private fun hairColorAt(idx: Int): Color =
+    AvatarPalettes.hairColors[idx.coerceIn(0, AvatarPalettes.hairColors.lastIndex)]
+
+private fun outfitColorAt(idx: Int): Color =
+    AvatarPalettes.outfitColors[idx.coerceIn(0, AvatarPalettes.outfitColors.lastIndex)]
+
+internal fun DrawScope.drawAvatarTwinBust(
+    cfg: AvatarConfig,
+    skinTint: Color? = null,
+    skinTintAlpha: Float = 0f,
+    blushBoost: Float = 0f,
+    headTiltDeg: Float = 0f,
+    hideEyewearForEyes: Boolean = false
+) {
+    val s = minOf(size.width, size.height)
+    val cx = size.width / 2f
+    val headW = s * 0.56f * (0.88f + cfg.weightScale.coerceIn(0.74f, 1.38f) * 0.12f)
+    val headH = s * 0.58f
+    val headCy = size.height * 0.54f
+    val primary = outfitColorAt(cfg.outfitPrimaryIndex)
+    drawOval(
+        color = primary,
+        topLeft = Offset(cx - headW * 0.80f, headCy + headH * 0.42f),
+        size = Size(headW * 1.6f, headH * 0.85f)
+    )
+    withTransform({
+        if (headTiltDeg != 0f) rotate(headTiltDeg, pivot = Offset(cx, headCy))
+    }) {
+        drawHead(
+            cfg = cfg,
+            cx = cx,
+            cy = headCy,
+            headW = headW,
+            headH = headH,
+            skinTint = skinTint,
+            skinTintAlpha = skinTintAlpha,
+            blushBoost = blushBoost,
+            hideEyewearForEyes = hideEyewearForEyes
+        )
+    }
+}
+
 private fun DrawScope.drawHeadOnly(cfg: AvatarConfig) {
     val s = minOf(size.width, size.height)
     val cx = size.width / 2f
-    val headW = s * 0.54f * (0.86f + cfg.weightScale * 0.14f)
+    val headW = s * 0.54f * (0.86f + cfg.weightScale.coerceIn(0.74f, 1.38f) * 0.14f)
     val headH = s * 0.58f
     val headCy = size.height * 0.56f
     // Shoulders peek at bottom
-    val primary = AvatarPalettes.outfitColors[cfg.outfitPrimaryIndex]
+    val primary = outfitColorAt(cfg.outfitPrimaryIndex)
     drawOval(
         color = primary,
         topLeft = Offset(cx - headW * 0.85f, headCy + headH * 0.42f),
@@ -60,9 +105,9 @@ private fun DrawScope.drawFullBody(cfg: AvatarConfig) {
     val hScale = cfg.heightScale.coerceIn(0.75f, 1.3f)
     val wScale = cfg.weightScale.coerceIn(0.74f, 1.38f)
 
-    val skin = AvatarPalettes.skinTones[cfg.skinIndex]
-    val primary = AvatarPalettes.outfitColors[cfg.outfitPrimaryIndex]
-    val accent = AvatarPalettes.outfitColors[cfg.outfitAccentIndex]
+    val skin = skinColorAt(cfg.skinIndex)
+    val primary = outfitColorAt(cfg.outfitPrimaryIndex)
+    val accent = outfitColorAt(cfg.outfitAccentIndex)
 
     val groundY = h * 0.94f
     val totalHeight = h * 0.80f * (0.76f + 0.24f * hScale)
@@ -396,10 +441,14 @@ private fun DrawScope.drawHead(
     cx: Float,
     cy: Float,
     headW: Float,
-    headH: Float
+    headH: Float,
+    skinTint: Color? = null,
+    skinTintAlpha: Float = 0f,
+    blushBoost: Float = 0f,
+    hideEyewearForEyes: Boolean = false
 ) {
-    val skin = AvatarPalettes.skinTones[cfg.skinIndex]
-    val hairColor = AvatarPalettes.hairColors[cfg.hairColorIndex]
+    val skin = skinColorAt(cfg.skinIndex)
+    val hairColor = hairColorAt(cfg.hairColorIndex)
 
     // Back hair layer (Afro, Long, Pigtails, Mullet)
     when (cfg.hairStyle) {
@@ -456,10 +505,31 @@ private fun DrawScope.drawHead(
         )
     }
 
-    // Rosy cheeks for extra charm
-    if (cfg.sex == AvatarSex.FEMALE || cfg.weightScale > 1.15f) {
-        drawCircle(Color(0xFFFF708D).copy(alpha = 0.28f), headW * 0.11f, Offset(cx - headW * 0.28f, cy + headH * 0.11f))
-        drawCircle(Color(0xFFFF708D).copy(alpha = 0.28f), headW * 0.11f, Offset(cx + headW * 0.28f, cy + headH * 0.11f))
+    // Mood skin tint overlay (e.g. cold blue, flushed red, dizzy green)
+    if (skinTint != null && skinTintAlpha > 0f) {
+        if (cfg.sex == AvatarSex.ROBOT) {
+            drawRoundRect(
+                color = skinTint.copy(alpha = skinTintAlpha.coerceIn(0f, 0.55f)),
+                topLeft = Offset(cx - headW * 0.5f, cy - headH * 0.5f),
+                size = Size(headW, headH),
+                cornerRadius = CornerRadius(headW * 0.18f, headW * 0.18f)
+            )
+        } else {
+            drawOval(
+                color = skinTint.copy(alpha = skinTintAlpha.coerceIn(0f, 0.55f)),
+                topLeft = Offset(cx - headW * 0.5f, cy - headH * 0.5f),
+                size = Size(headW, headH)
+            )
+        }
+    }
+
+    // Rosy cheeks for extra charm (boosted on blush/love/shy twins)
+    val baseBlush = if (cfg.sex == AvatarSex.FEMALE || cfg.weightScale > 1.15f) 0.28f else 0f
+    val totalBlush = (baseBlush + blushBoost).coerceIn(0f, 0.65f)
+    if (totalBlush > 0f) {
+        val cheekR = headW * (0.11f + blushBoost * 0.06f)
+        drawCircle(Color(0xFFFF4F79).copy(alpha = totalBlush), cheekR, Offset(cx - headW * 0.28f, cy + headH * 0.11f))
+        drawCircle(Color(0xFFFF4F79).copy(alpha = totalBlush), cheekR, Offset(cx + headW * 0.28f, cy + headH * 0.11f))
     }
 
     // Facial hair (under mouth/eyes)
@@ -480,11 +550,13 @@ private fun DrawScope.drawHead(
     // Front hair layer
     drawFrontHair(cfg.hairStyle, hairColor, cx, cy, headW, headH)
 
-    // Eyewear (over eyes & hair)
-    drawEyewear(cfg.eyewear, cx, cy - headH * 0.08f, headW, headH)
+    // Eyewear (over eyes & hair — optionally translucent when strong eye emotion like hearts/tears is shown)
+    if (!hideEyewearForEyes) {
+        drawEyewear(cfg.eyewear, cx, cy - headH * 0.08f, headW, headH)
+    }
 
     // Hat (top of head)
-    drawHat(cfg.hat, AvatarPalettes.outfitColors[cfg.outfitAccentIndex], cx, cy - headH * 0.44f, headW, headH)
+    drawHat(cfg.hat, outfitColorAt(cfg.outfitAccentIndex), cx, cy - headH * 0.44f, headW, headH)
 }
 
 private fun DrawScope.drawEyes(style: EyeStyle, cx: Float, ey: Float, headW: Float, headH: Float) {

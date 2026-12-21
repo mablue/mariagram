@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.AssetManager
@@ -7,8 +8,11 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.LocaleList
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import java.util.Locale
 
@@ -18,12 +22,35 @@ object LocaleHelper {
     const val LANG_PERSIAN = "fa"
     const val LANG_ARABIC = "ar"
 
+    private const val PREFS_NAME = "mariagram_locale"
+    private const val KEY_APP_LANGUAGE = "app_language"
+
     val SUPPORTED_LANGUAGES = listOf(
         LANG_SYSTEM,
         LANG_ENGLISH,
         LANG_PERSIAN,
         LANG_ARABIC
     )
+
+    fun normalizeLanguage(lang: String?): String = when (lang?.lowercase(Locale.US)) {
+        LANG_ENGLISH -> LANG_ENGLISH
+        LANG_PERSIAN -> LANG_PERSIAN
+        LANG_ARABIC -> LANG_ARABIC
+        else -> LANG_SYSTEM
+    }
+
+    fun getSavedLanguage(context: Context): String {
+        val prefs = context.applicationContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?: context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return normalizeLanguage(prefs.getString(KEY_APP_LANGUAGE, LANG_SYSTEM))
+    }
+
+    fun saveLanguage(context: Context, lang: String) {
+        val clean = normalizeLanguage(lang)
+        val prefs = context.applicationContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?: context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_APP_LANGUAGE, clean).commit()
+    }
 
     fun resolveLocale(appLanguage: String): Locale {
         return when (appLanguage.lowercase(Locale.US)) {
@@ -43,6 +70,9 @@ object LocaleHelper {
         }
     }
 
+    fun isRtlLanguage(appLanguage: String): Boolean =
+        layoutDirectionFor(appLanguage) == LayoutDirection.Rtl
+
     fun createLocalizedConfiguration(baseContext: Context, appLanguage: String): Configuration {
         val locale = resolveLocale(appLanguage)
         val config = Configuration(baseContext.resources.configuration)
@@ -52,8 +82,13 @@ object LocaleHelper {
         return config
     }
 
+    fun ltrIsolate(text: String): String = "\u2066$text\u2069"
+
     fun wrapContext(baseContext: Context, appLanguage: String): Context {
-        val config = createLocalizedConfiguration(baseContext, appLanguage)
+        val clean = normalizeLanguage(appLanguage)
+        val locale = resolveLocale(clean)
+        Locale.setDefault(locale)
+        val config = createLocalizedConfiguration(baseContext, clean)
         val localizedBase = baseContext.createConfigurationContext(config)
         return object : ContextWrapper(baseContext) {
             override fun getResources(): Resources = localizedBase.resources
@@ -61,9 +96,22 @@ object LocaleHelper {
             override fun getAssets(): AssetManager = localizedBase.assets
 
             override fun createConfigurationContext(overrideConfiguration: Configuration): Context {
-                return baseContext.createConfigurationContext(overrideConfiguration)
+                val merged = Configuration(overrideConfiguration)
+                merged.setLocale(locale)
+                merged.setLocales(LocaleList(locale))
+                merged.setLayoutDirection(locale)
+                return baseContext.createConfigurationContext(merged)
             }
         }
+    }
+
+    fun findActivity(context: Context): Activity? {
+        var cur: Context? = context
+        while (cur is ContextWrapper) {
+            if (cur is Activity) return cur
+            cur = cur.baseContext
+        }
+        return null
     }
 }
 
@@ -75,5 +123,20 @@ fun rememberLocalizedContextAndConfig(appLanguage: String): Triple<Context, Conf
         val wrapped = LocaleHelper.wrapContext(base, appLanguage)
         val dir = LocaleHelper.layoutDirectionFor(appLanguage)
         Triple(wrapped, config, dir)
+    }
+}
+
+@Composable
+fun ProvideLocalizedContent(
+    appLanguage: String,
+    content: @Composable () -> Unit
+) {
+    val (locCtx, locCfg, layoutDir) = rememberLocalizedContextAndConfig(appLanguage)
+    CompositionLocalProvider(
+        LocalContext provides locCtx,
+        LocalConfiguration provides locCfg,
+        LocalLayoutDirection provides layoutDir
+    ) {
+        content()
     }
 }

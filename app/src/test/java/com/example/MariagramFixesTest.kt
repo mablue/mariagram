@@ -1195,4 +1195,252 @@ class MariagramFixesTest {
         assertEquals("turn.example.org" to 3478, com.example.call.IceServerProvider.extractHostAndPort("turn:turn.example.org"))
         assertEquals("turn.example.org" to 5349, com.example.call.IceServerProvider.extractHostAndPort("turns:turn.example.org"))
     }
+
+    @Test
+    fun visualBotFlowEnginePermissionsAndSafeHttpWork() = runBlocking {
+        // 1. Safe HTTPS JSON URL validation (blocks HTTP, loopback, private & metadata hosts)
+        assertTrue(com.example.bot.BotSafeHttp.isAllowedPublicHttpsUrl("https://api.coinbase.com/v2/prices/BTC-USD/spot"))
+        assertFalse(com.example.bot.BotSafeHttp.isAllowedPublicHttpsUrl("http://api.coinbase.com/v2/prices/BTC-USD/spot"))
+        assertFalse(com.example.bot.BotSafeHttp.isAllowedPublicHttpsUrl("https://localhost/secret"))
+        assertFalse(com.example.bot.BotSafeHttp.isAllowedPublicHttpsUrl("https://127.0.0.1/admin"))
+        assertFalse(com.example.bot.BotSafeHttp.isAllowedPublicHttpsUrl("https://169.254.169.254/latest/meta-data"))
+        assertFalse(com.example.bot.BotSafeHttp.isAllowedPublicHttpsUrl("https://10.0.0.1/internal"))
+        assertFalse(com.example.bot.BotSafeHttp.isAllowedPublicHttpsUrl("https://192.168.1.5/router"))
+        assertFalse(com.example.bot.BotSafeHttp.isAllowedPublicHttpsUrl("https://172.16.0.10/api"))
+        assertFalse(com.example.bot.BotSafeHttp.isAllowedPublicHttpsUrl("https://hidden.onion/api"))
+        assertEquals(
+            "97500.50",
+            com.example.bot.BotSafeHttp.extractJsonPath("""{"data":{"amount":"97500.50","currency":"USD"}}""", "data.amount")
+        )
+
+        // 2. Encode/decode round-trip, legacy array upgrade & drag-and-drop block reordering
+        val chanFlow = com.example.bot.BotFlowTemplates.channelManagerFlow()
+        val decoded = com.example.bot.BotFlowDocument.decode(chanFlow.encode())
+        assertEquals(chanFlow.blocks.size, decoded.blocks.size)
+        assertTrue(decoded.adminOnlyInGroups)
+        assertTrue(decoded.requiresAdminForAnyBlock())
+
+        val moved = decoded.moveBlock(0, 1)
+        assertEquals(decoded.blocks[1].id, moved.blocks[0].id)
+        assertEquals(decoded.blocks[0].id, moved.blocks[1].id)
+
+        val legacyUpgraded = com.example.bot.BotFlowDocument.decode("""[{"cmd":"/hi","reply":"Hello there!"}]""")
+        assertEquals(2, legacyUpgraded.blocks.size)
+        assertEquals("/hi", legacyUpgraded.blocks[0].param)
+        assertEquals("Hello there!", legacyUpgraded.blocks[1].param)
+        assertTrue(BotEngine.parseCommands(chanFlow.encode()).any { it.first == "/post" })
+
+        // 3. Presets include all 7 editable flow-backed bots & games
+        val presets = BotEngine.createBuiltInPresets(1_800_000_000L)
+        assertTrue(presets.size >= 7)
+        val chanBot = presets.first { it.gameKind == BotEngine.KIND_CHANNEL_MANAGER }
+        val rpsBot = presets.first { it.gameKind == BotEngine.KIND_DUEL_RPS }
+        val quizBot = presets.first { it.gameKind == BotEngine.KIND_QUIZ }
+
+        // 4. Admin-only enforcement in groups: MEMBER blocked, ADMIN allowed
+        val memberRun = com.example.bot.BotFlowExecutor.execute(
+            doc = chanFlow,
+            ctx = com.example.bot.BotExecutionContext(
+                bot = chanBot,
+                inputText = "/post Weekly update",
+                senderName = "Bob",
+                senderRole = com.example.data.GroupRoles.MEMBER,
+                isGroup = true,
+                dryRun = true
+            )
+        )
+        assertTrue(memberRun.matched)
+        assertFalse(memberRun.allowed)
+        assertNotNull(memberRun.deniedReason)
+
+        val adminRun = com.example.bot.BotFlowExecutor.execute(
+            doc = chanFlow,
+            ctx = com.example.bot.BotExecutionContext(
+                bot = chanBot,
+                inputText = "/post Weekly update",
+                senderName = "Alice",
+                senderRole = com.example.data.GroupRoles.ADMIN,
+                isGroup = true,
+                dryRun = true
+            )
+        )
+        assertTrue(adminRun.matched)
+        assertTrue(adminRun.allowed)
+        val emittedCard = adminRun.actions.filterIsInstance<com.example.bot.BotEmittedAction.InteractiveCard>().firstOrNull()
+        assertNotNull(emittedCard)
+        assertTrue(emittedCard!!.payload.body.contains("Weekly update"))
+        assertTrue(emittedCard.payload.adminOnly)
+
+        // 5. Interactive game cards allow regular members to tap inline buttons
+        val rpsFlow = com.example.bot.BotFlowTemplates.rpsDuelFlow()
+        val rpsTap = com.example.bot.BotFlowExecutor.execute(
+            doc = rpsFlow,
+            ctx = com.example.bot.BotExecutionContext(
+                bot = rpsBot,
+                inputText = "rps_rock",
+                senderName = "Bob",
+                senderRole = com.example.data.GroupRoles.MEMBER,
+                isGroup = true,
+                isButtonTapOnPostedCard = true,
+                dryRun = true,
+                randomSeed = 7
+            )
+        )
+        assertTrue(rpsTap.matched)
+        assertTrue(rpsTap.allowed)
+        assertTrue(rpsTap.actions.any { it is com.example.bot.BotEmittedAction.UpdateScore })
+        assertTrue(rpsTap.actions.any { it is com.example.bot.BotEmittedAction.ReplyText })
+
+        // Quiz answer scoring works
+        val quizTap = com.example.bot.BotFlowExecutor.execute(
+            doc = com.example.bot.BotFlowTemplates.triviaQuizFlow(),
+            ctx = com.example.bot.BotExecutionContext(
+                bot = quizBot,
+                inputText = "quiz_ok",
+                senderName = "Sara",
+                senderRole = com.example.data.GroupRoles.MEMBER,
+                isGroup = true,
+                isButtonTapOnPostedCard = true,
+                dryRun = true
+            )
+        )
+        assertTrue(quizTap.allowed)
+        assertEquals(10, quizTap.actions.filterIsInstance<com.example.bot.BotEmittedAction.UpdateScore>().first().newScore)
+
+        // 6. BotCardPayload JSON round-trip
+        val cardJson = emittedCard.payload.toJsonString()
+        val cardParsed = com.example.bot.BotCardPayload.fromJsonString(cardJson)
+        assertNotNull(cardParsed)
+        assertEquals(emittedCard.payload.title, cardParsed!!.title)
+        assertEquals(emittedCard.payload.buttons.size, cardParsed.buttons.size)
+        assertTrue(cardParsed.adminOnly)
+    }
+
+    @Test
+    fun localizationParityAndRtlHelpersWork() {
+        fun resolveResFile(relative: String): java.io.File {
+            val f1 = java.io.File(relative)
+            if (f1.exists()) return f1
+            return java.io.File("app/$relative")
+        }
+
+        fun parseStringResources(file: java.io.File): Map<String, String> {
+            assertTrue("Missing resource file: ${file.path}", file.exists())
+            val dbf = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+            val doc = dbf.newDocumentBuilder().parse(file)
+            val nodes = doc.getElementsByTagName("string")
+            val map = linkedMapOf<String, String>()
+            for (i in 0 until nodes.length) {
+                val el = nodes.item(i) as org.w3c.dom.Element
+                val name = el.getAttribute("name")
+                val value = el.textContent ?: ""
+                assertFalse("Duplicate string key '$name' in ${file.path}", map.containsKey(name))
+                map[name] = value
+            }
+            return map
+        }
+
+        val en = parseStringResources(resolveResFile("src/main/res/values/strings.xml"))
+        val fa = parseStringResources(resolveResFile("src/main/res/values-fa/strings.xml"))
+        val ar = parseStringResources(resolveResFile("src/main/res/values-ar/strings.xml"))
+
+        val missingInFa = en.keys - fa.keys
+        val extraInFa = fa.keys - en.keys
+        assertTrue("Missing keys in values-fa: $missingInFa", missingInFa.isEmpty())
+        assertTrue("Extra keys in values-fa: $extraInFa", extraInFa.isEmpty())
+
+        val missingInAr = en.keys - ar.keys
+        val extraInAr = ar.keys - en.keys
+        assertTrue("Missing keys in values-ar: $missingInAr", missingInAr.isEmpty())
+        assertTrue("Extra keys in values-ar: $extraInAr", extraInAr.isEmpty())
+
+        val placeholderRegex = Regex("""%\d+\$[sd]""")
+        for (key in en.keys) {
+            val enVal = en.getValue(key)
+            val faVal = fa.getValue(key)
+            val arVal = ar.getValue(key)
+            assertTrue("Blank EN value for $key", enVal.isNotBlank())
+            assertTrue("Blank FA value for $key", faVal.isNotBlank())
+            assertTrue("Blank AR value for $key", arVal.isNotBlank())
+
+            val enPlaceholders = placeholderRegex.findAll(enVal).map { it.value }.sorted().toList()
+            val faPlaceholders = placeholderRegex.findAll(faVal).map { it.value }.sorted().toList()
+            val arPlaceholders = placeholderRegex.findAll(arVal).map { it.value }.sorted().toList()
+            assertEquals("Placeholder mismatch in FA for $key", enPlaceholders, faPlaceholders)
+            assertEquals("Placeholder mismatch in AR for $key", enPlaceholders, arPlaceholders)
+        }
+
+        assertEquals(androidx.compose.ui.unit.LayoutDirection.Rtl, com.example.ui.theme.LocaleHelper.layoutDirectionFor("fa"))
+        assertEquals(androidx.compose.ui.unit.LayoutDirection.Rtl, com.example.ui.theme.LocaleHelper.layoutDirectionFor("ar"))
+        assertEquals(androidx.compose.ui.unit.LayoutDirection.Ltr, com.example.ui.theme.LocaleHelper.layoutDirectionFor("en"))
+        assertEquals("\u20666/7\u2069", com.example.ui.theme.LocaleHelper.ltrIsolate("6/7"))
+
+        val defaults = com.example.data.ChatFolderDefaults.defaultFolders()
+        assertTrue(defaults.all { com.example.data.ChatFolderDefaults.isDefaultTitleForId(it) })
+        val custom = defaults.first().copy(title = "My Custom Tab")
+        assertFalse(com.example.data.ChatFolderDefaults.isDefaultTitleForId(custom))
+    }
+
+    @Test
+    fun smartAvatarEmojiTwinAndSuggestionEngineWork() {
+        // 1. Curated twin library is rich and all twins have valid specs
+        assertTrue(com.example.avatar.AvatarEmojiTwinEngine.curatedEntries.size >= 70)
+        com.example.avatar.AvatarEmojiTwinEngine.curatedEntries.forEach { entry ->
+            val spec = com.example.avatar.AvatarEmojiTwinEngine.specFor(entry.emoji)
+            assertEquals(entry.emoji, spec.emoji)
+        }
+
+        // 2. Arbitrary unknown Unicode emojis deterministically generate coherent twins
+        val custom1 = com.example.avatar.AvatarEmojiTwinEngine.specFor("🦄")
+        val custom2 = com.example.avatar.AvatarEmojiTwinEngine.specFor("🦄")
+        assertEquals(custom1, custom2)
+        assertEquals("🦄", custom1.emoji)
+
+        // 3. Round-trip twin animation encoding for chat STICKER messages
+        val encoded = com.example.avatar.AvatarEmojiTwinEngine.encodeTwinAnim("🥶")
+        assertTrue(com.example.avatar.AvatarEmojiTwinEngine.isTwinAnim(encoded))
+        assertEquals("🥶", com.example.avatar.AvatarEmojiTwinEngine.decodeTwinEmoji(encoded))
+        assertNull(com.example.avatar.AvatarEmojiTwinEngine.decodeTwinEmoji("WAVE"))
+
+        // 4. Expanded animated sticker pack covers all categories with unique IDs
+        val stickers = com.example.avatar.AnimatedStickerId.entries
+        assertTrue("Expected >= 24 animated stickers, got ${stickers.size}", stickers.size >= 24)
+        val nonAllCategories = com.example.avatar.StickerCategory.entries.filter { it != com.example.avatar.StickerCategory.ALL }
+        nonAllCategories.forEach { cat ->
+            assertTrue("Category $cat has no stickers", stickers.any { it.category == cat })
+        }
+
+        // 5. Quad-lingual SmartEmojiStickerEngine suggestions (Persian, Finglish, Arabic, English + elongated + raw emoji)
+        val faGreet = com.example.avatar.SmartEmojiStickerEngine.suggest("سلام چطوری")
+        assertTrue(faGreet.suggestedEmojis.contains("👋"))
+        assertTrue(faGreet.suggestedStickers.contains(com.example.avatar.AnimatedStickerId.WAVE))
+
+        val faLaugh = com.example.avatar.SmartEmojiStickerEngine.suggest("میخندم پاره شدم 😂")
+        assertEquals("😂", faLaugh.suggestedEmojis.first())
+        assertTrue(faLaugh.suggestedStickers.contains(com.example.avatar.AnimatedStickerId.LAUGH))
+
+        val faParty = com.example.avatar.SmartEmojiStickerEngine.suggest("تبرییییییک تولدت مبارک")
+        assertTrue(faParty.suggestedEmojis.contains("🎉"))
+        assertTrue(faParty.suggestedStickers.contains(com.example.avatar.AnimatedStickerId.HYPE))
+
+        val finglish = com.example.avatar.SmartEmojiStickerEngine.suggest("mersi azizam damet garm")
+        assertTrue(finglish.suggestedEmojis.contains("🙏"))
+        assertTrue(finglish.suggestedStickers.contains(com.example.avatar.AnimatedStickerId.THANKS))
+
+        val arabic = com.example.avatar.SmartEmojiStickerEngine.suggest("شكرا حبيبي")
+        assertTrue(arabic.suggestedEmojis.isNotEmpty())
+        assertTrue(arabic.suggestedStickers.isNotEmpty())
+
+        val english = com.example.avatar.SmartEmojiStickerEngine.suggest("congrats fire gg")
+        assertTrue(english.suggestedEmojis.contains("🔥") || english.suggestedEmojis.contains("🎉"))
+        assertTrue(english.suggestedStickers.isNotEmpty())
+
+        // 6. Pasting ANY unknown emoji in picker search synthesizes a live twin at index 0
+        val filtered = com.example.avatar.SmartEmojiStickerEngine.filterEmojis("🦋", com.example.avatar.EmojiTwinCategory.ALL)
+        assertEquals("🦋", filtered.first().emoji)
+
+        // 7. Arabic letter normalization unifies ي/ك -> ی/ک
+        assertEquals("سلام چطوری", com.example.avatar.SmartEmojiStickerEngine.normalize("سَلام چطوري"))
+    }
 }
+

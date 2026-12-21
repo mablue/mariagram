@@ -493,8 +493,13 @@ object BotEngine {
     }
 
     fun parseCommands(commandsJson: String): List<Pair<String, String>> {
+        val trimmed = commandsJson.trim()
+        if (trimmed.startsWith("{")) {
+            val doc = com.example.bot.BotFlowDocument.decode(trimmed)
+            return doc.toLegacyCommandPairs()
+        }
         return runCatching {
-            val arr = JSONArray(commandsJson)
+            val arr = JSONArray(trimmed)
             (0 until arr.length()).mapNotNull { i ->
                 val obj = arr.getJSONObject(i)
                 val cmd = obj.optString("cmd")
@@ -504,32 +509,8 @@ object BotEngine {
         }.getOrDefault(emptyList())
     }
 
-    fun templateCommandsFor(gameKind: String): List<Pair<String, String>> = when (gameKind) {
-        KIND_CHANNEL_MANAGER -> listOf(
-            "/post" to "Ready to publish broadcast post with auto-signature & CTA button.",
-            "/schedule" to "Post queued for scheduled delivery to channel subscribers.",
-            "/signature" to "Auto-signature enabled: — Sent via @channel_mgr_bot",
-            "/autopin" to "Auto-pin enabled for important announcements & updates.",
-            "/cta" to "Inline CTA button attached: [Open Channel] [Share]"
-        )
-        KIND_GROUP_ADMIN -> listOf(
-            "/welcome" to "Welcome to the group! Read /rules before posting.",
-            "/rules" to "No spam, no unsolicited links, keep discussions respectful.",
-            "/antiflood" to "Anti-flood armed: max 4 messages / 10s • auto-mute 1h.",
-            "/warn" to "Member warned (1/3). Next violation triggers temporary mute.",
-            "/mute" to "Member muted for 60 minutes by Group Admin Bot.",
-            "/filter" to "Link & forbidden-word filter active for non-admin members."
-        )
-        KIND_DUEL_RPS -> listOf(
-            "/duel" to "⚔️ Group RPS Duel started! Share this card in a group to challenge a friend.",
-            "/score" to "🏆 Current duel streak record updated."
-        )
-        KIND_TICTACTOE -> listOf(
-            "/duel" to "⚔️ Tic-Tac-Toe Duel challenge! Send to a group to play.",
-            "/score" to "🏆 Best duel score recorded."
-        )
-        else -> listOf("/info" to "Powered by Mariagram Bot Studio")
-    }
+    fun templateCommandsFor(gameKind: String): List<Pair<String, String>> =
+        com.example.bot.BotFlowTemplates.forKind(gameKind).toLegacyCommandPairs()
 
     fun evaluateSlashCommand(bot: BotAppEntity, rawInput: String): String {
         val clean = rawInput.trim()
@@ -570,17 +551,20 @@ object BotEngine {
         val (p2, s2) = makePair()
         val (p3, s3) = makePair()
         val (p4, s4) = makePair()
+        val (p5, s5) = makePair()
+        val (p6, s6) = makePair()
+        val (p7, s7) = makePair()
         return listOf(
             BotAppEntity(
                 botId = "preset_channel_manager",
                 name = "Channel Manager Pro",
                 username = "channel_mgr_bot",
-                description = "Broadcast scheduler, auto-signature, auto-pin, inline CTA buttons & link filter for channels.",
+                description = "Admin-only visual flow: /post announcement card with buttons, /autopin & /poll creator.",
                 botPubkey = p1,
                 botSecretHex = s1,
                 appType = "BOT",
                 gameKind = KIND_CHANNEL_MANAGER,
-                commandsJson = buildCommandsJson(templateCommandsFor(KIND_CHANNEL_MANAGER)),
+                commandsJson = com.example.bot.BotFlowTemplates.channelManagerFlow().encode(),
                 highScore = 0,
                 isActive = true,
                 createdAt = nowSec
@@ -589,12 +573,12 @@ object BotEngine {
                 botId = "preset_group_guardian",
                 name = "Group Guardian Admin",
                 username = "group_admin_bot",
-                description = "Automated group moderator with anti-flood mute, welcome rules, warnings & word filter.",
+                description = "Admin-protected moderator flow: welcome card with Agree button, link blocker, delete, warn & mute.",
                 botPubkey = p2,
                 botSecretHex = s2,
                 appType = "BOT",
                 gameKind = KIND_GROUP_ADMIN,
-                commandsJson = buildCommandsJson(templateCommandsFor(KIND_GROUP_ADMIN)),
+                commandsJson = com.example.bot.BotFlowTemplates.groupGuardianFlow().encode(),
                 highScore = 0,
                 isActive = true,
                 createdAt = nowSec - 1
@@ -603,12 +587,12 @@ object BotEngine {
                 botId = "preset_game_rps_duel",
                 name = "Group Duel Arena",
                 username = "duel_arena_bot",
-                description = "Challenge group members to Rock-Paper-Scissors duels with live streak tracking.",
+                description = "Interactive chat card game: challenge group members with Rock / Paper / Scissors buttons & streak score.",
                 botPubkey = p3,
                 botSecretHex = s3,
                 appType = "GAME",
                 gameKind = KIND_DUEL_RPS,
-                commandsJson = buildCommandsJson(templateCommandsFor(KIND_DUEL_RPS)),
+                commandsJson = com.example.bot.BotFlowTemplates.rpsDuelFlow().encode(),
                 highScore = 0,
                 isActive = true,
                 createdAt = nowSec - 2
@@ -617,15 +601,57 @@ object BotEngine {
                 botId = "preset_game_tictactoe",
                 name = "Tic-Tac-Toe Duel",
                 username = "xo_duel_bot",
-                description = "Share XO duel cards inside groups to challenge friends or practice vs AI.",
+                description = "Share interactive XO duel cards right inside any group chat.",
                 botPubkey = p4,
                 botSecretHex = s4,
                 appType = "GAME",
                 gameKind = KIND_TICTACTOE,
-                commandsJson = buildCommandsJson(templateCommandsFor(KIND_TICTACTOE)),
+                commandsJson = com.example.bot.BotFlowTemplates.ticTacToeFlow().encode(),
                 highScore = 0,
                 isActive = true,
                 createdAt = nowSec - 3
+            ),
+            BotAppEntity(
+                botId = "preset_game_quiz",
+                name = "Trivia Quiz Master",
+                username = "quiz_master_bot",
+                description = "Editable quiz card flow with multiple-choice buttons, instant feedback & point scoring.",
+                botPubkey = p5,
+                botSecretHex = s5,
+                appType = "GAME",
+                gameKind = KIND_QUIZ,
+                commandsJson = com.example.bot.BotFlowTemplates.triviaQuizFlow().encode(),
+                highScore = 0,
+                isActive = true,
+                createdAt = nowSec - 4
+            ),
+            BotAppEntity(
+                botId = "preset_game_dice",
+                name = "Dice & Coin Arena",
+                username = "dice_coin_bot",
+                description = "Random number & coin flip card flow with live roll counter and replay buttons.",
+                botPubkey = p6,
+                botSecretHex = s6,
+                appType = "GAME",
+                gameKind = KIND_DICE,
+                commandsJson = com.example.bot.BotFlowTemplates.diceDuelFlow().encode(),
+                highScore = 0,
+                isActive = true,
+                createdAt = nowSec - 5
+            ),
+            BotAppEntity(
+                botId = "preset_api_reader",
+                name = "Live HTTPS API Reader",
+                username = "api_bridge_bot",
+                description = "Example safe JSON API flow fetching live public HTTPS data into an interactive chat card.",
+                botPubkey = p7,
+                botSecretHex = s7,
+                appType = "BOT",
+                gameKind = KIND_CUSTOM_APP,
+                commandsJson = com.example.bot.BotFlowTemplates.apiBridgeFlow().encode(),
+                highScore = 0,
+                isActive = true,
+                createdAt = nowSec - 6
             )
         )
     }

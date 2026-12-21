@@ -330,6 +330,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setAppLanguage(lang: String) {
+        com.example.ui.theme.LocaleHelper.saveLanguage(getApplication(), lang)
         viewModelScope.launch {
             repo.setAppLanguage(lang)
         }
@@ -841,6 +842,12 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { repo.sendAvatarSticker(key, sticker.pose, sticker.name) }
     }
 
+    fun sendEmojiTwin(emoji: String) {
+        val key = _activeDialogKey.value ?: return
+        val animName = com.example.avatar.AvatarEmojiTwinEngine.encodeTwinAnim(emoji)
+        viewModelScope.launch { repo.sendAvatarSticker(key, AvatarPose.WAVE, animName) }
+    }
+
     fun setSafeVisualMode(mode: com.example.safety.SafeVisualMode) {
         viewModelScope.launch { repo.setSafeVisualMode(mode) }
     }
@@ -886,6 +893,51 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     ) {
         viewModelScope.launch {
             repo.editBotOrApp(botId, name, username, description, appType, gameKind, commands)
+        }
+    }
+
+    fun createBotFlow(
+        name: String,
+        username: String,
+        description: String,
+        appType: String,
+        gameKind: String,
+        flowJson: String
+    ) {
+        viewModelScope.launch {
+            repo.createBotOrAppFlow(name, username, description, appType, gameKind, flowJson)
+        }
+    }
+
+    fun editBotFlow(
+        botId: String,
+        name: String,
+        username: String,
+        description: String,
+        appType: String,
+        gameKind: String,
+        flowJson: String
+    ) {
+        viewModelScope.launch {
+            repo.editBotOrAppFlow(botId, name, username, description, appType, gameKind, flowJson)
+        }
+    }
+
+    fun duplicateBot(bot: BotAppEntity) {
+        viewModelScope.launch {
+            repo.duplicateBotOrApp(bot.botId)
+        }
+    }
+
+    fun executeBotCardButton(
+        dialogKey: String,
+        card: com.example.bot.BotCardPayload,
+        button: com.example.bot.BotCardButton,
+        onLaunchGame: (BotAppEntity) -> Unit
+    ) {
+        viewModelScope.launch {
+            val launch = repo.executeBotCardButton(dialogKey, card, button)
+            if (launch != null) onLaunchGame(launch)
         }
     }
 

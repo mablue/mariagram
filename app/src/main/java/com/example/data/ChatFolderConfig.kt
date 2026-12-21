@@ -34,6 +34,20 @@ object ChatFolderDefaults {
     const val ID_GROUPS = "groups"
     const val ID_CHANNELS = "channels"
 
+    fun isDefaultTitleForId(folder: ChatFolderConfig): Boolean = when (folder.id) {
+        ID_ALL -> folder.title.equals("All", ignoreCase = true)
+        ID_UNREAD -> folder.title.equals("Unread", ignoreCase = true)
+        ID_PERSONAL -> folder.title.equals("Personal", ignoreCase = true)
+        ID_GROUPS -> folder.title.equals("Groups", ignoreCase = true)
+        ID_CHANNELS -> folder.title.equals("Channels", ignoreCase = true)
+        "preset_contacts" -> folder.title.equals("Contacts", ignoreCase = true)
+        "preset_work" -> folder.title.equals("Work", ignoreCase = true)
+        "preset_news" -> folder.title.equals("News", ignoreCase = true)
+        "preset_unmuted" -> folder.title.equals("Important", ignoreCase = true)
+        "preset_family" -> folder.title.equals("Family", ignoreCase = true)
+        else -> false
+    }
+
     fun defaultFolders(): List<ChatFolderConfig> = listOf(
         ChatFolderConfig(
             id = ID_ALL,

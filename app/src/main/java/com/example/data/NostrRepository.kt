@@ -1151,6 +1151,8 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 val summary = "Verified ${verifiedLive.size}/${toProbe.size} live backups • ${connectedNow.size}/${active.size} active connected"
                 emitRelayFailoverStatus(summary)
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
             emitRelayFailoverStatus("Heal retry queued (${e.message?.take(36) ?: "offline"})")
         } finally {
@@ -3255,7 +3257,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         )
         saveDraft(dialogKey, "")
         if (messageType == "TEXT" && text.startsWith("/")) {
-            evaluateChatSlashCommand(dialogKey, text)
+            evaluateChatSlashCommand(dialogKey, text, triggerEventId = eventId)
         }
         return true
     }
@@ -3349,6 +3351,77 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         _actionNotice.value = "Updated ${updated.name}"
     }
 
+    suspend fun createBotOrAppFlow(
+        name: String,
+        username: String,
+        description: String,
+        appType: String,
+        gameKind: String,
+        flowJson: String
+    ): BotAppEntity = withContext(Dispatchers.IO) {
+        val secHex = NostrCrypto.generateSecretKeyHex()
+        val pubHex = NostrCrypto.derivePublicKeyHex(secHex) ?: secHex
+        val bot = BotAppEntity(
+            botId = BotEngine.generateBotId(name),
+            name = name.trim().take(48),
+            username = username.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9_]"), "").ifEmpty { "my_flow_bot" },
+            description = description.trim().take(240),
+            botPubkey = pubHex,
+            botSecretHex = secHex,
+            appType = appType,
+            gameKind = gameKind,
+            commandsJson = flowJson,
+            highScore = 0,
+            isActive = true,
+            createdAt = NostrEvent.unixNow()
+        )
+        db.botAppDao().upsert(bot)
+        _actionNotice.value = "Created flow bot ${bot.name}"
+        bot
+    }
+
+    suspend fun editBotOrAppFlow(
+        botId: String,
+        name: String,
+        username: String,
+        description: String,
+        appType: String,
+        gameKind: String,
+        flowJson: String
+    ) = withContext(Dispatchers.IO) {
+        val existing = db.botAppDao().getById(botId) ?: return@withContext
+        val updated = existing.copy(
+            name = name.trim().take(48).ifEmpty { existing.name },
+            username = username.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9_]"), "").ifEmpty { existing.username },
+            description = description.trim().take(240),
+            appType = appType,
+            gameKind = gameKind,
+            commandsJson = flowJson
+        )
+        db.botAppDao().upsert(updated)
+        _actionNotice.value = "Saved visual flow for ${updated.name}"
+    }
+
+    suspend fun duplicateBotOrApp(botId: String): BotAppEntity? = withContext(Dispatchers.IO) {
+        val src = db.botAppDao().getById(botId) ?: return@withContext null
+        val secHex = NostrCrypto.generateSecretKeyHex()
+        val pubHex = NostrCrypto.derivePublicKeyHex(secHex) ?: secHex
+        val copy = src.copy(
+            botId = BotEngine.generateBotId("${src.name}_copy"),
+            name = "${src.name} (Copy)".take(48),
+            username = "${src.username}_copy".take(28),
+            botPubkey = pubHex,
+            botSecretHex = secHex,
+            highScore = 0,
+            likeCount = 0,
+            isLikedByMe = false,
+            createdAt = NostrEvent.unixNow()
+        )
+        db.botAppDao().upsert(copy)
+        _actionNotice.value = "Cloned ${src.name} — edit its flow blocks to customize!"
+        copy
+    }
+
     suspend fun toggleBotLike(botId: String) = withContext(Dispatchers.IO) {
         val bot = db.botAppDao().getById(botId) ?: return@withContext
         val nextLiked = !bot.isLikedByMe
@@ -3371,7 +3444,23 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
     }
 
+    private suspend fun resolveSelfGroupRole(dialogKey: String): Pair<Boolean, String> {
+        if (!isGroupDialog(dialogKey)) return false to GroupRoles.OWNER
+        val selfPub = _selfPubkey.value ?: return true to GroupRoles.MEMBER
+        val chatKey = extractGroupChatKey(dialogKey) ?: return true to GroupRoles.MEMBER
+        val group = db.groupDao().getByKey(chatKey)
+        val member = db.groupDao().getMember(chatKey, selfPub)
+        val role = member?.role ?: if (group?.ownerPubkey == selfPub) GroupRoles.OWNER else GroupRoles.MEMBER
+        return true to role
+    }
+
     suspend fun sendMiniAppCard(dialogKey: String, bot: BotAppEntity): Boolean = withContext(Dispatchers.IO) {
+        val (isGroup, role) = resolveSelfGroupRole(dialogKey)
+        val flowDoc = com.example.bot.BotFlowDocument.decode(bot.commandsJson)
+        if (isGroup && !GroupRoles.isPrivileged(role) && (flowDoc.adminOnlyInGroups || flowDoc.requiresAdminForAnyBlock())) {
+            _actionNotice.value = "Only group admins or owners can deploy this bot in a group."
+            return@withContext false
+        }
         val payload = JSONObject()
             .put("botId", bot.botId)
             .put("name", bot.name)
@@ -3391,25 +3480,219 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         )
     }
 
-    private suspend fun evaluateChatSlashCommand(dialogKey: String, text: String) {
+    private suspend fun applyEmittedBotActions(
+        dialogKey: String,
+        bot: BotAppEntity,
+        actions: List<com.example.bot.BotEmittedAction>,
+        triggerEventId: String? = null
+    ): BotAppEntity? {
+        val now = NostrEvent.unixNow()
+        var launchTarget: BotAppEntity? = null
+        val selfPub = _selfPubkey.value
+        val senderName = selfPub?.let { db.profileDao().getByPubkey(it)?.name }?.takeIf { it.isNotBlank() } ?: "User"
+        val groupChatKey = if (isGroupDialog(dialogKey)) extractGroupChatKey(dialogKey) else null
+        val group = groupChatKey?.let { db.groupDao().getByKey(it) }
+
+        actions.forEach { action ->
+            when (action) {
+                is com.example.bot.BotEmittedAction.ReplyText -> {
+                    db.messageDao().insertIgnore(
+                        MessageEntity(
+                            eventId = "botreply_${now}_${System.nanoTime()}",
+                            dialogKey = dialogKey,
+                            senderPubkey = bot.botPubkey,
+                            isOutgoing = false,
+                            dateSec = now,
+                            text = "[@${bot.username}] ${action.text}",
+                            unread = false,
+                            messageType = "TEXT"
+                        )
+                    )
+                }
+                is com.example.bot.BotEmittedAction.InteractiveCard -> {
+                    val cardJson = action.payload.toJsonString()
+                    // Publish inside group/channel only when allowed; always persist local chat card immediately.
+                    if (isGroupDialog(dialogKey) && group != null && secretBytes != null) {
+                        sendStructuredMessage(
+                            dialogKey = dialogKey,
+                            text = "${action.payload.title}\n${action.payload.body}",
+                            messageType = "BOT_CARD",
+                            extraJson = cardJson,
+                            extraTags = listOf(listOf("t", "mariagram-bot-card"))
+                        )
+                    } else {
+                        db.messageDao().insertIgnore(
+                            MessageEntity(
+                                eventId = "botcard_${now}_${System.nanoTime()}",
+                                dialogKey = dialogKey,
+                                senderPubkey = bot.botPubkey,
+                                isOutgoing = false,
+                                dateSec = now,
+                                text = "${action.payload.title}\n${action.payload.body}",
+                                unread = false,
+                                messageType = "BOT_CARD",
+                                extraJson = cardJson
+                            )
+                        )
+                    }
+                }
+                is com.example.bot.BotEmittedAction.CreatePoll -> {
+                    sendPollMessage(dialogKey, action.question, action.options)
+                }
+                is com.example.bot.BotEmittedAction.PinLatestMessage -> {
+                    val latest = triggerEventId?.let { db.messageDao().getByEventId(it) }
+                        ?: selfPub?.let { db.messageDao().getRecentBySender(dialogKey, it, now - 86_400L).firstOrNull() }
+                    if (latest != null) pinMessage(dialogKey, latest)
+                }
+                is com.example.bot.BotEmittedAction.SetAutoDelete -> {
+                    setAutoDeleteTimer(dialogKey, action.seconds)
+                }
+                is com.example.bot.BotEmittedAction.WarnMember -> {
+                    db.messageDao().insertIgnore(
+                        MessageEntity(
+                            eventId = "botwarn_${now}_${System.nanoTime()}",
+                            dialogKey = dialogKey,
+                            senderPubkey = bot.botPubkey,
+                            isOutgoing = false,
+                            dateSec = now,
+                            text = "⚠️ @${bot.username}: ${action.reason}",
+                            unread = false,
+                            messageType = "SYSTEM"
+                        )
+                    )
+                }
+                is com.example.bot.BotEmittedAction.DeleteTriggerMessage -> {
+                    if (!triggerEventId.isNullOrBlank()) {
+                        deleteMessage(triggerEventId)
+                    }
+                }
+                is com.example.bot.BotEmittedAction.MuteMember -> {
+                    _actionNotice.value = "@${bot.username}: muted rule applied for ${action.durationMinutes}m ($senderName)"
+                }
+                is com.example.bot.BotEmittedAction.LaunchGame -> {
+                    launchTarget = bot.copy(gameKind = action.gameKind, appType = "GAME")
+                }
+                is com.example.bot.BotEmittedAction.Notice -> {
+                    _actionNotice.value = action.text
+                }
+                is com.example.bot.BotEmittedAction.UpdateScore -> {
+                    updateBotHighScore(bot.botId, action.newScore)
+                }
+            }
+        }
+        return launchTarget
+    }
+
+    private suspend fun evaluateChatSlashCommand(
+        dialogKey: String,
+        text: String,
+        triggerEventId: String? = null
+    ) {
+        val (isGroup, role) = resolveSelfGroupRole(dialogKey)
+        val chatKey = if (isGroup) extractGroupChatKey(dialogKey) else null
+        val group = chatKey?.let { db.groupDao().getByKey(it) }
+        val selfName = _selfPubkey.value?.let { db.profileDao().getByPubkey(it)?.name }?.takeIf { it.isNotBlank() } ?: "You"
         val bots = db.botAppDao().getAll().filter { it.isActive }
-        val activeBot = bots.firstOrNull { b ->
-            BotEngine.parseCommands(b.commandsJson).any { (cmd, _) -> text.startsWith(cmd, ignoreCase = true) }
-        } ?: bots.firstOrNull() ?: return
-        val reply = BotEngine.evaluateSlashCommand(activeBot, text)
+        if (bots.isEmpty()) return
+
+        for (bot in bots) {
+            val doc = com.example.bot.BotFlowDocument.decode(bot.commandsJson)
+            val result = com.example.bot.BotFlowExecutor.execute(
+                doc = doc,
+                ctx = com.example.bot.BotExecutionContext(
+                    bot = bot,
+                    inputText = text,
+                    senderName = selfName,
+                    senderRole = role,
+                    isGroup = isGroup,
+                    isChannel = group?.isChannel == true,
+                    chatName = group?.name ?: "Chat",
+                    isButtonTapOnPostedCard = false,
+                    dryRun = false
+                )
+            )
+            if (!result.matched) continue
+            if (!result.allowed) {
+                _actionNotice.value = result.deniedReason ?: "Only group admins or owners can run this bot command."
+                return
+            }
+            applyEmittedBotActions(dialogKey, bot, result.actions, triggerEventId)
+            return
+        }
+
+        // Legacy fallback if no flow block matched a slash command
+        val fallbackBot = bots.firstOrNull() ?: return
+        val fallbackDoc = com.example.bot.BotFlowDocument.decode(fallbackBot.commandsJson)
+        if (isGroup && !GroupRoles.isPrivileged(role) && fallbackDoc.adminOnlyInGroups) {
+            _actionNotice.value = "Only group admins or owners can run bot commands in this group."
+            return
+        }
+        val reply = BotEngine.evaluateSlashCommand(fallbackBot, text)
         val now = NostrEvent.unixNow()
         db.messageDao().insertIgnore(
             MessageEntity(
                 eventId = "botreply_${now}_${System.nanoTime()}",
                 dialogKey = dialogKey,
-                senderPubkey = activeBot.botPubkey,
+                senderPubkey = fallbackBot.botPubkey,
                 isOutgoing = false,
                 dateSec = now,
-                text = "[@${activeBot.username}] $reply",
+                text = "[@${fallbackBot.username}] $reply",
                 unread = false,
                 messageType = "TEXT"
             )
         )
+    }
+
+    suspend fun executeBotCardButton(
+        dialogKey: String,
+        card: com.example.bot.BotCardPayload,
+        button: com.example.bot.BotCardButton
+    ): BotAppEntity? = withContext(Dispatchers.IO) {
+        val (isGroup, role) = resolveSelfGroupRole(dialogKey)
+        if (isGroup && card.adminOnly && !GroupRoles.isPrivileged(role)) {
+            _actionNotice.value = "Only group admins or owners can use this button."
+            return@withContext null
+        }
+        val bot = db.botAppDao().getById(card.botId) ?: BotAppEntity(
+            botId = card.botId,
+            name = card.botName,
+            username = card.botUsername,
+            description = card.body,
+            botPubkey = card.botPubkey,
+            botSecretHex = "",
+            appType = if (BotEngine.isDuelBot(card.gameKind)) "GAME" else "BOT",
+            gameKind = card.gameKind,
+            commandsJson = com.example.bot.BotFlowTemplates.forKind(card.gameKind).encode(),
+            highScore = 0,
+            isActive = true,
+            createdAt = NostrEvent.unixNow()
+        )
+        val doc = com.example.bot.BotFlowDocument.decode(bot.commandsJson)
+        val chatKey = if (isGroup) extractGroupChatKey(dialogKey) else null
+        val group = chatKey?.let { db.groupDao().getByKey(it) }
+        val selfName = _selfPubkey.value?.let { db.profileDao().getByPubkey(it)?.name }?.takeIf { it.isNotBlank() } ?: "You"
+        val res = com.example.bot.BotFlowExecutor.execute(
+            doc = doc,
+            ctx = com.example.bot.BotExecutionContext(
+                bot = bot,
+                inputText = button.action,
+                senderName = selfName,
+                senderRole = role,
+                isGroup = isGroup,
+                isChannel = group?.isChannel == true,
+                chatName = group?.name ?: "Chat",
+                isButtonTapOnPostedCard = true,
+                dryRun = false
+            )
+        )
+        if (!res.allowed) {
+            _actionNotice.value = res.deniedReason ?: "Only group admins or owners can use this action."
+            return@withContext null
+        }
+        if (res.matched) {
+            return@withContext applyEmittedBotActions(dialogKey, bot, res.actions)
+        }
+        null
     }
 
     suspend fun editMessage(eventId: String, newText: String) = withContext(Dispatchers.IO) {

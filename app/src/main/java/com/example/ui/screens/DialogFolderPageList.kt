@@ -1,12 +1,16 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -54,6 +59,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.avatar.AnimatedStickerId
 import com.example.data.ChatFolderConfig
 import com.example.data.CollectiveSnapshot
 import com.example.data.CollectiveVerdict
@@ -62,10 +68,11 @@ import com.example.data.MessageEntity
 import com.example.ui.components.NostrAvatar
 import com.example.ui.theme.LocalTelegramColors
 import com.example.ui.theme.TgBlue
+import com.example.ui.theme.TgBlueDeep
 import com.example.ui.theme.TgOnlineGreen
 import com.example.ui.theme.TgRoseError
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun DialogFolderPageList(
     folder: ChatFolderConfig?,
@@ -121,33 +128,23 @@ internal fun DialogFolderPageList(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Shield,
-                                contentDescription = "Anti-Spam Shield",
+                                contentDescription = stringResource(R.string.collective_safety_title),
                                 tint = TgOnlineGreen,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            val titleText = buildString {
-                                if (messageRequests.isNotEmpty()) {
-                                    append("${messageRequests.size} Message Request")
-                                    if (messageRequests.size > 1) append("s")
+                            val reqText = if (messageRequests.isNotEmpty()) stringResource(R.string.shield_req_count_fmt, messageRequests.size) else null
+                            val spamText = if (blockedSpamCount > 0) stringResource(R.string.shield_spam_count_fmt, blockedSpamCount) else null
+                            val qText = if (quarantinedMessages.isNotEmpty()) stringResource(R.string.shield_quarantine_count_fmt, quarantinedMessages.size) else null
+                            val alertText = if (reqText == null && spamText == null && qText == null && hasCollectiveQuarantine) {
+                                val qCount = collectiveSnapshot.rankedTargets.count {
+                                    it.verdict == CollectiveVerdict.COLLECTIVE_QUARANTINE
                                 }
-                                if (blockedSpamCount > 0) {
-                                    if (isNotEmpty()) append(" • ")
-                                    append("$blockedSpamCount Spam Blocked")
-                                }
-                                if (quarantinedMessages.isNotEmpty()) {
-                                    if (isNotEmpty()) append(" • ")
-                                    append("${quarantinedMessages.size} Quarantined")
-                                }
-                                if (isEmpty() && hasCollectiveQuarantine) {
-                                    val qCount = collectiveSnapshot.rankedTargets.count {
-                                        it.verdict == CollectiveVerdict.COLLECTIVE_QUARANTINE
-                                    }
-                                    append("$qCount Collective Quarantine Alert(s)")
-                                }
-                            }
+                                stringResource(R.string.shield_collective_alert_fmt, qCount)
+                            } else null
+                            val titleText = listOfNotNull(reqText, spamText, qText, alertText).joinToString(" • ")
                             Text(
                                 text = titleText,
                                 style = MaterialTheme.typography.titleSmall,
@@ -155,7 +152,7 @@ internal fun DialogFolderPageList(
                                 color = tg.textPrimary
                             )
                             Text(
-                                text = "Collective Shield • Inspect quarantined spam, restore false positives & audit reporters",
+                                text = stringResource(R.string.shield_banner_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tg.textSecondary,
                                 maxLines = 1,
@@ -167,7 +164,7 @@ internal fun DialogFolderPageList(
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
-                                text = "Inspect",
+                                text = stringResource(R.string.shield_inspect),
                                 color = TgBlue,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -182,6 +179,7 @@ internal fun DialogFolderPageList(
 
         if (folderDialogs.isEmpty() && archivedDialogs.isEmpty()) {
             val isCustomEmptyFolder = folder != null && !folder.isAllChats && !showArchivedView && searchQuery.isBlank()
+            val folderLabel = folder?.let { com.example.ui.components.localizedFolderTitle(it) }.orEmpty()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -192,66 +190,124 @@ internal fun DialogFolderPageList(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Surface(
-                        color = tg.accent.copy(alpha = 0.14f),
-                        shape = CircleShape,
-                        modifier = Modifier.size(76.dp)
+                    Box(
+                        modifier = Modifier.size(116.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isCustomEmptyFolder) Icons.Filled.Tune else Icons.AutoMirrored.Filled.Chat,
-                                contentDescription = null,
-                                tint = tg.accent,
-                                modifier = Modifier.size(36.dp)
-                            )
+                        Box(
+                            modifier = Modifier
+                                .size(116.dp)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            tg.accent.copy(alpha = 0.28f),
+                                            tg.auroraOrbSecondary.copy(alpha = 0.14f),
+                                            Color.Transparent
+                                        )
+                                    ),
+                                    CircleShape
+                                )
+                        )
+                        Surface(
+                            color = tg.cardBg.copy(alpha = 0.9f),
+                            shape = CircleShape,
+                            shadowElevation = 8.dp,
+                            border = BorderStroke(
+                                1.5.dp,
+                                Brush.linearGradient(
+                                    listOf(
+                                        tg.accent.copy(alpha = 0.65f),
+                                        TgBlueDeep.copy(alpha = 0.45f)
+                                    )
+                                )
+                            ),
+                            modifier = Modifier.size(76.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                tg.accent.copy(alpha = 0.18f),
+                                                TgBlue.copy(alpha = 0.12f)
+                                            )
+                                        )
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = if (isCustomEmptyFolder) Icons.Filled.Tune else Icons.AutoMirrored.Filled.Chat,
+                                    contentDescription = null,
+                                    tint = tg.accent,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
                         }
                     }
                     Text(
                         text = if (isCustomEmptyFolder) {
-                            "No chats in \"${folder?.title}\""
+                            stringResource(R.string.folder_empty_title_fmt, folderLabel)
                         } else {
                             stringResource(R.string.chats_empty_title)
                         },
                         style = MaterialTheme.typography.titleLarge,
-                        color = tg.textPrimary
+                        color = tg.textPrimary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                     Text(
                         text = if (isCustomEmptyFolder) {
-                            "Adjust which chat types or specific conversations belong to this tab."
+                            stringResource(R.string.folder_empty_subtitle)
                         } else {
                             stringResource(R.string.chats_empty_subtitle)
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = tg.textSecondary
+                        color = tg.textSecondary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                     if (isCustomEmptyFolder) {
                         Button(
                             onClick = onEditCurrentFolder,
+                            shape = RoundedCornerShape(999.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White)
                         ) {
                             Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Edit Folder Rules")
+                            Text(stringResource(R.string.folder_edit_rules))
                         }
                     } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Button(
                                 onClick = onStartNewChat,
+                                shape = RoundedCornerShape(999.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White)
                             ) {
-                                Text(stringResource(R.string.new_chat))
+                                Text(stringResource(R.string.new_chat), maxLines = 1)
                             }
-                            OutlinedButton(onClick = onOpenSavedMessages) {
-                                Text("Saved")
+                            OutlinedButton(
+                                onClick = onOpenSavedMessages,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(stringResource(R.string.btn_saved_short), maxLines = 1)
                             }
-                            OutlinedButton(onClick = onCreateGroup) {
-                                Text("Group")
+                            OutlinedButton(
+                                onClick = onCreateGroup,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(stringResource(R.string.btn_group_short), maxLines = 1)
                             }
                         }
-                        OutlinedButton(onClick = onDiscoverPublicGroups) {
+                        OutlinedButton(
+                            onClick = onDiscoverPublicGroups,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
                             Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Browse public groups & channels")
+                            Text(stringResource(R.string.btn_browse_public_groups))
                         }
                     }
                 }
@@ -356,7 +412,11 @@ internal fun DialogFolderPageList(
                                         Spacer(Modifier.width(4.dp))
                                     }
                                     Text(
-                                        text = item.title,
+                                        text = if (item.isSavedMessages) {
+                                            stringResource(R.string.saved_messages)
+                                        } else {
+                                            item.title
+                                        },
                                         style = MaterialTheme.typography.titleMedium,
                                         color = if (item.isSecretChat) TgOnlineGreen else tg.textPrimary,
                                         maxLines = 1,
@@ -395,23 +455,28 @@ internal fun DialogFolderPageList(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val previewText = remember(item.draftText, item.hasMedia, item.lastText, item.lastOutgoing) {
+                                    val draftPrefix = stringResource(R.string.draft_prefix)
+                                    val youPrefix = stringResource(R.string.you_prefix)
+                                    val photoAttLabel = stringResource(R.string.attachment_photo)
+                                    val localizedBody = resolveLocalizedPreviewText(item.lastText)
+                                    val attFmtText = stringResource(R.string.attachment_prefix_fmt, localizedBody)
+                                    val previewText = remember(item.draftText, item.hasMedia, localizedBody, item.lastOutgoing, draftPrefix, youPrefix, photoAttLabel, attFmtText) {
                                         buildAnnotatedString {
                                             if (item.draftText.isNotBlank()) {
                                                 withStyle(SpanStyle(color = TgRoseError, fontWeight = FontWeight.Medium)) {
-                                                    append("Draft: ")
+                                                    append(draftPrefix)
                                                 }
                                                 append(item.draftText)
                                             } else {
                                                 if (item.lastOutgoing) {
                                                     withStyle(SpanStyle(color = tg.textPrimary.copy(alpha = 0.78f))) {
-                                                        append("You: ")
+                                                        append(youPrefix)
                                                     }
                                                 }
                                                 val msgBody = when {
-                                                    item.hasMedia && item.lastText.isBlank() -> "Photo / Attachment"
-                                                    item.hasMedia -> "Attachment: ${item.lastText}"
-                                                    else -> item.lastText
+                                                    item.hasMedia && localizedBody.isBlank() -> photoAttLabel
+                                                    item.hasMedia -> attFmtText
+                                                    else -> localizedBody
                                                 }
                                                 append(msgBody)
                                             }
@@ -461,4 +526,17 @@ internal fun DialogFolderPageList(
             }
         }
     }
+}
+
+private val stickerPreviewRegex = Regex("^\\[Sticker:\\s*(.+?)\\]$", RegexOption.IGNORE_CASE)
+
+@Composable
+private fun resolveLocalizedPreviewText(raw: String): String {
+    val match = stickerPreviewRegex.matchEntire(raw.trim()) ?: return raw
+    val key = match.groupValues[1].trim()
+    val sticker = AnimatedStickerId.entries.firstOrNull {
+        it.name.equals(key, ignoreCase = true) || it.label.equals(key, ignoreCase = true)
+    }
+    val label = if (sticker != null) stringResource(sticker.labelRes) else key
+    return stringResource(R.string.sticker_preview_fmt, label)
 }

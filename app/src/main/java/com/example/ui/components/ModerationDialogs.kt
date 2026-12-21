@@ -61,13 +61,13 @@ data class ReportRequest(
     val pubkeyOrEventId: String
 )
 
-private val REPORT_REASONS = listOf(
-    "Explicit / NSFW Profile Photo or Media",
-    "Graphic Violence or Gore",
-    "Spam or Scam",
-    "Harassment or Abuse",
-    "Impersonation",
-    "Illegal or Harmful Content"
+private val REPORT_REASON_RES = listOf(
+    com.example.R.string.report_reason_nsfw to "Explicit / NSFW Profile Photo or Media",
+    com.example.R.string.report_reason_violence to "Graphic Violence or Gore",
+    com.example.R.string.report_reason_spam to "Spam or Scam",
+    com.example.R.string.report_reason_harassment to "Harassment or Abuse",
+    com.example.R.string.report_reason_impersonation to "Impersonation",
+    com.example.R.string.report_reason_illegal to "Illegal or Harmful Content"
 )
 
 @Composable
@@ -78,7 +78,7 @@ fun ReportContentDialog(
     onSubmitReport: (reason: String, alsoHideFromSearch: Boolean) -> Unit
 ) {
     val tg = LocalTelegramColors.current
-    var selectedReason by remember(request) { mutableStateOf(REPORT_REASONS.first()) }
+    var selectedReason by remember(request) { mutableStateOf(REPORT_REASON_RES.first().second) }
     var extraDetails by remember(request) { mutableStateOf("") }
     var alsoHide by remember(request) { mutableStateOf(true) }
 
@@ -87,31 +87,36 @@ fun ReportContentDialog(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.Flag, contentDescription = null, tint = TgRoseError)
-                Text("Report ${request.targetType.lowercase().replaceFirstChar { it.uppercase() }}")
+                Text(
+                    androidx.compose.ui.res.stringResource(
+                        com.example.R.string.report_title_fmt,
+                        request.targetType.lowercase().replaceFirstChar { it.uppercase() }
+                    )
+                )
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Reporting \"${request.displayName}\" publishes a NIP-56 report and flags it locally.",
+                    text = androidx.compose.ui.res.stringResource(com.example.R.string.report_body_fmt, request.displayName),
                     style = MaterialTheme.typography.bodyMedium,
                     color = tg.textSecondary
                 )
-                REPORT_REASONS.forEach { reason ->
+                REPORT_REASON_RES.forEach { (resId, reasonKey) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { selectedReason = reason }
+                            .clickable { selectedReason = reasonKey }
                             .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
-                            selected = selectedReason == reason,
-                            onClick = { selectedReason = reason }
+                            selected = selectedReason == reasonKey,
+                            onClick = { selectedReason = reasonKey }
                         )
                         Text(
-                            text = reason,
+                            text = androidx.compose.ui.res.stringResource(resId),
                             style = MaterialTheme.typography.bodyMedium,
                             color = tg.textPrimary
                         )
@@ -120,7 +125,7 @@ fun ReportContentDialog(
                 OutlinedTextField(
                     value = extraDetails,
                     onValueChange = { extraDetails = it },
-                    label = { Text("Additional details (optional)") },
+                    label = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.report_extra_details)) },
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -136,9 +141,9 @@ fun ReportContentDialog(
                     )
                     Text(
                         text = if (hideReportedDefault) {
-                            "Hide immediately (Hide Reported is ON)"
+                            androidx.compose.ui.res.stringResource(com.example.R.string.report_hide_immediately)
                         } else {
-                            "Also hide from search results"
+                            androidx.compose.ui.res.stringResource(com.example.R.string.report_also_hide)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = tg.textSecondary
@@ -154,12 +159,12 @@ fun ReportContentDialog(
                     onSubmitReport(fullReason, alsoHide)
                 }
             ) {
-                Text("Submit Report")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.report_submit))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_cancel))
             }
         }
     )
@@ -174,11 +179,11 @@ fun HiddenAndReportedDialog(
     val tg = LocalTelegramColors.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Hidden & Reported Items (${flags.size})") },
+        title = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.hidden_reported_title_fmt, flags.size)) },
         text = {
             if (flags.isEmpty()) {
                 Text(
-                    text = "No hidden search results or reported contents yet.",
+                    text = androidx.compose.ui.res.stringResource(com.example.R.string.hidden_reported_empty),
                     style = MaterialTheme.typography.bodyMedium,
                     color = tg.textSecondary
                 )
@@ -236,7 +241,7 @@ fun HiddenAndReportedDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Done")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_done))
             }
         }
     )

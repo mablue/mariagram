@@ -33,25 +33,56 @@ fun TelegramChatWallpaper(
                 Brush.linearGradient(
                     colors = tg.wallpaperColors,
                     start = Offset.Zero,
-                    end = Offset(1200f, 2200f)
+                    end = Offset(1200f, 2400f)
                 )
             )
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            // Soft multi-orb aurora mesh glow for premium visual depth
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(tg.auroraOrbPrimary, Color.Transparent),
+                    center = Offset(size.width * 0.85f, size.height * 0.14f),
+                    radius = size.maxDimension * 0.50f
+                ),
+                center = Offset(size.width * 0.85f, size.height * 0.14f),
+                radius = size.maxDimension * 0.50f
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(tg.auroraOrbSecondary, Color.Transparent),
+                    center = Offset(size.width * 0.12f, size.height * 0.48f),
+                    radius = size.maxDimension * 0.48f
+                ),
+                center = Offset(size.width * 0.12f, size.height * 0.48f),
+                radius = size.maxDimension * 0.48f
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(tg.auroraOrbTertiary, Color.Transparent),
+                    center = Offset(size.width * 0.72f, size.height * 0.86f),
+                    radius = size.maxDimension * 0.42f
+                ),
+                center = Offset(size.width * 0.72f, size.height * 0.86f),
+                radius = size.maxDimension * 0.42f
+            )
+
             val tint = tg.wallpaperPatternTint
-            val step = 110.dp.toPx()
-            val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+            val step = 116.dp.toPx()
+            val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
             val cols = (size.width / step).toInt() + 2
             val rows = (size.height / step).toInt() + 2
             for (r in 0..rows) {
                 for (c in 0..cols) {
-                    val cx = c * step + if (r % 2 == 1) step * 0.5f else 0f
-                    val cy = r * step
+                    val jitterX = (((r * 17 + c * 31) % 19) - 9).dp.toPx()
+                    val jitterY = (((r * 13 + c * 23) % 15) - 7).dp.toPx()
+                    val cx = c * step + (if (r % 2 == 1) step * 0.5f else 0f) + jitterX
+                    val cy = r * step + jitterY
                     when ((r * 5 + c) % 4) {
-                        0 -> drawFlamingoWing(cx, cy, 14.dp.toPx(), tint, stroke)
-                        1 -> drawLockDoodle(cx, cy, 11.dp.toPx(), tint, stroke)
-                        2 -> drawSparkle(cx, cy, 10.dp.toPx(), tint, stroke)
-                        else -> drawChatBubbleDoodle(cx, cy, 12.dp.toPx(), tint, stroke)
+                        0 -> drawFlamingoWing(cx, cy, 13.dp.toPx(), tint, stroke)
+                        1 -> drawLockDoodle(cx, cy, 10.dp.toPx(), tint, stroke)
+                        2 -> drawSparkle(cx, cy, 9.5.dp.toPx(), tint, stroke)
+                        else -> drawChatBubbleDoodle(cx, cy, 11.dp.toPx(), tint, stroke)
                     }
                 }
             }
