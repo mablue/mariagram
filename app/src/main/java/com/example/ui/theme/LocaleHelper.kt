@@ -39,17 +39,28 @@ object LocaleHelper {
         else -> LANG_SYSTEM
     }
 
-    fun getSavedLanguage(context: Context): String {
-        val prefs = context.applicationContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            ?: context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return normalizeLanguage(prefs.getString(KEY_APP_LANGUAGE, LANG_SYSTEM))
+    private fun prefs(context: Context) =
+        (context.applicationContext ?: context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun hasSavedLanguage(context: Context): Boolean =
+        prefs(context).contains(KEY_APP_LANGUAGE)
+
+    fun getSavedLanguage(context: Context): String =
+        normalizeLanguage(prefs(context).getString(KEY_APP_LANGUAGE, LANG_SYSTEM))
+
+    fun saveLanguage(context: Context, lang: String): String {
+        val clean = normalizeLanguage(lang)
+        prefs(context).edit().putString(KEY_APP_LANGUAGE, clean).commit()
+        return clean
     }
 
-    fun saveLanguage(context: Context, lang: String) {
-        val clean = normalizeLanguage(lang)
-        val prefs = context.applicationContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            ?: context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_APP_LANGUAGE, clean).commit()
+    private fun systemLocale(): Locale {
+        return try {
+            val sysLocales = Resources.getSystem().configuration.locales
+            if (!sysLocales.isEmpty) sysLocales.get(0) else Locale.getDefault()
+        } catch (_: Exception) {
+            Locale.getDefault()
+        }
     }
 
     fun resolveLocale(appLanguage: String): Locale {
@@ -57,7 +68,7 @@ object LocaleHelper {
             LANG_ENGLISH -> Locale("en")
             LANG_PERSIAN -> Locale("fa")
             LANG_ARABIC -> Locale("ar")
-            else -> Locale.getDefault()
+            else -> systemLocale()
         }
     }
 
@@ -74,7 +85,8 @@ object LocaleHelper {
         layoutDirectionFor(appLanguage) == LayoutDirection.Rtl
 
     fun createLocalizedConfiguration(baseContext: Context, appLanguage: String): Configuration {
-        val locale = resolveLocale(appLanguage)
+        val clean = normalizeLanguage(appLanguage)
+        val locale = resolveLocale(clean)
         val config = Configuration(baseContext.resources.configuration)
         config.setLocale(locale)
         config.setLocales(LocaleList(locale))
@@ -84,10 +96,13 @@ object LocaleHelper {
 
     fun ltrIsolate(text: String): String = "\u2066$text\u2069"
 
+    /**
+     * Wraps [baseContext] with a ConfigurationContext pinned to [appLanguage] WITHOUT mutating
+     * process-global Locale.setDefault(), so switching between en, fa, ar, and system always works.
+     */
     fun wrapContext(baseContext: Context, appLanguage: String): Context {
         val clean = normalizeLanguage(appLanguage)
         val locale = resolveLocale(clean)
-        Locale.setDefault(locale)
         val config = createLocalizedConfiguration(baseContext, clean)
         val localizedBase = baseContext.createConfigurationContext(config)
         return object : ContextWrapper(baseContext) {

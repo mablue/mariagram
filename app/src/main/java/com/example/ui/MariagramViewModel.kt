@@ -330,9 +330,9 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setAppLanguage(lang: String) {
-        com.example.ui.theme.LocaleHelper.saveLanguage(getApplication(), lang)
+        val clean = repo.setAppLanguageSync(lang)
         viewModelScope.launch {
-            repo.setAppLanguage(lang)
+            repo.setAppLanguage(clean)
         }
     }
 

@@ -252,7 +252,7 @@
     <string name="map_cluster_title_fmt">%1$d دبابيس مدمجة في المنطقة</string>
     <string name="map_cluster_breakdown_fmt">%1$d شخص • %2$d مجموعة • %3$d قناة</string>
     <string name="map_zoom_in">تكبير</string>
-    <string name="map_geohash_fmt">%1$s • Geohash %2$s</string>
+    <string name="map_geohash_fmt">%1$s • جيوهاش %2$s</string>
     <string name="map_like_count_fmt">إعجاب (%1$d)</string>
     <string name="map_join_channel">انضمام للقناة</string>
     <string name="map_join_group">انضمام للمجموعة</string>

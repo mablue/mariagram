@@ -424,7 +424,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     @Volatile
     private var oldestDirectoryCursorSec: Long = 0L
 
-    private val _appLanguage = MutableStateFlow("system")
+    private val _appLanguage = MutableStateFlow(com.example.ui.theme.LocaleHelper.getSavedLanguage(context))
     val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
 
     private val _chatFolders = MutableStateFlow(ChatFolderDefaults.defaultFolders())
@@ -1003,12 +1003,14 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
     }
 
-    suspend fun setAppLanguage(lang: String) = withContext(Dispatchers.IO) {
-        val clean = when (lang) {
-            "en", "fa", "ar" -> lang
-            else -> "system"
-        }
+    fun setAppLanguageSync(lang: String): String {
+        val clean = com.example.ui.theme.LocaleHelper.saveLanguage(context, lang)
         _appLanguage.value = clean
+        return clean
+    }
+
+    suspend fun setAppLanguage(lang: String) = withContext(Dispatchers.IO) {
+        val clean = setAppLanguageSync(lang)
         db.kvDao().put(KvEntity("app_language", clean))
     }
 
@@ -4266,7 +4268,16 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         db.kvDao().get("hide_reported")?.let { _hideReportedContent.value = it != "false" }
         db.kvDao().get("dm_spam_shield")?.let { _dmSpamShield.value = it != "false" }
         db.kvDao().get(KV_STRICT_MARIAGRAM_ONLY)?.let { _strictMariagramOnly.value = it != "false" }
-        db.kvDao().get("app_language")?.let { _appLanguage.value = it.ifBlank { "system" } }
+        if (!com.example.ui.theme.LocaleHelper.hasSavedLanguage(context)) {
+            db.kvDao().get("app_language")?.let { stored ->
+                val clean = com.example.ui.theme.LocaleHelper.saveLanguage(context, stored)
+                _appLanguage.value = clean
+            }
+        } else {
+            val saved = com.example.ui.theme.LocaleHelper.getSavedLanguage(context)
+            _appLanguage.value = saved
+            db.kvDao().put(KvEntity("app_language", saved))
+        }
         db.kvDao().get("chat_folders_config")?.let { _chatFolders.value = ChatFolderDefaults.decode(it) }
         db.kvDao().get(KV_SAFE_VISUAL_MODE)?.let {
             val mode = com.example.safety.MediaSafetyShield.parseMode(it)

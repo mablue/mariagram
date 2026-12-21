@@ -230,13 +230,6 @@ private val LightColorScheme = lightColorScheme(
     onError = Color.White
 )
 
-val PlusJakartaFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
-)
-
 val MikhakFamily = FontFamily(
     Font(R.font.mikhak_regular, FontWeight.Normal),
     Font(R.font.mikhak_medium, FontWeight.Medium),
@@ -251,87 +244,83 @@ val JetBrainsMonoFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Medium)
 )
 
-private fun buildTypography(
-    family: FontFamily,
-    isMikhakRtl: Boolean = false
-): Typography = Typography(
+private fun buildMikhakTypography(): Typography = Typography(
     displayLarge = TextStyle(
-        fontFamily = family,
-        fontWeight = if (isMikhakRtl) FontWeight.Black else FontWeight.Bold,
+        fontFamily = MikhakFamily,
+        fontWeight = FontWeight.Black,
         fontSize = 32.sp,
         lineHeight = 42.sp
     ),
     headlineLarge = TextStyle(
-        fontFamily = family,
-        fontWeight = if (isMikhakRtl) FontWeight.Black else FontWeight.Bold,
+        fontFamily = MikhakFamily,
+        fontWeight = FontWeight.Black,
         fontSize = 26.sp,
-        lineHeight = if (isMikhakRtl) 36.sp else 33.sp,
-        letterSpacing = if (isMikhakRtl) 0.sp else (-0.3).sp
+        lineHeight = 36.sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = family,
-        fontWeight = if (isMikhakRtl) FontWeight.Black else FontWeight.Bold,
+        fontFamily = MikhakFamily,
+        fontWeight = FontWeight.Black,
         fontSize = 21.sp,
-        lineHeight = if (isMikhakRtl) 31.sp else 28.sp
+        lineHeight = 31.sp
     ),
     titleLarge = TextStyle(
-        fontFamily = family,
-        fontWeight = if (isMikhakRtl) FontWeight.Black else FontWeight.SemiBold,
+        fontFamily = MikhakFamily,
+        fontWeight = FontWeight.Black,
         fontSize = 19.sp,
-        lineHeight = if (isMikhakRtl) 29.sp else 25.sp
+        lineHeight = 29.sp
     ),
     titleMedium = TextStyle(
-        fontFamily = family,
-        fontWeight = if (isMikhakRtl) FontWeight.Black else FontWeight.SemiBold,
-        fontSize = if (isMikhakRtl) 15.5.sp else 16.sp,
-        lineHeight = if (isMikhakRtl) 24.sp else 22.sp
+        fontFamily = MikhakFamily,
+        fontWeight = FontWeight.Black,
+        fontSize = 15.5.sp,
+        lineHeight = 24.sp
     ),
     titleSmall = TextStyle(
-        fontFamily = family,
-        fontWeight = if (isMikhakRtl) FontWeight.Black else FontWeight.SemiBold,
+        fontFamily = MikhakFamily,
+        fontWeight = FontWeight.Black,
         fontSize = 14.sp,
-        lineHeight = if (isMikhakRtl) 21.sp else 20.sp
+        lineHeight = 21.sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = family,
-        fontWeight = if (isMikhakRtl) FontWeight.Black else FontWeight.Normal,
-        fontSize = if (isMikhakRtl) 15.sp else 15.5.sp,
-        lineHeight = if (isMikhakRtl) 24.sp else 22.sp
+        fontFamily = MikhakFamily,
+        fontWeight = FontWeight.Black,
+        fontSize = 15.sp,
+        lineHeight = 24.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = family,
-        fontWeight = if (isMikhakRtl) FontWeight.Bold else FontWeight.Normal,
-        fontSize = if (isMikhakRtl) 13.5.sp else 14.sp,
-        lineHeight = if (isMikhakRtl) 22.sp else 20.sp
+        fontFamily = MikhakFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 13.5.sp,
+        lineHeight = 22.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = family,
-        fontWeight = if (isMikhakRtl) FontWeight.SemiBold else FontWeight.Normal,
+        fontFamily = MikhakFamily,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
-        lineHeight = if (isMikhakRtl) 19.sp else 16.sp
+        lineHeight = 19.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = family,
-        fontWeight = if (isMikhakRtl) FontWeight.Black else FontWeight.SemiBold,
+        fontFamily = MikhakFamily,
+        fontWeight = FontWeight.Black,
         fontSize = 14.sp,
-        lineHeight = if (isMikhakRtl) 21.sp else 20.sp
+        lineHeight = 21.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = family,
-        fontWeight = if (isMikhakRtl) FontWeight.Black else FontWeight.Medium,
+        fontFamily = MikhakFamily,
+        fontWeight = FontWeight.Black,
         fontSize = 12.5.sp,
-        lineHeight = if (isMikhakRtl) 18.sp else 16.sp
+        lineHeight = 18.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = family,
-        fontWeight = if (isMikhakRtl) FontWeight.Bold else FontWeight.Normal,
+        fontFamily = MikhakFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 11.5.sp,
-        lineHeight = if (isMikhakRtl) 17.sp else 15.sp
+        lineHeight = 17.sp
     )
 )
 
-val MariagramTypography = buildTypography(PlusJakartaFamily, isMikhakRtl = false)
-val MariagramRtlTypography = buildTypography(MikhakFamily, isMikhakRtl = true)
+val MariagramTypography = buildMikhakTypography()
+val MariagramRtlTypography = MariagramTypography
 
 val MariagramShapes = Shapes(
     small = RoundedCornerShape(10.dp),
@@ -342,21 +331,14 @@ val MariagramShapes = Shapes(
 @Composable
 fun MariagramTheme(
     darkTheme: Boolean = true,
-    appLanguage: String? = null,
+    @Suppress("UNUSED_PARAMETER") appLanguage: String? = null,
     content: @Composable () -> Unit
 ) {
     val tgColors = if (darkTheme) TelegramDarkColors else TelegramLightColors
-    val isRtlLayout = if (appLanguage != null) {
-        LocaleHelper.isRtlLanguage(appLanguage)
-    } else {
-        androidx.compose.ui.platform.LocalLayoutDirection.current ==
-            androidx.compose.ui.unit.LayoutDirection.Rtl
-    }
-    val typography = if (isRtlLayout) MariagramRtlTypography else MariagramTypography
     CompositionLocalProvider(LocalTelegramColors provides tgColors) {
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
-            typography = typography,
+            typography = MariagramTypography,
             shapes = MariagramShapes,
             content = content
         )

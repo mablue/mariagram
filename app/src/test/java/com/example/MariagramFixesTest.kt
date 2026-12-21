@@ -1379,6 +1379,31 @@ class MariagramFixesTest {
         assertTrue(defaults.all { com.example.data.ChatFolderDefaults.isDefaultTitleForId(it) })
         val custom = defaults.first().copy(title = "My Custom Tab")
         assertFalse(com.example.data.ChatFolderDefaults.isDefaultTitleForId(custom))
+
+        // Verify switching fa -> en -> ar -> system never gets stuck or corrupts global Locale
+        val activity = composeRule.activity
+        val originalDefaultLocale = java.util.Locale.getDefault()
+        LocaleHelper.saveLanguage(activity, "fa")
+        assertEquals("fa", LocaleHelper.getSavedLanguage(activity))
+        assertEquals("پیام جدید", LocaleHelper.wrapContext(activity, "fa").getString(R.string.new_chat))
+
+        LocaleHelper.saveLanguage(activity, "en")
+        assertEquals("en", LocaleHelper.getSavedLanguage(activity))
+        assertEquals("New Message", LocaleHelper.wrapContext(activity, "en").getString(R.string.new_chat))
+
+        LocaleHelper.saveLanguage(activity, "ar")
+        assertEquals("ar", LocaleHelper.getSavedLanguage(activity))
+        assertEquals("رسالة جديدة", LocaleHelper.wrapContext(activity, "ar").getString(R.string.new_chat))
+
+        LocaleHelper.saveLanguage(activity, "system")
+        assertEquals("system", LocaleHelper.getSavedLanguage(activity))
+        assertEquals(originalDefaultLocale, java.util.Locale.getDefault())
+
+        // Both LTR (English) and RTL (Persian/Arabic) typography must use MikhakFamily
+        assertEquals(com.example.ui.theme.MikhakFamily, com.example.ui.theme.MariagramTypography.bodyLarge.fontFamily)
+        assertEquals(com.example.ui.theme.MikhakFamily, com.example.ui.theme.MariagramRtlTypography.bodyLarge.fontFamily)
+        assertEquals(com.example.ui.theme.MikhakFamily, com.example.ui.theme.MariagramTypography.titleLarge.fontFamily)
+        assertEquals(androidx.compose.ui.text.font.FontWeight.Black, com.example.ui.theme.MariagramTypography.titleLarge.fontWeight)
     }
 
     @Test

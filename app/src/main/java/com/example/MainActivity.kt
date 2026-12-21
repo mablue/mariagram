@@ -87,16 +87,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(initialized, appLanguage) {
-                if (initialized) {
-                    val savedPref = LocaleHelper.getSavedLanguage(this@MainActivity)
-                    if (savedPref != LocaleHelper.normalizeLanguage(appLanguage)) {
-                        LocaleHelper.saveLanguage(this@MainActivity, appLanguage)
-                        recreate()
-                    }
-                }
-            }
-
             val (locCtx, locCfg, layoutDir) = rememberLocalizedContextAndConfig(appLanguage)
 
             CompositionLocalProvider(
@@ -228,6 +218,7 @@ private fun MariagramMainTabsHost(
     vm: MariagramViewModel,
     selfPubkey: String
 ) {
+    val context = LocalContext.current
     val selfProfile by vm.selfProfile.collectAsStateWithLifecycle()
     val dialogs by vm.dialogs.collectAsStateWithLifecycle()
     val messageRequests by vm.messageRequests.collectAsStateWithLifecycle()
@@ -376,7 +367,14 @@ private fun MariagramMainTabsHost(
         onToggleGroupLike = vm::toggleGroupLike,
         onClearOwnMapPin = vm::clearOwnMapPin,
         onDeleteGroup = vm::deleteGroupOrChannel,
-        onSetAppLanguage = vm::setAppLanguage,
+        onSetAppLanguage = { lang ->
+            val current = LocaleHelper.normalizeLanguage(appLanguage)
+            val next = LocaleHelper.normalizeLanguage(lang)
+            vm.setAppLanguage(next)
+            if (next != current) {
+                LocaleHelper.findActivity(context)?.recreate()
+            }
+        },
         onRestoreQuarantined = vm::restoreQuarantinedMessage,
         onDeleteQuarantined = vm::deleteQuarantinedMessage,
         onVoteReport = vm::castReportAuditVote,

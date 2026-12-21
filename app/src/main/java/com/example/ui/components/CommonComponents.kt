@@ -120,14 +120,27 @@ fun MariagramBrandLogo(
                         elevation = if (size >= 64.dp) 18.dp else 6.dp,
                         shape = CircleShape,
                         ambientColor = MariagramLightPink,
-                        spotColor = MariagramRoyalBlue
+                        spotColor = Color(0xFF4A154B)
                     )
                 } else {
                     Modifier
                 }
             )
             .clip(CircleShape)
-            .background(MariagramRoyalBlue)
+            .background(
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(Color(0xFF14102E), Color(0xFF2A164B), Color(0xFF4A154B))
+                )
+            )
+            .background(
+                androidx.compose.ui.graphics.Brush.radialGradient(
+                    listOf(
+                        Color(0xFFFA4F9B).copy(alpha = 0.28f),
+                        Color(0xFFDF196C).copy(alpha = 0.08f),
+                        Color.Transparent
+                    )
+                )
+            )
             .then(
                 if (showRing) {
                     Modifier.border(ringWidth, MariagramLightPink.copy(alpha = 0.85f), CircleShape)
