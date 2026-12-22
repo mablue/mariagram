@@ -1,0 +1,444 @@
+name: Tag Release Direct (Zero Artifact Quota)
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    name: Compute Version & Prepare Tagged Release
+    runs-on: ubuntu-latest
+    outputs:
+      version_code: ${{ steps.ver.outputs.version_code }}
+      version_name: ${{ steps.ver.outputs.version_name }}
+      tag_name: ${{ steps.ver.outputs.tag_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version from tag or version.properties
+        id: ver
+        run: |
+          if [ -f version.properties ]; then
+            MAJOR=$(grep -E '^MAJOR=' version.properties | cut -d'=' -f2- | tr -d ' \r\n')
+            MINOR=$(grep -E '^MINOR=' version.properties | cut -d'=' -f2- | tr -d ' \r\n')
+            BASE_CODE=$(grep -E '^BASE_VERSION_CODE=' version.properties | cut -d'=' -f2- | tr -d ' \r\n')
+          fi
+          MAJOR="${MAJOR:-1}"
+          MINOR="${MINOR:-0}"
+          BASE_CODE="${BASE_CODE:-1}"
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          VERSION_CODE=$((BASE_CODE + RUN_NUM))
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF#refs/tags/v}"
+          else
+            VERSION_NAME="${MAJOR}.${MINOR}.${RUN_NUM}"
+          fi
+          TAG_NAME="v${VERSION_NAME}"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "Resolved: $TAG_NAME (versionCode=$VERSION_CODE)"
+
+      - name: Prepare bilingual release notes
+        env:
+          VERSION_NAME: ${{ steps.ver.outputs.version_name }}
+          VERSION_CODE: ${{ steps.ver.outputs.version_code }}
+          REPO: ${{ github.repository }}
+        run: |
+          {
+            echo "## Mariagram v${VERSION_NAME} (Build ${VERSION_CODE})"
+            echo ""
+            echo "Direct tagged release published without GitHub Actions Artifacts storage."
+            echo "Package ID: \`ir.masoudsoft.mariagram\`"
+            echo ""
+            echo "انتشار مستقیم تگی بدون مصرف سهمیه آرتیفکت گیتهاب."
+            echo "شناسه پکیج: \`ir.masoudsoft.mariagram\`"
+            echo ""
+            echo "| Platform / پلتفرم | File / فایل | Latest Link / لینک مستقیم آخرین نسخه |"
+            echo "| --- | --- | --- |"
+            echo "| Android 64-bit | \`Mariagram-android-arm64-v8a-r8.apk\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-android-arm64-v8a-r8.apk) |"
+            echo "| Android 32-bit | \`Mariagram-android-armeabi-v7a-r8.apk\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-android-armeabi-v7a-r8.apk) |"
+            echo "| Cafe Bazaar AAB | \`Mariagram-cafebazaar-release.aab\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-cafebazaar-release.aab) |"
+            echo "| Cafe Bazaar BIN | \`Mariagram-cafebazaar-release.bin\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-cafebazaar-release.bin) |"
+            echo "| Windows Installer | \`Mariagram-windows-x64.exe\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-windows-x64.exe) |"
+            echo "| Windows Portable | \`Mariagram-windows-portable.exe\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-windows-portable.exe) |"
+            echo "| Linux AppImage | \`Mariagram-linux-x86_64.AppImage\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-linux-x86_64.AppImage) |"
+            echo "| Linux DEB | \`Mariagram-linux-amd64.deb\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-linux-amd64.deb) |"
+            echo "| Linux RPM | \`Mariagram-linux-x86_64.rpm\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-linux-x86_64.rpm) |"
+            echo "| macOS DMG | \`Mariagram-macos.dmg\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-macos.dmg) |"
+            echo "| iOS Unsigned IPA | \`Mariagram-ios-unsigned.ipa\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-ios-unsigned.ipa) |"
+            echo ""
+            echo "Per-platform SHA-256 digests are attached as \`SHA256SUMS-*.txt\`."
+            echo "مقادیر SHA-256 هر پلتفرم در فایل‌های \`SHA256SUMS-*.txt\` پیوست شده است."
+          } > release-notes.md
+
+      - name: Create or update tagged GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag_name }}
+          name: Mariagram ${{ steps.ver.outputs.tag_name }}
+          body_path: release-notes.md
+          draft: false
+          prerelease: false
+          make_latest: "true"
+
+  android-direct:
+    name: Android Direct Upload (R8 Split APKs + Bazaar AAB & BIN)
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Accept Android SDK licenses & ensure CMake 3.22.1
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDK_MANAGER=$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          if [ -z "$SDK_MANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDK_MANAGER" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Ensure temporary debug keystore exists for Gradle compilation
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Build R8 Split Release APKs & Release AAB (with C++17 core)
+        run: |
+          gradle :app:assembleRelease \
+            -PenableAbiSplits=true \
+            -PenableNativeCore=true \
+            -PappVersionCode=${{ needs.version.outputs.version_code }} \
+            -PappVersionName=${{ needs.version.outputs.version_name }} \
+            --no-daemon
+          gradle :app:bundleRelease \
+            -PenableNativeCore=true \
+            -PappVersionCode=${{ needs.version.outputs.version_code }} \
+            -PappVersionName=${{ needs.version.outputs.version_name }} \
+            --no-daemon
+
+      - name: Sign Split APKs + Sign AAB + Generate Cafe Bazaar BIN
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-direct
+          BUILD_TOOLS=$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
+          APKSIGNER="${BUILD_TOOLS}/apksigner"
+          ZIPALIGN="${BUILD_TOOLS}/zipalign"
+          KS_PATH=""
+          TEMP_KS=false
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ] && [ -n "$RELEASE_KEY_ALIAS" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
+            KS_PATH="${RUNNER_TEMP}/mariagram-release.jks"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
+            TEMP_KS=true
+          elif [ -f "keystore/keystore-passwords.properties" ] && { [ -f "keystore/mariagram-release.jks" ] || [ -f "keystore/mariagram-release.jks.base64" ]; }; then
+            if [ -f "keystore/mariagram-release.jks" ]; then
+              KS_PATH="keystore/mariagram-release.jks"
+            else
+              KS_PATH="${RUNNER_TEMP}/mariagram-release.jks"
+              tr -d '\r\n ' < keystore/mariagram-release.jks.base64 | base64 -d > "$KS_PATH"
+              TEMP_KS=true
+            fi
+            RELEASE_STORE_PASSWORD=$(grep -E '^STORE_PASSWORD=' keystore/keystore-passwords.properties | cut -d'=' -f2- | tr -d '\r\n')
+            RELEASE_KEY_ALIAS=$(grep -E '^KEY_ALIAS=' keystore/keystore-passwords.properties | cut -d'=' -f2- | tr -d '\r\n')
+            RELEASE_KEY_PASSWORD=$(grep -E '^KEY_PASSWORD=' keystore/keystore-passwords.properties | cut -d'=' -f2- | tr -d '\r\n')
+            export RELEASE_STORE_PASSWORD RELEASE_KEY_PASSWORD
+          else
+            echo "::error::Permanent release keystore not found in GitHub Secrets or keystore/ directory."
+            exit 1
+          fi
+
+          cleanup() {
+            if [ "$TEMP_KS" = "true" ] && [ -n "$KS_PATH" ]; then
+              rm -f "$KS_PATH"
+            fi
+          }
+          trap cleanup EXIT
+
+          for INPUT_APK in app/build/outputs/apk/release/*-release.apk; do
+            BASE=$(basename "$INPUT_APK")
+            if [[ "$BASE" == *"universal"* ]]; then
+              continue
+            fi
+            ABI_TAG=$(echo "$BASE" | sed -E 's/^app-(.*)-release\.apk$/\1/')
+            ALIGNED_APK="${RUNNER_TEMP}/aligned-${ABI_TAG}.apk"
+            FINAL_APK="release-direct/Mariagram-android-${ABI_TAG}-r8.apk"
+            "$ZIPALIGN" -p -f 4 "$INPUT_APK" "$ALIGNED_APK"
+            "$APKSIGNER" sign \
+              --ks "$KS_PATH" \
+              --ks-key-alias "$RELEASE_KEY_ALIAS" \
+              --ks-pass env:RELEASE_STORE_PASSWORD \
+              --key-pass env:RELEASE_KEY_PASSWORD \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --out "$FINAL_APK" \
+              "$ALIGNED_APK"
+            rm -f "$ALIGNED_APK"
+            "$APKSIGNER" verify --verbose "$FINAL_APK" >/dev/null
+            "$ZIPALIGN" -c 4 "$FINAL_APK"
+          done
+
+          AAB_INPUT=$(find app/build/outputs/bundle/release -maxdepth 1 -name "*.aab" | head -n 1)
+          FINAL_AAB="release-direct/Mariagram-cafebazaar-release.aab"
+          cp "$AAB_INPUT" "$FINAL_AAB"
+          zip -q -d "$FINAL_AAB" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" || true
+          jarsigner \
+            -digestalg SHA-256 \
+            -keystore "$KS_PATH" \
+            -storepass:env RELEASE_STORE_PASSWORD \
+            -keypass:env RELEASE_KEY_PASSWORD \
+            "$FINAL_AAB" \
+            "$RELEASE_KEY_ALIAS"
+          jarsigner -verify "$FINAL_AAB" >/dev/null
+
+          BS_JAR="${RUNNER_TEMP}/bundlesigner.jar"
+          if ! curl -fsSL "https://github.com/cafebazaar/bundle-signer/releases/download/v0.1.14/bundlesigner-0.1.14.jar" -o "$BS_JAR"; then
+            LATEST_URL=$(curl -fsSL "https://api.github.com/repos/cafebazaar/bundle-signer/releases/latest" | grep -oE 'https://[^"]+\.jar' | head -n 1)
+            curl -fsSL "$LATEST_URL" -o "$BS_JAR"
+          fi
+          mkdir -p "${RUNNER_TEMP}/bazaar-bin"
+          java -jar "$BS_JAR" genbin -v \
+            --bundle "$FINAL_AAB" \
+            --bin "${RUNNER_TEMP}/bazaar-bin" \
+            --v2-signing-enabled true \
+            --v3-signing-enabled false \
+            --ks "$KS_PATH" \
+            --ks-key-alias "$RELEASE_KEY_ALIAS" \
+            --ks-pass env:RELEASE_STORE_PASSWORD \
+            --key-pass env:RELEASE_KEY_PASSWORD
+          rm -f "$BS_JAR"
+          BIN_FOUND=$(find "${RUNNER_TEMP}/bazaar-bin" -maxdepth 1 -name "*.bin" | head -n 1)
+          if [ -z "$BIN_FOUND" ]; then
+            echo "::error::Cafe Bazaar .bin file was not generated!"
+            exit 1
+          fi
+          cp -f "$BIN_FOUND" release-direct/Mariagram-cafebazaar-release.bin
+
+          (cd release-direct && sha256sum * > ../SHA256SUMS-android.txt)
+          mv SHA256SUMS-android.txt release-direct/SHA256SUMS-android.txt
+          ls -lh release-direct/
+
+      - name: Upload Android assets directly to tagged Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.version.outputs.tag_name }}
+          files: release-direct/*
+          fail_on_unmatched_files: true
+
+  windows-direct:
+    name: Windows Direct Upload (EXE + Portable + C++17 Core)
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & test C++17 core (MSVC)
+        shell: pwsh
+        run: |
+          cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build core/build --config Release
+          ctest --test-dir core/build -C Release --output-on-failure
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build Windows EXE + Portable & stage direct assets
+        working-directory: packaging/desktop
+        shell: pwsh
+        env:
+          VERSION_NAME: ${{ needs.version.outputs.version_name }}
+        run: |
+          npm version --no-git-tag-version "$env:VERSION_NAME" --allow-same-version
+          npm install
+          npm run dist:win
+          New-Item -ItemType Directory -Force -Path ../../release-direct | Out-Null
+          $port = Get-ChildItem dist -Filter "*Portable*.exe" | Select-Object -First 1
+          $inst = Get-ChildItem dist -Filter "*.exe" | Where-Object { $_.Name -notmatch "Portable" } | Select-Object -First 1
+          if ($inst) { Copy-Item $inst.FullName ../../release-direct/Mariagram-windows-x64.exe -Force }
+          if ($port) { Copy-Item $port.FullName ../../release-direct/Mariagram-windows-portable.exe -Force }
+          Copy-Item ../../core/build/Release/mariagram_core.dll ../../release-direct/mariagram_core-windows-x64.dll -Force
+          Copy-Item ../../core/build/Release/mariagram_cli.exe ../../release-direct/mariagram_cli-windows-x64.exe -Force
+          Get-ChildItem ../../release-direct -File | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          } | Out-File -Encoding ascii ../../SHA256SUMS-windows.txt
+          Move-Item -Force ../../SHA256SUMS-windows.txt ../../release-direct/SHA256SUMS-windows.txt
+      - name: Upload Windows assets directly to tagged Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.version.outputs.tag_name }}
+          files: release-direct/*
+          fail_on_unmatched_files: false
+
+  linux-direct:
+    name: Linux Direct Upload (AppImage + DEB + RPM + C++17 Core)
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build & rpm tools
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ rpm debugedit xz-utils
+      - name: Build & test C++17 core (GCC)
+        run: |
+          cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build core/build -j$(nproc)
+          ctest --test-dir core/build --output-on-failure
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build Linux AppImage, DEB, RPM & stage direct assets
+        working-directory: packaging/desktop
+        env:
+          VERSION_NAME: ${{ needs.version.outputs.version_name }}
+        run: |
+          npm version --no-git-tag-version "$VERSION_NAME" --allow-same-version
+          npm install
+          npx electron-builder --linux AppImage deb
+          npx electron-builder --linux rpm || {
+            echo "::group::Verbose RPM diagnostics"
+            DEBUG=electron-builder npx electron-builder --linux rpm || true
+            echo "::endgroup::"
+            exit 1
+          }
+          mkdir -p ../../release-direct
+          cp -f dist/*.AppImage ../../release-direct/Mariagram-linux-x86_64.AppImage
+          cp -f dist/*.deb ../../release-direct/Mariagram-linux-amd64.deb
+          cp -f dist/*.rpm ../../release-direct/Mariagram-linux-x86_64.rpm
+          cp -f ../../core/build/libmariagram_core.so ../../release-direct/libmariagram_core-linux-x64.so
+          cp -f ../../core/build/mariagram_cli ../../release-direct/mariagram_cli-linux-x64
+          (cd ../../release-direct && sha256sum * > ../SHA256SUMS-linux.txt)
+          mv ../../SHA256SUMS-linux.txt ../../release-direct/SHA256SUMS-linux.txt
+      - name: Upload Linux assets directly to tagged Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.version.outputs.tag_name }}
+          files: release-direct/*
+          fail_on_unmatched_files: false
+
+  macos-direct:
+    name: macOS Direct Upload (DMG + C++17 Core)
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & test C++17 core (Clang)
+        run: |
+          cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build core/build -j
+          ctest --test-dir core/build --output-on-failure
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build macOS DMG & stage direct assets
+        working-directory: packaging/desktop
+        env:
+          VERSION_NAME: ${{ needs.version.outputs.version_name }}
+        run: |
+          npm version --no-git-tag-version "$VERSION_NAME" --allow-same-version
+          npm install
+          npm run dist:mac
+          mkdir -p ../../release-direct
+          DMG=$(find dist -maxdepth 1 -name "*.dmg" | head -n 1)
+          [ -n "$DMG" ] && cp -f "$DMG" ../../release-direct/Mariagram-macos.dmg
+          cp -f ../../core/build/libmariagram_core.dylib ../../release-direct/libmariagram_core-macos.dylib
+          cp -f ../../core/build/mariagram_cli ../../release-direct/mariagram_cli-macos
+          (cd ../../release-direct && shasum -a 256 * > ../SHA256SUMS-macos.txt)
+          mv ../../SHA256SUMS-macos.txt ../../release-direct/SHA256SUMS-macos.txt
+      - name: Upload macOS assets directly to tagged Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.version.outputs.tag_name }}
+          files: release-direct/*
+          fail_on_unmatched_files: false
+
+  ios-direct:
+    name: iOS Direct Upload (Unsigned IPA + Static C++17 Core)
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build static C++17 core for iOS arm64
+        run: |
+          cmake -S core -B core/build-ios \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DMARIAGRAM_BUILD_SHARED=OFF \
+            -DMARIAGRAM_BUILD_CLI=OFF \
+            -DMARIAGRAM_BUILD_TESTS=OFF
+          cmake --build core/build-ios --config Release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build unsigned iOS IPA & stage direct assets
+        working-directory: packaging/ios
+        env:
+          VERSION_NAME: ${{ needs.version.outputs.version_name }}
+          VERSION_CODE: ${{ needs.version.outputs.version_code }}
+        run: |
+          npm version --no-git-tag-version "$VERSION_NAME" --allow-same-version
+          npm install
+          npx cap add ios || true
+          npx cap sync ios
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Mariagram uses the camera for video calls and conferences.'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Mariagram uses the microphone for audio and video calls.'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION_NAME" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION_CODE" "$PLIST" || true
+          xcodebuild -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+          mkdir -p Payload ../../release-direct
+          cp -r build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -r ../../release-direct/Mariagram-ios-unsigned.ipa Payload
+          cp -f ../../core/build-ios/Release-iphoneos/libmariagram_core.a ../../release-direct/libmariagram_core-ios-arm64.a
+          (cd ../../release-direct && shasum -a 256 * > ../SHA256SUMS-ios.txt)
+          mv ../../SHA256SUMS-ios.txt ../../release-direct/SHA256SUMS-ios.txt
+      - name: Upload iOS assets directly to tagged Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.version.outputs.tag_name }}
+          files: release-direct/*
+          fail_on_unmatched_files: false
