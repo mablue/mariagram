@@ -8,6 +8,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   version:
     name: Compute Auto-Version
@@ -451,3 +454,145 @@ jobs:
           path: |
             packaging/ios/Mariagram-v*.ipa
             core/build-ios/Release-iphoneos/libmariagram_core.a
+
+  publish-release:
+    name: Publish Official GitHub Release
+    needs: [ version, android-release, windows-all, linux-all, macos-all, ios-all ]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.android-release.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android Split APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: mariagram-v${{ needs.version.outputs.version_name }}-code${{ needs.version.outputs.version_code }}-android-splits-r8
+          path: staged/android
+
+      - name: Download Cafe Bazaar AAB + BIN
+        uses: actions/download-artifact@v4
+        with:
+          name: mariagram-v${{ needs.version.outputs.version_name }}-code${{ needs.version.outputs.version_code }}-cafebazaar-aab-bin
+          path: staged/bazaar
+
+      - name: Download Windows artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: mariagram-v${{ needs.version.outputs.version_name }}-code${{ needs.version.outputs.version_code }}-windows
+          path: staged/windows
+
+      - name: Download Linux artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: mariagram-v${{ needs.version.outputs.version_name }}-code${{ needs.version.outputs.version_code }}-linux
+          path: staged/linux
+
+      - name: Download macOS artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: mariagram-v${{ needs.version.outputs.version_name }}-code${{ needs.version.outputs.version_code }}-macos
+          path: staged/macos
+
+      - name: Download iOS artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: mariagram-v${{ needs.version.outputs.version_name }}-code${{ needs.version.outputs.version_code }}-ios
+          path: staged/ios
+
+      - name: Collect release assets with stable latest-download names & bilingual notes
+        env:
+          VERSION_NAME: ${{ needs.version.outputs.version_name }}
+          VERSION_CODE: ${{ needs.version.outputs.version_code }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-final
+
+          copy_first() {
+            local src_dir="$1"
+            local pattern="$2"
+            local dest_name="$3"
+            if [ -d "$src_dir" ]; then
+              local found
+              found=$(find "$src_dir" -type f -name "$pattern" | head -n 1 || true)
+              if [ -n "$found" ]; then
+                cp -f "$found" "release-final/$dest_name"
+              fi
+            fi
+          }
+
+          # Android R8 ABI-split APKs (no universal APK)
+          copy_first staged/android "*arm64-v8a*.apk" "Mariagram-android-arm64-v8a-r8.apk"
+          copy_first staged/android "*armeabi-v7a*.apk" "Mariagram-android-armeabi-v7a-r8.apk"
+
+          # Cafe Bazaar signed AAB + offline .bin
+          copy_first staged/bazaar "*.aab" "Mariagram-cafebazaar-release.aab"
+          copy_first staged/bazaar "*.bin" "Mariagram-cafebazaar-release.bin"
+
+          # Windows EXE (installer & portable) + C++17 core
+          if [ -d staged/windows ]; then
+            WIN_PORT=$(find staged/windows -type f -iname "*portable*.exe" | head -n 1 || true)
+            WIN_INST=$(find staged/windows -type f -iname "*.exe" ! -iname "*portable*" ! -iname "*cli*" | head -n 1 || true)
+            [ -n "$WIN_INST" ] && cp -f "$WIN_INST" release-final/Mariagram-windows-x64.exe
+            [ -n "$WIN_PORT" ] && cp -f "$WIN_PORT" release-final/Mariagram-windows-portable.exe
+            copy_first staged/windows "mariagram_core.dll" "mariagram_core-windows-x64.dll"
+            copy_first staged/windows "mariagram_cli.exe" "mariagram_cli-windows-x64.exe"
+          fi
+
+          # Linux AppImage, DEB, RPM + C++17 core
+          copy_first staged/linux "*.AppImage" "Mariagram-linux-x86_64.AppImage"
+          copy_first staged/linux "*.deb" "Mariagram-linux-amd64.deb"
+          copy_first staged/linux "*.rpm" "Mariagram-linux-x86_64.rpm"
+          copy_first staged/linux "libmariagram_core.so" "libmariagram_core-linux-x64.so"
+          copy_first staged/linux "mariagram_cli" "mariagram_cli-linux-x64"
+
+          # macOS DMG + C++17 core
+          copy_first staged/macos "*.dmg" "Mariagram-macos.dmg"
+          copy_first staged/macos "libmariagram_core.dylib" "libmariagram_core-macos.dylib"
+          copy_first staged/macos "mariagram_cli" "mariagram_cli-macos"
+
+          # iOS unsigned IPA + static C++17 core
+          copy_first staged/ios "*.ipa" "Mariagram-ios-unsigned.ipa"
+          copy_first staged/ios "libmariagram_core.a" "libmariagram_core-ios-arm64.a"
+
+          (cd release-final && sha256sum * > ../SHA256SUMS.txt)
+          mv SHA256SUMS.txt release-final/SHA256SUMS.txt
+
+          {
+            echo "## Mariagram v${VERSION_NAME} (Build ${VERSION_CODE})"
+            echo ""
+            echo "Official release packages for Android (R8 ABI-split APKs + Cafe Bazaar AAB/BIN), Windows, Linux, macOS, and iOS."
+            echo "Package ID: \`ir.masoudsoft.mariagram\`"
+            echo ""
+            echo "نسخه رسمی ماریاگرام برای اندروید (APKهای جداگانه R8 و بسته AAB/BIN کافه‌بازار)، ویندوز، لینوکس، مک و آیفون."
+            echo "شناسه پکیج: \`ir.masoudsoft.mariagram\`"
+            echo ""
+            echo "| File / فایل | Size / حجم | Direct Latest Link / لینک مستقیم آخرین نسخه |"
+            echo "| --- | --- | --- |"
+            for f in release-final/*; do
+              bn=$(basename "$f")
+              sz=$(du -h "$f" | cut -f1)
+              url="https://github.com/${REPO}/releases/latest/download/${bn}"
+              echo "| \`${bn}\` | ${sz} | [Download / دانلود](${url}) |"
+            done
+            echo ""
+            echo "### Checksums / بررسی اصالت فایل‌ها"
+            echo "All SHA-256 digests are listed in \`SHA256SUMS.txt\`."
+            echo "مقادیر SHA-256 تمام فایل‌ها در فایل \`SHA256SUMS.txt\` قرار دارد."
+          } > release-notes.md
+
+          ls -lh release-final/
+
+      - name: Create or update official GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.version.outputs.version_name }}
+          name: Mariagram v${{ needs.version.outputs.version_name }}
+          body_path: release-notes.md
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          files: release-final/*
+
