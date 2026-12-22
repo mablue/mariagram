@@ -24,7 +24,7 @@ android {
         val resolvedVersionName = project.findProperty("appVersionName")?.toString()?.takeIf { it.isNotBlank() }
             ?: "$baseMajor.$baseMinor.0"
 
-        applicationId = "com.aistudio.mariagram.krmzqt"
+        applicationId = "ir.masoudsoft.mariagram"
         minSdk = 26
         targetSdk = 36
         versionCode = resolvedVersionCode

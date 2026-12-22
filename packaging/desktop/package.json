@@ -19,7 +19,7 @@
     "electron-builder": "^25.1.8"
   },
   "build": {
-    "appId": "com.aistudio.mariagram.desktop",
+    "appId": "ir.masoudsoft.mariagram",
     "productName": "Mariagram",
     "directories": {
       "output": "dist"

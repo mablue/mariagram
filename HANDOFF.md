@@ -18,8 +18,7 @@ Neutral technical reference for continuing development on Mariagram.
   - `packaging/desktop/` — Electron wrapper for Windows/Linux/macOS (`package.json`, `main.js`, `web/`).
   - `packaging/ios/` — Capacitor wrapper config for iOS (`package.json`, `capacitor.config.json`).
 - **CI (`.github/workflows/`)**:
-  - `android-build.yml` — ABI-split Android builds.
-  - `multiplatform-release.yml` — C++17 core builds/tests + desktop/mobile packaging.
+  - `android-build.yml` — Unified auto-versioned pipeline: Android R8 ABI-split APKs + signed AAB/`.bin` + C++17 core tests + Windows/Linux/macOS/iOS packaging.
 
 ## 2. Build & Verification Commands
 
@@ -33,7 +32,7 @@ Neutral technical reference for continuing development on Mariagram.
   cmake --build core/build --config Release
   ctest --test-dir core/build --output-on-failure
   ```
-- **Environment note**: Build containers without `g++`, `cmake`, `ninja`, or Android NDK cannot execute native C++ compilation locally; verify C++ changes through `.github/workflows/multiplatform-release.yml`.
+- **Environment note**: Build containers without `g++`, `cmake`, `ninja`, or Android NDK cannot execute native C++ compilation locally; verify C++ changes through `.github/workflows/android-build.yml`.
 
 ## 3. Strict Technical Invariants
 
@@ -69,7 +68,7 @@ Neutral technical reference for continuing development on Mariagram.
 
 ## 5. Suggested Next Engineering Steps
 
-1. Run `.github/workflows/multiplatform-release.yml` on GitHub to verify native C++17 builds (`core_tests`), Android NDK `.so` linkage, and desktop/iOS installer artifacts; fix any platform-specific compiler or packaging warnings reported by CI.
+1. Run `.github/workflows/android-build.yml` on GitHub to verify native C++17 builds (`core_tests`), Android NDK `.so` linkage, R8 split APKs, AAB + `.bin` bundle, and desktop/iOS installer artifacts; fix any platform-specific compiler or packaging warnings reported by CI.
 2. Integrate `AegisRatchetSession` into optional opt-in peer DM session negotiation (key exchange + persisted encrypted ratchet state inside Android Keystore-backed storage + peer safety-number verification banner in `ChatScreen`).
 3. Add automated integration tests for `MeshMicroRelayServer` WebSocket fragmented text frames and `MESH_INV`/`MESH_WANT` round-trips over loopback.
 4. Keep refining WebRTC conference reconnect behavior and `SelfTestSheet` diagnostics as new subsystems are added.

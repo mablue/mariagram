@@ -54,6 +54,6 @@ cmake --build core/build --config Release
 ctest --test-dir core/build --output-on-failure
 ```
 
-### Multi-Platform Release Workflow
+### Unified Multi-Platform Release Workflow
 
-`.github/workflows/multiplatform-release.yml` builds and tests the C++17 core and packages desktop/mobile targets across Linux, Windows, macOS, Android NDK, and iOS.
+`.github/workflows/android-build.yml` resolves auto-versioning once and builds Android R8 ABI-split APKs (no universal APK), signed release AAB + offline `.bin` signature bundle, C++17 core libraries/tests, and Windows/Linux/macOS/iOS artifacts.
