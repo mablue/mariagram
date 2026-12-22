@@ -1,0 +1,8 @@
+{
+  "name": "Mariagram",
+  "short_name": "Mariagram",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0B081D",
+  "theme_color": "#14102E"
+}

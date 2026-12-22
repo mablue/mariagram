@@ -411,6 +411,89 @@
     <string name="call_connecting">در حال برقراری ارتباط صوتی…</string>
     <string name="call_ended">تماس پایان یافت</string>
     <string name="call_peer_default">مخاطب</string>
+    <string name="call_video_encrypted_badge">تماس تصویری HD رمزنگاری‌شده</string>
+    <string name="call_conference_encrypted_badge">کنفرانس رمزنگاری‌شده</string>
+    <string name="call_incoming_video">تماس تصویری ورودی…</string>
+    <string name="call_incoming_conference">دعوت به کنفرانس…</string>
+    <string name="call_connecting_video">در حال برقراری صدا و تصویر HD…</string>
+    <string name="call_decline">رد تماس</string>
+    <string name="call_accept">پاسخ</string>
+    <string name="call_mute">بی‌صدا</string>
+    <string name="call_unmute">صدادار</string>
+    <string name="call_end">پایان</string>
+    <string name="call_close">بستن</string>
+    <string name="call_speaker">بلندگو</string>
+    <string name="call_earpiece">گوشی</string>
+    <string name="call_camera_on">دوربین روشن</string>
+    <string name="call_camera_off">دوربین خاموش</string>
+    <string name="call_flip_camera">چرخش</string>
+    <string name="call_hand_raise">دست</string>
+    <string name="call_hand_lower">پایین</string>
+    <string name="call_reactions">واکنش</string>
+    <string name="call_participants">اعضا</string>
+    <string name="call_participants_title">شرکت‌کنندگان (%1$d)</string>
+    <string name="call_layout_grid">نمای شبکه‌ای</string>
+    <string name="call_layout_spotlight">نمای گوینده</string>
+    <string name="call_quality_excellent">HD</string>
+    <string name="call_quality_good">خوب</string>
+    <string name="call_quality_weak">ضعیف</string>
+    <string name="call_quality_reconnecting">در حال اتصال</string>
+    <string name="call_route_direct">مستقیم</string>
+    <string name="call_route_turn">رله</string>
+    <string name="call_you_label">شما</string>
+    <string name="call_speaking_label">در حال صحبت</string>
+    <string name="call_muted_label">بی‌صدا</string>
+    <string name="call_hand_raised_label">دست بالا</string>
+    <string name="call_invite_more">دعوت به کنفرانس</string>
+    <string name="call_invite_action">دعوت</string>
+    <string name="call_no_more_contacts">همه مخاطبان شما دعوت شده‌اند.</string>
+    <string name="call_start_voice_cd">شروع تماس صوتی</string>
+    <string name="call_start_video_cd">شروع تماس تصویری</string>
+    <string name="call_start_conference_cd">شروع کنفرانس گروهی</string>
+    <string name="call_group_conference_title">کنفرانس گروهی</string>
+
+    <!-- Multi-Platform & Web -->
+    <string name="multiplat_title">چندپلتفرمی و وب</string>
+    <string name="multiplat_subtitle">اجرای ماریاگرام روی وب، آیفون، ویندوز، مک و لینوکس</string>
+    <string name="multiplat_web_server_title">سرور داخلی وب و ریلی</string>
+    <string name="multiplat_web_server_on">فعال — این لینک را در مرورگر هر دستگاه روی همین وای‌فای باز کنید</string>
+    <string name="multiplat_web_server_off">برای اجرای نسخه وب و PWA از روی گوشی، فعال کنید</string>
+    <string name="multiplat_copy_url">کپی لینک</string>
+    <string name="multiplat_copied_url">لینک کپی شد</string>
+    <string name="multiplat_export_html">ذخیره نسخه وب</string>
+    <string name="multiplat_exported_html">فایل Mariagram-Web.html ذخیره شد</string>
+    <string name="multiplat_share">اشتراک‌گذاری</string>
+    <string name="multiplat_open_nostr_title">سازگاری با سایر کلاینت‌ها</string>
+    <string name="multiplat_open_nostr_sub">دریافت پیام از اپ‌های نوستر در iOS، دسکتاپ و وب</string>
+    <string name="multiplat_copy_nostr">لینک نوستر</string>
+    <string name="multiplat_copy_profile">پروفایل وب</string>
+    <string name="settings_multiplat_row_sub">وب/PWA، سافاری iOS، ویندوز، مک و لینوکس</string>
+
+    <!-- Live Self-Test & Diagnostics -->
+    <string name="selftest_title">سلف‌تست و دیباگ زنده</string>
+    <string name="selftest_subtitle">بررسی سریع هسته، ریلی‌ها، تماس، نسخه وب و مجوزها</string>
+    <string name="selftest_row_sub">تست زنده کل اپ و دریافت گزارش دقیق</string>
+    <string name="selftest_run_now">شروع سلف‌تست زنده</string>
+    <string name="selftest_run_again">تست دوباره</string>
+    <string name="selftest_running">در حال بررسی زنده…</string>
+    <string name="selftest_copy">کپی گزارش</string>
+    <string name="selftest_copied">گزارش دیباگ کپی شد</string>
+    <string name="selftest_privacy_note">کاملاً امن برای ارسال: کلید خصوصی (nsec)، توکن‌ها و متن پیام‌ها هرگز در گزارش قرار نمی‌گیرند.</string>
+
+    <!-- Aegis Privacy Vault -->
+    <string name="aegis_title">سپر حریم خصوصی Aegis</string>
+    <string name="aegis_subtitle">امنیت پیش‌رو، سپر متادیتا و چرخش کلید غیرمتمرکز</string>
+    <string name="aegis_row_sub">رَچت ECDH، پَدینگ هم‌اندازه، کد امنیتی و گواهی چرخش کلید</string>
+    <string name="aegis_safety_title">اثر انگشت ضدجعل (Anti-MITM)</string>
+    <string name="aegis_ratchet_title">رچت دوگانه و مخفی‌سازی اندازه پیام</string>
+    <string name="aegis_ratchet_sub">با ECDH P-256، HKDF-SHA256 و AES-256-GCM کلیدهای قدیمی را فوراً پاک می‌کند، حمله تکرار را مسدود می‌کند و پیام‌ها را در بسته‌های هم‌اندازه می‌فرستد.</string>
+    <string name="aegis_ratchet_run">اجرای تست زنده رچت و بازتولید کلید</string>
+    <string name="aegis_rotation_title">گواهی چرخش و ابطال کلید</string>
+    <string name="aegis_rotation_sub">بدون نیاز به سرور مرکزی یا شماره تلفن، یک گواهی دوتایی امضاشده برای انتقال امن هویت به کلید جدید می‌سازد.</string>
+    <string name="aegis_rotation_generate">تولید گواهی تاییدشده چرخش کلید</string>
+    <string name="aegis_matrix_title">تضمین‌های معماری امنیتی</string>
+    <string name="aegis_copy_action">کپی</string>
+    <string name="aegis_copied">کپی شد</string>
 
     <!-- Snackbars -->
     <string name="snackbar_reported_fmt">«%1$s» گزارش شد (NIP-56)</string>

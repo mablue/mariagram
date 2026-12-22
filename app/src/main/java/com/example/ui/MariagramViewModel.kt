@@ -76,6 +76,8 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     val activeCall: StateFlow<com.example.call.ActiveCallState> = _activeCall.asStateFlow()
     private var pendingIncomingOfferSdp: String? = null
 
+    private var reactionSeq = 0L
+
     private val callEngine = com.example.call.WebRtcAudioCallEngine(
         context = application,
         callbacks = object : com.example.call.WebRtcCallCallbacks {
@@ -87,7 +89,8 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                     type = com.example.call.CallSignalType.ICE,
                     candidate = candidate.sdp,
                     sdpMid = candidate.sdpMid,
-                    sdpMLineIndex = candidate.sdpMLineIndex
+                    sdpMLineIndex = candidate.sdpMLineIndex,
+                    roomId = cur.roomId.ifBlank { null }
                 )
                 viewModelScope.launch { repo.sendCallSignal(cur.peerPubkey, sig.toJsonString()) }
             }
@@ -100,7 +103,10 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                         phase = com.example.call.CallPhase.ACTIVE,
                         connectedAtSec = if (cur.connectedAtSec == 0L) System.currentTimeMillis() / 1000L else cur.connectedAtSec,
                         statusText = detail,
-                        errorText = null
+                        errorText = null,
+                        participants = cur.participants.map { p ->
+                            if (p.isSelf || p.pubkey == cur.peerPubkey) p.copy(isConnected = true) else p
+                        }
                     )
                     failed -> cur.copy(
                         phase = com.example.call.CallPhase.ENDED,
@@ -110,10 +116,67 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                     else -> cur.copy(statusText = detail)
                 }
             }
+
+            override fun onConnectionQualityUpdated(
+                quality: com.example.call.ConnectionQuality,
+                latencyMs: Int?,
+                routeLabel: String
+            ) {
+                val cur = _activeCall.value
+                if (cur.phase == com.example.call.CallPhase.IDLE) return
+                _activeCall.value = cur.copy(
+                    connectionQuality = quality,
+                    latencyMs = latencyMs,
+                    relayRouteLabel = routeLabel
+                )
+            }
+
+            override fun onRemoteVideoStateChanged(available: Boolean) {
+                val cur = _activeCall.value
+                if (cur.phase == com.example.call.CallPhase.IDLE) return
+                _activeCall.value = cur.copy(
+                    remoteVideoAvailable = available,
+                    isVideoCall = cur.isVideoCall || available,
+                    participants = cur.participants.map { p ->
+                        if (p.pubkey == cur.peerPubkey) p.copy(isCameraOn = available) else p
+                    }
+                )
+            }
+
+            override fun onLocalSpeakingChanged(speaking: Boolean) {
+                val cur = _activeCall.value
+                if (cur.phase != com.example.call.CallPhase.ACTIVE) return
+                val selfPub = selfPubkey.value.orEmpty()
+                val actual = speaking && !cur.isMuted
+                _activeCall.value = cur.copy(
+                    participants = cur.participants.map { p ->
+                        if (p.isSelf || p.pubkey == selfPub) p.copy(isSpeaking = actual) else p
+                    }
+                )
+            }
+
+            override fun onRemoteSpeakingChanged(speaking: Boolean) {
+                val cur = _activeCall.value
+                if (cur.phase != com.example.call.CallPhase.ACTIVE) return
+                _activeCall.value = cur.copy(
+                    activeSpeakerPubkey = if (speaking) cur.peerPubkey else cur.activeSpeakerPubkey,
+                    participants = cur.participants.map { p ->
+                        if (p.pubkey == cur.peerPubkey) p.copy(isSpeaking = speaking) else p
+                    }
+                )
+            }
         }
     )
 
+    val callEglBaseContext: org.webrtc.EglBase.Context?
+        get() = callEngine.eglBaseContext
+    val localVideoTrack: StateFlow<org.webrtc.VideoTrack?> = callEngine.localVideoTrack
+    val remoteVideoTrack: StateFlow<org.webrtc.VideoTrack?> = callEngine.remoteVideoTrack
+
     init {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            callEngine.warmUp()
+        }
         viewModelScope.launch {
             repo.incomingCallSignals.collect { (peerPub, rawJson) ->
                 handleIncomingCallSignal(peerPub, rawJson)
@@ -1147,7 +1210,43 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         repo.testTurnServersNow(configOverride)
     }
 
-    fun startAudioCall(peerPubkey: String) {
+    private fun buildSelfParticipant(
+        isMuted: Boolean = false,
+        isCameraOn: Boolean = false,
+        isHandRaised: Boolean = false
+    ): com.example.call.CallParticipant {
+        val pub = selfPubkey.value.orEmpty()
+        val me = selfProfile.value
+        return com.example.call.CallParticipant(
+            pubkey = pub.ifBlank { "self" },
+            displayName = me?.name?.takeIf { it.isNotBlank() } ?: "You",
+            avatarUrl = me?.picture,
+            avatarJson = me?.avatarJson,
+            isSelf = true,
+            isMuted = isMuted,
+            isCameraOn = isCameraOn,
+            isHandRaised = isHandRaised,
+            isConnected = true
+        )
+    }
+
+    private fun buildPeerParticipant(pubkey: String, isConnected: Boolean = false): com.example.call.CallParticipant {
+        val peer = allProfiles.value.firstOrNull { it.pubkey == pubkey }
+        return com.example.call.CallParticipant(
+            pubkey = pubkey,
+            displayName = peer?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(pubkey),
+            avatarUrl = peer?.picture,
+            avatarJson = peer?.avatarJson,
+            isSelf = false,
+            isConnected = isConnected
+        )
+    }
+
+    fun startAudioCall(peerPubkey: String) = startPeerCall(peerPubkey, enableVideo = false)
+
+    fun startVideoCall(peerPubkey: String) = startPeerCall(peerPubkey, enableVideo = true)
+
+    private fun startPeerCall(peerPubkey: String, enableVideo: Boolean) {
         if (_activeCall.value.phase != com.example.call.CallPhase.IDLE) return
         val peer = allProfiles.value.firstOrNull { it.pubkey == peerPubkey }
         val callId = "call_${System.currentTimeMillis()}"
@@ -1159,24 +1258,34 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
             peerAvatarUrl = peer?.picture,
             peerAvatarJson = peer?.avatarJson,
             isOutgoing = true,
+            isVideoCall = enableVideo,
+            isCameraOn = enableVideo,
+            isSpeakerOn = enableVideo,
             phase = com.example.call.CallPhase.OUTGOING_RINGING,
             startedAtSec = now,
-            statusText = "Ringing…"
+            statusText = "Ringing…",
+            participants = listOf(
+                buildSelfParticipant(isCameraOn = enableVideo),
+                buildPeerParticipant(peerPubkey)
+            )
         )
-        if (!callEngine.startPeerConnection()) {
+        if (!callEngine.startPeerConnection(enableVideo = enableVideo)) {
             _activeCall.value = _activeCall.value.copy(
                 phase = com.example.call.CallPhase.ENDED,
-                statusText = "Audio setup failed",
-                errorText = "Could not initialize WebRTC audio on this device."
+                statusText = "Media setup failed",
+                errorText = "Could not initialize WebRTC media on this device."
             )
             return
         }
         callEngine.createOffer(
+            receiveVideo = true,
             onReady = { sdp ->
                 val sig = com.example.call.CallSignal(
                     callId = callId,
                     type = com.example.call.CallSignalType.INVITE,
-                    sdp = sdp
+                    sdp = sdp,
+                    isVideo = enableVideo,
+                    isCameraOn = enableVideo
                 )
                 viewModelScope.launch { repo.sendCallSignal(peerPubkey, sig.toJsonString()) }
             },
@@ -1190,26 +1299,152 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
+    fun startGroupConference(
+        groupId: String,
+        roomTitle: String,
+        memberPubkeys: List<String>,
+        withVideo: Boolean = true
+    ) {
+        if (_activeCall.value.phase != com.example.call.CallPhase.IDLE) return
+        val selfPub = selfPubkey.value.orEmpty()
+        val targetMembers = memberPubkeys.filter { it.isNotBlank() && it != selfPub }.distinct()
+        val primaryPeer = targetMembers.firstOrNull().orEmpty()
+        val callId = "conf_${System.currentTimeMillis()}"
+        val roomId = groupId.ifBlank { callId }
+        val now = System.currentTimeMillis() / 1000L
+        val participants = buildList {
+            add(buildSelfParticipant(isCameraOn = withVideo))
+            targetMembers.take(12).forEach { add(buildPeerParticipant(it)) }
+        }
+        _activeCall.value = com.example.call.ActiveCallState(
+            callId = callId,
+            peerPubkey = primaryPeer,
+            peerName = roomTitle.ifBlank { "Conference" },
+            isOutgoing = true,
+            isVideoCall = withVideo,
+            isCameraOn = withVideo,
+            isSpeakerOn = true,
+            isGroupConference = true,
+            roomId = roomId,
+            roomTitle = roomTitle,
+            layoutMode = com.example.call.ConferenceLayoutMode.GRID,
+            phase = if (primaryPeer.isNotBlank()) com.example.call.CallPhase.OUTGOING_RINGING else com.example.call.CallPhase.ACTIVE,
+            startedAtSec = now,
+            connectedAtSec = if (primaryPeer.isBlank()) now else 0L,
+            statusText = if (primaryPeer.isNotBlank()) "Inviting…" else "Conference active",
+            participants = participants
+        )
+        if (!callEngine.startPeerConnection(enableVideo = withVideo)) {
+            _activeCall.value = _activeCall.value.copy(
+                phase = com.example.call.CallPhase.ENDED,
+                statusText = "Conference setup failed",
+                errorText = "Could not initialize WebRTC media on this device."
+            )
+            return
+        }
+        if (primaryPeer.isNotBlank()) {
+            callEngine.createOffer(
+                receiveVideo = true,
+                onReady = { sdp ->
+                    val invitePrimary = com.example.call.CallSignal(
+                        callId = callId,
+                        type = com.example.call.CallSignalType.INVITE,
+                        sdp = sdp,
+                        isVideo = withVideo,
+                        isCameraOn = withVideo,
+                        roomId = roomId,
+                        roomTitle = roomTitle,
+                        members = targetMembers
+                    )
+                    viewModelScope.launch { repo.sendCallSignal(primaryPeer, invitePrimary.toJsonString()) }
+                },
+                onError = { err ->
+                    _activeCall.value = _activeCall.value.copy(
+                        phase = com.example.call.CallPhase.ENDED,
+                        statusText = "Conference failed",
+                        errorText = err
+                    )
+                }
+            )
+            targetMembers.drop(1).take(10).forEach { memberPub ->
+                val confInvite = com.example.call.CallSignal(
+                    callId = callId,
+                    type = com.example.call.CallSignalType.CONF_INVITE,
+                    isVideo = withVideo,
+                    roomId = roomId,
+                    roomTitle = roomTitle,
+                    members = targetMembers
+                )
+                viewModelScope.launch { repo.sendCallSignal(memberPub, confInvite.toJsonString()) }
+            }
+        }
+    }
+
+    fun inviteToConference(peerPubkey: String) {
+        val cur = _activeCall.value
+        if (cur.phase == com.example.call.CallPhase.IDLE || peerPubkey.isBlank()) return
+        val existing = cur.participants.any { it.pubkey == peerPubkey }
+        val updatedParticipants = if (existing) cur.participants else cur.participants + buildPeerParticipant(peerPubkey)
+        _activeCall.value = cur.copy(
+            isGroupConference = true,
+            roomId = cur.roomId.ifBlank { cur.callId },
+            roomTitle = cur.roomTitle.ifBlank { cur.peerName },
+            participants = updatedParticipants
+        )
+        val sig = com.example.call.CallSignal(
+            callId = cur.callId,
+            type = com.example.call.CallSignalType.CONF_INVITE,
+            isVideo = cur.isVideoCall || cur.isCameraOn,
+            roomId = cur.roomId.ifBlank { cur.callId },
+            roomTitle = cur.roomTitle.ifBlank { cur.peerName },
+            members = updatedParticipants.map { it.pubkey }
+        )
+        viewModelScope.launch { repo.sendCallSignal(peerPubkey, sig.toJsonString()) }
+    }
+
     fun acceptIncomingCall() {
         val cur = _activeCall.value
         val offerSdp = pendingIncomingOfferSdp
-        if (cur.phase != com.example.call.CallPhase.INCOMING_RINGING || offerSdp.isNullOrBlank()) return
+        if (cur.phase != com.example.call.CallPhase.INCOMING_RINGING) return
+        if (offerSdp.isNullOrBlank()) {
+            // Pure conference invite without SDP offer: join room state & announce CONF_JOIN
+            val now = System.currentTimeMillis() / 1000L
+            _activeCall.value = cur.copy(
+                phase = com.example.call.CallPhase.ACTIVE,
+                connectedAtSec = now,
+                statusText = "Connected"
+            )
+            callEngine.startPeerConnection(enableVideo = cur.isVideoCall)
+            val joinSig = com.example.call.CallSignal(
+                callId = cur.callId,
+                type = com.example.call.CallSignalType.CONF_JOIN,
+                isVideo = cur.isVideoCall,
+                isCameraOn = cur.isVideoCall,
+                roomId = cur.roomId.ifBlank { cur.callId }
+            )
+            viewModelScope.launch { broadcastToCallPeers(cur, joinSig) }
+            return
+        }
         _activeCall.value = cur.copy(phase = com.example.call.CallPhase.CONNECTING, statusText = "Connecting…")
-        if (!callEngine.startPeerConnection()) {
+        if (!callEngine.startPeerConnection(enableVideo = cur.isVideoCall)) {
             _activeCall.value = cur.copy(
                 phase = com.example.call.CallPhase.ENDED,
-                statusText = "Audio setup failed",
-                errorText = "Could not initialize WebRTC audio."
+                statusText = "Media setup failed",
+                errorText = "Could not initialize WebRTC media."
             )
             return
         }
         callEngine.handleRemoteOfferAndCreateAnswer(
             remoteSdp = offerSdp,
+            receiveVideo = true,
             onAnswerReady = { answerSdp ->
                 val sig = com.example.call.CallSignal(
                     callId = cur.callId,
                     type = com.example.call.CallSignalType.ANSWER,
-                    sdp = answerSdp
+                    sdp = answerSdp,
+                    isVideo = cur.isVideoCall,
+                    isCameraOn = cur.isVideoCall,
+                    roomId = cur.roomId.ifBlank { null }
                 )
                 viewModelScope.launch { repo.sendCallSignal(cur.peerPubkey, sig.toJsonString()) }
             },
@@ -1234,17 +1469,27 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun hangupCall() {
         val cur = _activeCall.value
-        if (cur.phase != com.example.call.CallPhase.ENDED && cur.callId.isNotBlank() && cur.peerPubkey.isNotBlank()) {
-            val sig = com.example.call.CallSignal(cur.callId, com.example.call.CallSignalType.HANGUP)
-            viewModelScope.launch { repo.sendCallSignal(cur.peerPubkey, sig.toJsonString()) }
+        if (cur.phase != com.example.call.CallPhase.ENDED && cur.callId.isNotBlank()) {
+            val type = if (cur.isGroupConference) com.example.call.CallSignalType.CONF_LEAVE else com.example.call.CallSignalType.HANGUP
+            val sig = com.example.call.CallSignal(
+                callId = cur.callId,
+                type = type,
+                roomId = cur.roomId.ifBlank { null }
+            )
+            viewModelScope.launch { broadcastToCallPeers(cur, sig) }
         }
         resetCall()
     }
 
     fun toggleCallMute() {
-        val next = !_activeCall.value.isMuted
+        val cur = _activeCall.value
+        val next = !cur.isMuted
         callEngine.setMuted(next)
-        _activeCall.value = _activeCall.value.copy(isMuted = next)
+        _activeCall.value = cur.copy(
+            isMuted = next,
+            participants = cur.participants.map { if (it.isSelf) it.copy(isMuted = next, isSpeaking = if (next) false else it.isSpeaking) else it }
+        )
+        sendMediaStateSignal()
     }
 
     fun toggleCallSpeaker() {
@@ -1253,16 +1498,123 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         _activeCall.value = _activeCall.value.copy(isSpeakerOn = next)
     }
 
+    fun toggleCallCamera() {
+        val cur = _activeCall.value
+        val target = !cur.isCameraOn
+        val actual = callEngine.setCameraEnabled(target)
+        _activeCall.value = cur.copy(
+            isCameraOn = actual,
+            isVideoCall = cur.isVideoCall || actual,
+            localVideoAvailable = actual,
+            participants = cur.participants.map { if (it.isSelf) it.copy(isCameraOn = actual) else it }
+        )
+        sendMediaStateSignal()
+    }
+
+    fun switchCallCamera() {
+        callEngine.switchCamera { isFront ->
+            _activeCall.value = _activeCall.value.copy(isFrontCamera = isFront)
+        }
+    }
+
+    fun toggleCallHandRaise() {
+        val cur = _activeCall.value
+        val next = !cur.isHandRaised
+        _activeCall.value = cur.copy(
+            isHandRaised = next,
+            participants = cur.participants.map { if (it.isSelf) it.copy(isHandRaised = next) else it }
+        )
+        val sig = com.example.call.CallSignal(
+            callId = cur.callId,
+            type = com.example.call.CallSignalType.HAND_RAISE,
+            handRaised = next,
+            roomId = cur.roomId.ifBlank { null }
+        )
+        viewModelScope.launch { broadcastToCallPeers(cur, sig) }
+    }
+
+    fun toggleCallLayoutMode() {
+        val cur = _activeCall.value
+        val next = if (cur.layoutMode == com.example.call.ConferenceLayoutMode.GRID) {
+            com.example.call.ConferenceLayoutMode.SPOTLIGHT
+        } else {
+            com.example.call.ConferenceLayoutMode.GRID
+        }
+        _activeCall.value = cur.copy(layoutMode = next)
+    }
+
+    fun sendCallReaction(emoji: String) {
+        val cur = _activeCall.value
+        if (cur.callId.isBlank()) return
+        val myName = selfProfile.value?.name?.takeIf { it.isNotBlank() } ?: "You"
+        pushFloatingReaction(emoji, myName)
+        val sig = com.example.call.CallSignal(
+            callId = cur.callId,
+            type = com.example.call.CallSignalType.REACT,
+            reaction = emoji,
+            roomId = cur.roomId.ifBlank { null }
+        )
+        viewModelScope.launch { broadcastToCallPeers(cur, sig) }
+    }
+
+    private fun pushFloatingReaction(emoji: String, senderName: String) {
+        val id = ++reactionSeq
+        val xFrac = 0.22f + (((id * 37) % 100) / 100f) * 0.56f
+        val item = com.example.call.FloatingCallReaction(
+            id = id,
+            emoji = emoji,
+            senderName = senderName,
+            xFraction = xFrac
+        )
+        _activeCall.value = _activeCall.value.copy(
+            activeReactions = (_activeCall.value.activeReactions + item).takeLast(12)
+        )
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(2600L)
+            _activeCall.value = _activeCall.value.copy(
+                activeReactions = _activeCall.value.activeReactions.filterNot { it.id == id }
+            )
+        }
+    }
+
+    private fun sendMediaStateSignal() {
+        val cur = _activeCall.value
+        if (cur.callId.isBlank()) return
+        val sig = com.example.call.CallSignal(
+            callId = cur.callId,
+            type = com.example.call.CallSignalType.MEDIA_STATE,
+            isMuted = cur.isMuted,
+            isCameraOn = cur.isCameraOn,
+            handRaised = cur.isHandRaised,
+            roomId = cur.roomId.ifBlank { null }
+        )
+        viewModelScope.launch { broadcastToCallPeers(cur, sig) }
+    }
+
+    private suspend fun broadcastToCallPeers(
+        cur: com.example.call.ActiveCallState,
+        signal: com.example.call.CallSignal
+    ) {
+        val json = signal.toJsonString()
+        val targets = buildSet {
+            if (cur.peerPubkey.isNotBlank()) add(cur.peerPubkey)
+            cur.participants.filter { !it.isSelf && it.pubkey.isNotBlank() }.forEach { add(it.pubkey) }
+        }
+        targets.forEach { pub -> runCatching { repo.sendCallSignal(pub, json) } }
+    }
+
     private fun handleIncomingCallSignal(peerPub: String, rawJson: String) {
         val sig = com.example.call.CallSignal.fromJsonString(rawJson) ?: return
         val now = System.currentTimeMillis() / 1000L
-        // Ignore stale call invites older than 60 seconds
-        if (sig.type == com.example.call.CallSignalType.INVITE && sig.sentAtSec > 0L && (now - sig.sentAtSec) > 60L) {
+        if ((sig.type == com.example.call.CallSignalType.INVITE || sig.type == com.example.call.CallSignalType.CONF_INVITE)
+            && sig.sentAtSec > 0L && (now - sig.sentAtSec) > 60L
+        ) {
             return
         }
         val cur = _activeCall.value
         when (sig.type) {
-            com.example.call.CallSignalType.INVITE -> {
+            com.example.call.CallSignalType.INVITE,
+            com.example.call.CallSignalType.CONF_INVITE -> {
                 if (cur.phase != com.example.call.CallPhase.IDLE) {
                     val busy = com.example.call.CallSignal(sig.callId, com.example.call.CallSignalType.BUSY)
                     viewModelScope.launch { repo.sendCallSignal(peerPub, busy.toJsonString()) }
@@ -1270,6 +1622,15 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 val peer = allProfiles.value.firstOrNull { it.pubkey == peerPub }
                 pendingIncomingOfferSdp = sig.sdp
+                val isConf = sig.type == com.example.call.CallSignalType.CONF_INVITE || sig.members.size > 1 || !sig.roomId.isNullOrBlank()
+                val selfPub = selfPubkey.value.orEmpty()
+                val participants = buildList {
+                    add(buildSelfParticipant(isCameraOn = sig.isVideo))
+                    add(buildPeerParticipant(peerPub))
+                    sig.members.filter { it != selfPub && it != peerPub }.take(10).forEach {
+                        add(buildPeerParticipant(it))
+                    }
+                }
                 _activeCall.value = com.example.call.ActiveCallState(
                     callId = sig.callId,
                     peerPubkey = peerPub,
@@ -1277,14 +1638,26 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                     peerAvatarUrl = peer?.picture,
                     peerAvatarJson = peer?.avatarJson,
                     isOutgoing = false,
+                    isVideoCall = sig.isVideo,
+                    isCameraOn = sig.isVideo,
+                    isSpeakerOn = sig.isVideo,
+                    isGroupConference = isConf,
+                    roomId = sig.roomId.orEmpty(),
+                    roomTitle = sig.roomTitle.orEmpty(),
+                    layoutMode = if (isConf) com.example.call.ConferenceLayoutMode.GRID else com.example.call.ConferenceLayoutMode.SPOTLIGHT,
                     phase = com.example.call.CallPhase.INCOMING_RINGING,
                     startedAtSec = now,
-                    statusText = "Incoming voice call…"
+                    statusText = if (sig.isVideo) "Incoming video call…" else "Incoming voice call…",
+                    participants = participants
                 )
             }
             com.example.call.CallSignalType.ANSWER -> {
                 if (cur.callId == sig.callId && !sig.sdp.isNullOrBlank()) {
-                    _activeCall.value = cur.copy(phase = com.example.call.CallPhase.CONNECTING, statusText = "Connecting…")
+                    _activeCall.value = cur.copy(
+                        phase = com.example.call.CallPhase.CONNECTING,
+                        statusText = "Connecting…",
+                        isVideoCall = cur.isVideoCall || sig.isVideo
+                    )
                     callEngine.handleRemoteAnswer(sig.sdp) { err ->
                         _activeCall.value = _activeCall.value.copy(
                             phase = com.example.call.CallPhase.ENDED,
@@ -1299,6 +1672,52 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                     callEngine.addRemoteIceCandidate(
                         org.webrtc.IceCandidate(sig.sdpMid, sig.sdpMLineIndex, sig.candidate)
                     )
+                }
+            }
+            com.example.call.CallSignalType.MEDIA_STATE -> {
+                if (cur.callId == sig.callId) {
+                    _activeCall.value = cur.copy(
+                        participants = cur.participants.map { p ->
+                            if (p.pubkey == peerPub) p.copy(
+                                isMuted = sig.isMuted,
+                                isCameraOn = sig.isCameraOn,
+                                isHandRaised = sig.handRaised,
+                                isSpeaking = if (sig.isMuted) false else p.isSpeaking
+                            ) else p
+                        }
+                    )
+                }
+            }
+            com.example.call.CallSignalType.HAND_RAISE -> {
+                if (cur.callId == sig.callId) {
+                    _activeCall.value = cur.copy(
+                        participants = cur.participants.map { p ->
+                            if (p.pubkey == peerPub) p.copy(isHandRaised = sig.handRaised) else p
+                        }
+                    )
+                }
+            }
+            com.example.call.CallSignalType.REACT -> {
+                if (cur.callId == sig.callId && !sig.reaction.isNullOrBlank()) {
+                    val sender = allProfiles.value.firstOrNull { it.pubkey == peerPub }?.name?.takeIf { it.isNotBlank() }
+                        ?: Bech32.shortNpub(peerPub)
+                    pushFloatingReaction(sig.reaction, sender)
+                }
+            }
+            com.example.call.CallSignalType.CONF_JOIN -> {
+                if (cur.callId == sig.callId) {
+                    val exists = cur.participants.any { it.pubkey == peerPub }
+                    val updated = if (exists) {
+                        cur.participants.map { if (it.pubkey == peerPub) it.copy(isConnected = true, isCameraOn = sig.isCameraOn) else it }
+                    } else {
+                        cur.participants + buildPeerParticipant(peerPub, isConnected = true).copy(isCameraOn = sig.isCameraOn)
+                    }
+                    _activeCall.value = cur.copy(isGroupConference = true, participants = updated)
+                }
+            }
+            com.example.call.CallSignalType.CONF_LEAVE -> {
+                if (cur.callId == sig.callId) {
+                    _activeCall.value = cur.copy(participants = cur.participants.filterNot { it.pubkey == peerPub })
                 }
             }
             com.example.call.CallSignalType.REJECT,

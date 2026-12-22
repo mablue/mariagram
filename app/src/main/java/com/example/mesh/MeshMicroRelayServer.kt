@@ -33,7 +33,10 @@ data class MeshServerStats(
     val localUrls: List<String> = emptyList(),
     val connectedClients: Int = 0,
     val relayedEvents: Int = 0
-)
+) {
+    val webUrls: List<String>
+        get() = localUrls.map { com.example.web.CrossPlatformLinks.wsToHttpBaseUrl(it).trimEnd('/') + "/" }
+}
 
 /**
  * Embedded zero-knowledge Nostr Micro-Relay (RFC 6455 WebSocket + HTTP /health).
@@ -145,21 +148,29 @@ class MeshMicroRelayServer(
 
             val wsKey = headers["sec-websocket-key"]
             if (wsKey == null) {
-                val ids = runCatching { loadActiveIds().size }.getOrDefault(0)
-                val body = JSONObject()
-                    .put("service", "mariagram-micro-relay")
-                    .put("v", 1)
-                    .put("bridge", isBridgeModeEnabled())
-                    .put("capsules", ids)
-                    .toString()
+                val requestTarget = requestLine.split(Regex("\\s+")).getOrNull(1)?.trim().orEmpty().ifEmpty { "/" }
+                val path = requestTarget.substringBefore('?').lowercase()
+                val query = requestTarget.substringAfter('?', "")
+                val queryParams = parseQueryParams(query)
+                val acceptHeader = headers["accept"].orEmpty().lowercase()
+                val response = resolveHttpResponse(
+                    path = path,
+                    queryParams = queryParams,
+                    hostHeader = headers["host"].orEmpty(),
+                    acceptHeader = acceptHeader,
+                    capsulesCount = runCatching { loadActiveIds().size }.getOrDefault(0),
+                    bridgeEnabled = isBridgeModeEnabled()
+                )
+                val bodyBytes = response.body.toByteArray(Charsets.UTF_8)
                 val resp = buildString {
                     append("HTTP/1.1 200 OK\r\n")
-                    append("Content-Type: application/json\r\n")
-                    append("Content-Length: ").append(body.toByteArray(Charsets.UTF_8).size).append("\r\n")
+                    append("Content-Type: ").append(response.contentType).append("\r\n")
+                    append("Cache-Control: no-store\r\n")
+                    append("Content-Length: ").append(bodyBytes.size).append("\r\n")
                     append("Connection: close\r\n\r\n")
-                    append(body)
                 }
                 output.write(resp.toByteArray(Charsets.UTF_8))
+                output.write(bodyBytes)
                 output.flush()
                 return
             }
@@ -177,6 +188,8 @@ class MeshMicroRelayServer(
             val session = ClientSession(socket, output)
             sessions[sessionId] = session
 
+            val fragBuffer = java.io.ByteArrayOutputStream()
+            var fragActive = false
             while (running.get() && !socket.isClosed) {
                 val frame = readWebSocketFrame(input) ?: break
                 when (frame.opcode) {
@@ -187,9 +200,34 @@ class MeshMicroRelayServer(
                     0x9 -> { // Ping -> Pong
                         session.sendControlFrame(0xA, frame.payload)
                     }
-                    0x1 -> { // Text frame
-                        val text = String(frame.payload, Charsets.UTF_8)
-                        processNostrOrMeshFrame(text, session)
+                    0x1 -> { // Text frame (single or start of fragmented message)
+                        if (frame.fin && !fragActive) {
+                            processNostrOrMeshFrame(String(frame.payload, Charsets.UTF_8), session)
+                        } else {
+                            fragBuffer.reset()
+                            if (frame.payload.size <= MAX_FRAME_BYTES) {
+                                fragBuffer.write(frame.payload)
+                                fragActive = true
+                            } else {
+                                fragActive = false
+                            }
+                        }
+                    }
+                    0x0 -> { // Continuation frame
+                        if (fragActive) {
+                            if (fragBuffer.size() + frame.payload.size > MAX_FRAME_BYTES) {
+                                fragBuffer.reset()
+                                fragActive = false
+                            } else {
+                                fragBuffer.write(frame.payload)
+                                if (frame.fin) {
+                                    val text = String(fragBuffer.toByteArray(), Charsets.UTF_8)
+                                    fragBuffer.reset()
+                                    fragActive = false
+                                    processNostrOrMeshFrame(text, session)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -256,7 +294,9 @@ class MeshMicroRelayServer(
                     if (id.isNotBlank()) peerSet.add(id)
                 }
                 val localCaps = loadSyncCapsules(160)
-                val missingAtPeer = localCaps.filter { it.eventId !in peerSet && it.hopCount < it.maxHops }.take(28)
+                val missingAtPeer = localCaps
+                    .filter { it.eventId !in peerSet && it.hopCount < it.maxHops && it.eventJson.isNotBlank() }
+                    .take(28)
                 missingAtPeer.forEach { cap ->
                     session.sendText("[\"MESH_EVENT\",${cap.eventJson},${cap.hopCount}]")
                 }
@@ -272,7 +312,9 @@ class MeshMicroRelayServer(
                 }.take(32)
                 if (wantIds.isNotEmpty()) {
                     loadCapsulesByIds(wantIds).forEach { cap ->
-                        session.sendText("[\"MESH_EVENT\",${cap.eventJson},${cap.hopCount}]")
+                        if (cap.eventJson.isNotBlank()) {
+                            session.sendText("[\"MESH_EVENT\",${cap.eventJson},${cap.hopCount}]")
+                        }
                     }
                 }
             }
@@ -354,13 +396,14 @@ class MeshMicroRelayServer(
         }
     }
 
-    private class WsFrame(val opcode: Int, val payload: ByteArray)
+    private class WsFrame(val opcode: Int, val payload: ByteArray, val fin: Boolean)
 
     private fun readWebSocketFrame(input: InputStream): WsFrame? {
         val b1 = input.read()
         if (b1 < 0) return null
         val b2 = input.read()
         if (b2 < 0) return null
+        val fin = (b1 and 0x80) != 0
         val opcode = b1 and 0x0F
         val masked = (b2 and 0x80) != 0
         var len = (b2 and 0x7F).toLong()
@@ -390,7 +433,7 @@ class MeshMicroRelayServer(
                 payload[i] = (payload[i].toInt() xor mask[i and 3].toInt()).toByte()
             }
         }
-        return WsFrame(opcode, payload)
+        return WsFrame(opcode, payload, fin)
     }
 
     private fun readFully(input: InputStream, dest: ByteArray) {
@@ -423,6 +466,74 @@ class MeshMicroRelayServer(
             val sha1 = MessageDigest.getInstance("SHA-1")
                 .digest((key.trim() + WS_MAGIC).toByteArray(Charsets.US_ASCII))
             return Base64.getEncoder().encodeToString(sha1)
+        }
+
+        data class HttpResponsePayload(val contentType: String, val body: String)
+
+        fun parseQueryParams(rawQuery: String): Map<String, String> {
+            if (rawQuery.isBlank()) return emptyMap()
+            val map = linkedMapOf<String, String>()
+            rawQuery.split('&').forEach { pair ->
+                val idx = pair.indexOf('=')
+                if (idx > 0) {
+                    val k = runCatching { java.net.URLDecoder.decode(pair.substring(0, idx), "UTF-8") }.getOrDefault(pair.substring(0, idx))
+                    val v = runCatching { java.net.URLDecoder.decode(pair.substring(idx + 1), "UTF-8") }.getOrDefault(pair.substring(idx + 1))
+                    map[k] = v
+                }
+            }
+            return map
+        }
+
+        fun resolveHttpResponse(
+            path: String,
+            queryParams: Map<String, String>,
+            hostHeader: String,
+            acceptHeader: String,
+            capsulesCount: Int,
+            bridgeEnabled: Boolean
+        ): HttpResponsePayload {
+            val cleanPath = path.trim().lowercase().ifEmpty { "/" }
+            if (cleanPath == "/manifest.json") {
+                return HttpResponsePayload(
+                    contentType = "application/manifest+json; charset=utf-8",
+                    body = com.example.web.MariagramWebClient.buildManifestJson()
+                )
+            }
+            val wantsWeb = (cleanPath == "/" || cleanPath == "/web" || cleanPath == "/conf" || cleanPath == "/index.html")
+                && !acceptHeader.startsWith("application/json")
+            if (wantsWeb) {
+                val safeHost = hostHeader.trim().takeIf {
+                    it.isNotEmpty() && it.length <= 120 && it.all { c ->
+                        c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '.' || c == ':' || c == '-' || c == '[' || c == ']'
+                    }
+                }.orEmpty()
+                val wsUrl = if (safeHost.isNotEmpty()) "ws://$safeHost" else ""
+                val lang = queryParams["lang"]?.takeIf { it in setOf("fa", "ar", "en") } ?: "en"
+                val room = queryParams["room"].orEmpty().ifBlank { "main" }
+                val title = queryParams["title"].orEmpty().ifBlank { "Mariagram Conference" }
+                return HttpResponsePayload(
+                    contentType = "text/html; charset=utf-8",
+                    body = com.example.web.MariagramWebClient.buildHtml(
+                        relayWsUrl = wsUrl,
+                        language = lang,
+                        defaultRoom = room,
+                        defaultTitle = title,
+                        isConferencePath = cleanPath == "/conf"
+                    )
+                )
+            }
+            val healthBody = JSONObject()
+                .put("service", "mariagram-micro-relay")
+                .put("v", 2)
+                .put("bridge", bridgeEnabled)
+                .put("capsules", capsulesCount)
+                .put("web_ui", true)
+                .put("platforms", JSONArray(listOf("android", "web", "ios-safari", "windows", "macos", "linux")))
+                .toString()
+            return HttpResponsePayload(
+                contentType = "application/json; charset=utf-8",
+                body = healthBody
+            )
         }
 
         fun matchesFilter(event: NostrEvent, filter: JSONObject): Boolean {

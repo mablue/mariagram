@@ -194,6 +194,10 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
 
+                                    val localVideoTrack by vm.localVideoTrack.collectAsStateWithLifecycle()
+                                    val remoteVideoTrack by vm.remoteVideoTrack.collectAsStateWithLifecycle()
+                                    val allCallProfiles by vm.allProfiles.collectAsStateWithLifecycle()
+                                    val callLanguage by vm.appLanguage.collectAsStateWithLifecycle()
                                     AudioCallOverlay(
                                         callState = activeCall,
                                         nowSec = globalNowSec,
@@ -201,7 +205,18 @@ class MainActivity : ComponentActivity() {
                                         onDecline = vm::declineIncomingCall,
                                         onHangup = vm::hangupCall,
                                         onToggleMute = vm::toggleCallMute,
-                                        onToggleSpeaker = vm::toggleCallSpeaker
+                                        onToggleSpeaker = vm::toggleCallSpeaker,
+                                        appLanguage = callLanguage,
+                                        eglBaseContext = vm.callEglBaseContext,
+                                        localVideoTrack = localVideoTrack,
+                                        remoteVideoTrack = remoteVideoTrack,
+                                        inviteableContacts = allCallProfiles.filter { it.isContact && it.pubkey != currentSelfPubkey },
+                                        onToggleCamera = vm::toggleCallCamera,
+                                        onSwitchCamera = vm::switchCallCamera,
+                                        onToggleHandRaise = vm::toggleCallHandRaise,
+                                        onToggleLayoutMode = vm::toggleCallLayoutMode,
+                                        onSendReaction = vm::sendCallReaction,
+                                        onInviteParticipant = vm::inviteToConference
                                     )
                                 }
                             }
@@ -515,6 +530,8 @@ private fun MariagramChatHost(
         onSendAnimatedSticker = vm::sendAnimatedSticker,
         onSendEmojiTwin = vm::sendEmojiTwin,
         onStartAudioCall = vm::startAudioCall,
+        onStartVideoCall = vm::startVideoCall,
+        onStartGroupConference = vm::startGroupConference,
         onSendMiniAppCard = vm::sendMiniAppCard,
         onCreateBot = vm::createBotOrApp,
         onEditBot = vm::editBotOrApp,

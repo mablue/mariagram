@@ -83,6 +83,7 @@ import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -234,6 +235,8 @@ fun ChatScreen(
     onSendAnimatedSticker: (com.example.avatar.AnimatedStickerId) -> Unit = { onSendAvatarSticker(it.pose) },
     onSendEmojiTwin: (String) -> Unit = {},
     onStartAudioCall: (String) -> Unit = {},
+    onStartVideoCall: (String) -> Unit = {},
+    onStartGroupConference: (String, String, List<String>, Boolean) -> Unit = { _, _, _, _ -> },
     onSendMiniAppCard: (String, BotAppEntity) -> Unit,
     onCreateBot: (String, String, String, String, String, List<Pair<String, String>>) -> Unit,
     onEditBot: (String, String, String, String, String, String, List<Pair<String, String>>) -> Unit = { _, _, _, _, _, _, _ -> },
@@ -557,6 +560,13 @@ fun ChatScreen(
                                 ) { granted ->
                                     if (granted) onStartAudioCall(peerPubkey)
                                 }
+                                val videoCallLauncher = rememberLauncherForActivityResult(
+                                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                                ) { perms ->
+                                    if (perms[Manifest.permission.RECORD_AUDIO] == true) {
+                                        onStartVideoCall(peerPubkey)
+                                    }
+                                }
                                 IconButton(
                                     onClick = {
                                         val granted = ContextCompat.checkSelfPermission(
@@ -573,7 +583,77 @@ fun ChatScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Call,
-                                        contentDescription = "Start voice call",
+                                        contentDescription = stringResource(R.string.call_start_voice_cd),
+                                        tint = tg.accent
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val micOk = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        val camOk = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.CAMERA
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (micOk && camOk) {
+                                            onStartVideoCall(peerPubkey)
+                                        } else {
+                                            videoCallLauncher.launch(
+                                                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("chat_video_call_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Videocam,
+                                        contentDescription = stringResource(R.string.call_start_video_cd),
+                                        tint = tg.accent
+                                    )
+                                }
+                            } else if (isGroup && group != null && !group.isChannel) {
+                                val confLauncher = rememberLauncherForActivityResult(
+                                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                                ) { perms ->
+                                    if (perms[Manifest.permission.RECORD_AUDIO] == true) {
+                                        onStartGroupConference(
+                                            group.groupId,
+                                            title,
+                                            groupMembers,
+                                            perms[Manifest.permission.CAMERA] == true
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val micOk = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        val camOk = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.CAMERA
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (micOk && camOk) {
+                                            onStartGroupConference(
+                                                group.groupId,
+                                                title,
+                                                groupMembers,
+                                                true
+                                            )
+                                        } else {
+                                            confLauncher.launch(
+                                                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("chat_group_conference_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Videocam,
+                                        contentDescription = stringResource(R.string.call_start_conference_cd),
                                         tint = tg.accent
                                     )
                                 }

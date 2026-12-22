@@ -76,6 +76,24 @@ android {
         }
     }
 
+    val enableNativeCore = project.findProperty("enableNativeCore")?.toString()?.toBooleanStrictOrNull() ?: false
+    if (enableNativeCore) {
+        externalNativeBuild {
+            cmake {
+                path = rootProject.file("core/CMakeLists.txt")
+                version = "3.22.1"
+            }
+        }
+        defaultConfig {
+            externalNativeBuild {
+                cmake {
+                    arguments += listOf("-DMARIAGRAM_BUILD_CLI=OFF", "-DMARIAGRAM_BUILD_TESTS=OFF")
+                    cppFlags += "-std=c++17"
+                }
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21

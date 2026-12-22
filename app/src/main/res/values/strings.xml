@@ -411,6 +411,89 @@
     <string name="call_connecting">Establishing direct audio…</string>
     <string name="call_ended">Call ended</string>
     <string name="call_peer_default">Peer</string>
+    <string name="call_video_encrypted_badge">Encrypted HD Video Call</string>
+    <string name="call_conference_encrypted_badge">Encrypted Conference</string>
+    <string name="call_incoming_video">Incoming video call…</string>
+    <string name="call_incoming_conference">Incoming conference invite…</string>
+    <string name="call_connecting_video">Establishing HD audio &amp; video…</string>
+    <string name="call_decline">Decline</string>
+    <string name="call_accept">Accept</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_unmute">Unmute</string>
+    <string name="call_end">End</string>
+    <string name="call_close">Close</string>
+    <string name="call_speaker">Speaker</string>
+    <string name="call_earpiece">Earpiece</string>
+    <string name="call_camera_on">Cam On</string>
+    <string name="call_camera_off">Cam Off</string>
+    <string name="call_flip_camera">Flip</string>
+    <string name="call_hand_raise">Raise</string>
+    <string name="call_hand_lower">Lower</string>
+    <string name="call_reactions">React</string>
+    <string name="call_participants">People</string>
+    <string name="call_participants_title">Participants (%1$d)</string>
+    <string name="call_layout_grid">Grid view</string>
+    <string name="call_layout_spotlight">Spotlight view</string>
+    <string name="call_quality_excellent">HD</string>
+    <string name="call_quality_good">Good</string>
+    <string name="call_quality_weak">Weak</string>
+    <string name="call_quality_reconnecting">Syncing</string>
+    <string name="call_route_direct">P2P</string>
+    <string name="call_route_turn">TURN</string>
+    <string name="call_you_label">You</string>
+    <string name="call_speaking_label">Speaking</string>
+    <string name="call_muted_label">Muted</string>
+    <string name="call_hand_raised_label">Hand raised</string>
+    <string name="call_invite_more">Invite to conference</string>
+    <string name="call_invite_action">Invite</string>
+    <string name="call_no_more_contacts">Everyone in your contacts is already invited.</string>
+    <string name="call_start_voice_cd">Start voice call</string>
+    <string name="call_start_video_cd">Start video call</string>
+    <string name="call_start_conference_cd">Start group conference</string>
+    <string name="call_group_conference_title">Group Conference</string>
+
+    <!-- Multi-Platform & Web -->
+    <string name="multiplat_title">Multi-Platform &amp; Web</string>
+    <string name="multiplat_subtitle">Use Mariagram on Web, iOS, Windows, macOS &amp; Linux</string>
+    <string name="multiplat_web_server_title">Built-in Web &amp; Relay Server</string>
+    <string name="multiplat_web_server_on">Live — open this link in any browser on the same Wi-Fi</string>
+    <string name="multiplat_web_server_off">Turn on to host the Web/PWA app directly from your phone</string>
+    <string name="multiplat_copy_url">Copy link</string>
+    <string name="multiplat_copied_url">Link copied</string>
+    <string name="multiplat_export_html">Save Web App</string>
+    <string name="multiplat_exported_html">Saved Mariagram-Web.html</string>
+    <string name="multiplat_share">Share</string>
+    <string name="multiplat_open_nostr_title">Cross-Client Nostr Mode</string>
+    <string name="multiplat_open_nostr_sub">Allow chats from iOS, Desktop &amp; Web Nostr apps too</string>
+    <string name="multiplat_copy_nostr">Nostr Link</string>
+    <string name="multiplat_copy_profile">Web Profile</string>
+    <string name="settings_multiplat_row_sub">Web/PWA, iOS Safari, Windows, macOS &amp; Linux</string>
+
+    <!-- Live Self-Test & Diagnostics -->
+    <string name="selftest_title">Live Self-Test</string>
+    <string name="selftest_subtitle">Fast check across core, relays, calls, web &amp; permissions</string>
+    <string name="selftest_row_sub">Run diagnostics &amp; copy a safe report</string>
+    <string name="selftest_run_now">Run Live Self-Test</string>
+    <string name="selftest_run_again">Run Again</string>
+    <string name="selftest_running">Running live checks…</string>
+    <string name="selftest_copy">Copy Report</string>
+    <string name="selftest_copied">Diagnostic report copied</string>
+    <string name="selftest_privacy_note">Safe to share: private keys (nsec), tokens, and message contents are never included.</string>
+
+    <!-- Aegis Privacy Vault -->
+    <string name="aegis_title">Aegis Privacy Vault</string>
+    <string name="aegis_subtitle">Forward secrecy, metadata shield &amp; decentralized key rotation</string>
+    <string name="aegis_row_sub">ECDH ratchet, padding, safety code &amp; rotation proof</string>
+    <string name="aegis_safety_title">Anti-MITM Safety Fingerprint</string>
+    <string name="aegis_ratchet_title">Double-Step Ratchet &amp; Padding</string>
+    <string name="aegis_ratchet_sub">Uses ECDH P-256 + HKDF-SHA256 + AES-256-GCM, wipes old keys, blocks replays, and pads frames to uniform buckets.</string>
+    <string name="aegis_ratchet_run">Verify Live Ratchet &amp; Epoch Rekey</string>
+    <string name="aegis_rotation_title">Key Rotation &amp; Revocation Proof</string>
+    <string name="aegis_rotation_sub">Generate a dual-signed certificate linking an old identity key to a fresh one without any central server or phone number.</string>
+    <string name="aegis_rotation_generate">Generate Verified Rotation Proof</string>
+    <string name="aegis_matrix_title">Security Architecture Guarantees</string>
+    <string name="aegis_copy_action">Copy</string>
+    <string name="aegis_copied">Copied to clipboard</string>
 
     <!-- Snackbars -->
     <string name="snackbar_reported_fmt">Reported \"%1$s\" (NIP-56)</string>

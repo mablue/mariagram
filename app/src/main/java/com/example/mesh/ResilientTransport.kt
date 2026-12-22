@@ -42,13 +42,15 @@ data class ResilientTransportConfig(
 class ResilientDns(
     private val enableDoh: () -> Boolean,
     private val bootstrapClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
         .build()
 ) : Dns {
 
     private data class CacheEntry(val addresses: List<InetAddress>, val expiresAtMs: Long)
     private val cache = ConcurrentHashMap<String, CacheEntry>()
+    @Volatile
+    private var dohCooldownUntilMs: Long = 0L
 
     override fun lookup(hostname: String): List<InetAddress> {
         val clean = hostname.trim().lowercase()
@@ -73,10 +75,16 @@ class ResilientDns(
             return cached.addresses
         }
 
-        val dohAddresses = queryDohProviders(clean)
-        if (dohAddresses.isNotEmpty()) {
-            cache[clean] = CacheEntry(dohAddresses, System.currentTimeMillis() + 300_000L)
-            return dohAddresses
+        val nowMs = System.currentTimeMillis()
+        if (nowMs >= dohCooldownUntilMs) {
+            val dohAddresses = queryDohProviders(clean)
+            if (dohAddresses.isNotEmpty()) {
+                dohCooldownUntilMs = 0L
+                cache[clean] = CacheEntry(dohAddresses, nowMs + 300_000L)
+                return dohAddresses
+            }
+            // Circuit breaker: avoid repeatedly stalling threads when DoH endpoints are unreachable
+            dohCooldownUntilMs = nowMs + 60_000L
         }
 
         if (systemResult != null && systemResult.isNotEmpty()) {
@@ -128,7 +136,11 @@ class ResilientDns(
         }
 
         fun isIpLiteral(host: String): Boolean {
-            return host.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")) || host.contains(":")
+            val parts = host.split('.')
+            if (parts.size == 4 && parts.all { p -> p.isNotEmpty() && p.length <= 3 && p.all { it in '0'..'9' } && p.toInt() in 0..255 }) {
+                return true
+            }
+            return host.contains(":")
         }
 
         fun isSinkholeOrPrivate(addr: InetAddress): Boolean {
@@ -173,7 +185,7 @@ object ResilientHttpFactory {
 
 /**
  * Performs 1-round-trip MESH_INV set-reconciliation sync against a discovered peer micro-relay
- * over plain LAN/Hotspot WebSocket (bypassing Tor/proxy because peers are on local addresses).
+ * directly over plain LAN/Hotspot WebSocket (bypassing any external proxy).
  */
 object MeshPeerSyncClient {
     private val lanClient = OkHttpClient.Builder()

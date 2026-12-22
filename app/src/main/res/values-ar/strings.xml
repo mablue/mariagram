@@ -411,6 +411,89 @@
     <string name="call_connecting">جارٍ إنشاء الاتصال الصوتي…</string>
     <string name="call_ended">انتهت المكالمة</string>
     <string name="call_peer_default">الطرف الآخر</string>
+    <string name="call_video_encrypted_badge">مكالمة فيديو HD مشفرة</string>
+    <string name="call_conference_encrypted_badge">مؤتمر مشفر</string>
+    <string name="call_incoming_video">مكالمة فيديو واردة…</string>
+    <string name="call_incoming_conference">دعوة إلى مؤتمر…</string>
+    <string name="call_connecting_video">جارٍ إنشاء صوت وفيديو HD…</string>
+    <string name="call_decline">رفض</string>
+    <string name="call_accept">رد</string>
+    <string name="call_mute">كتم</string>
+    <string name="call_unmute">إلغاء الكتم</string>
+    <string name="call_end">إنهاء</string>
+    <string name="call_close">إغلاق</string>
+    <string name="call_speaker">مكبر</string>
+    <string name="call_earpiece">سماعة</string>
+    <string name="call_camera_on">تشغيل</string>
+    <string name="call_camera_off">إيقاف</string>
+    <string name="call_flip_camera">قلب</string>
+    <string name="call_hand_raise">رفع اليد</string>
+    <string name="call_hand_lower">خفض</string>
+    <string name="call_reactions">تفاعل</string>
+    <string name="call_participants">المشاركون</string>
+    <string name="call_participants_title">المشاركون (%1$d)</string>
+    <string name="call_layout_grid">عرض شبكي</string>
+    <string name="call_layout_spotlight">تركيز المتحدث</string>
+    <string name="call_quality_excellent">HD</string>
+    <string name="call_quality_good">جيد</string>
+    <string name="call_quality_weak">ضعيف</string>
+    <string name="call_quality_reconnecting">مزامنة</string>
+    <string name="call_route_direct">مباشر</string>
+    <string name="call_route_turn">مرحل</string>
+    <string name="call_you_label">أنت</string>
+    <string name="call_speaking_label">يتحدث</string>
+    <string name="call_muted_label">مكتوم</string>
+    <string name="call_hand_raised_label">يد مرفوعة</string>
+    <string name="call_invite_more">دعوة إلى المؤتمر</string>
+    <string name="call_invite_action">دعوة</string>
+    <string name="call_no_more_contacts">تمت دعوة جميع جهات اتصالك.</string>
+    <string name="call_start_voice_cd">بدء مكالمة صوتية</string>
+    <string name="call_start_video_cd">بدء مكالمة فيديو</string>
+    <string name="call_start_conference_cd">بدء مؤتمر جماعي</string>
+    <string name="call_group_conference_title">مؤتمر جماعي</string>
+
+    <!-- Multi-Platform & Web -->
+    <string name="multiplat_title">متعدد المنصات والويب</string>
+    <string name="multiplat_subtitle">استخدم مارياغرام على الويب وiOS وويندوز وماك ولينكس</string>
+    <string name="multiplat_web_server_title">خادم الويب والمرحل المدمج</string>
+    <string name="multiplat_web_server_on">يعمل — افتح الرابط في أي متصفح على نفس الشبكة</string>
+    <string name="multiplat_web_server_off">فعّله لاستضافة تطبيق الويب PWA مباشرة من هاتفك</string>
+    <string name="multiplat_copy_url">نسخ الرابط</string>
+    <string name="multiplat_copied_url">تم نسخ الرابط</string>
+    <string name="multiplat_export_html">حفظ نسخة الويب</string>
+    <string name="multiplat_exported_html">تم حفظ Mariagram-Web.html</string>
+    <string name="multiplat_share">مشاركة</string>
+    <string name="multiplat_open_nostr_title">التوافق مع تطبيقات أخرى</string>
+    <string name="multiplat_open_nostr_sub">السماح بالرسائل من تطبيقات نوستر على iOS والحاسوب والويب</string>
+    <string name="multiplat_copy_nostr">رابط نوستر</string>
+    <string name="multiplat_copy_profile">ملف الويب</string>
+    <string name="settings_multiplat_row_sub">ويب/PWA وسفاري iOS وويندوز وماك ولينكس</string>
+
+    <!-- Live Self-Test & Diagnostics -->
+    <string name="selftest_title">الاختبار الذاتي المباشر</string>
+    <string name="selftest_subtitle">فحص سريع للنواة والمرحلات والمكالمات والويب والأذونات</string>
+    <string name="selftest_row_sub">تشغيل الفحص ونسخ تقرير آمن</string>
+    <string name="selftest_run_now">بدء الفحص المباشر</string>
+    <string name="selftest_run_again">إعادة الفحص</string>
+    <string name="selftest_running">جارٍ الفحص المباشر…</string>
+    <string name="selftest_copy">نسخ التقرير</string>
+    <string name="selftest_copied">تم نسخ تقرير الفحص</string>
+    <string name="selftest_privacy_note">آمن للمشاركة: لا يتضمن المفتاح الخاص (nsec) أو الرموز أو محتوى الرسائل.</string>
+
+    <!-- Aegis Privacy Vault -->
+    <string name="aegis_title">درع الخصوصية Aegis</string>
+    <string name="aegis_subtitle">سرية أمامية ودرع بيانات وصفية وتدوير مفاتيح لا مركزي</string>
+    <string name="aegis_row_sub">راشت ECDH وحشو موحد وبصمة أمان وإثبات تدوير</string>
+    <string name="aegis_safety_title">بصمة الأمان ضد التنصت (Anti-MITM)</string>
+    <string name="aegis_ratchet_title">راشت مزدوج وحشو الحجم الموحد</string>
+    <string name="aegis_ratchet_sub">يستخدم ECDH P-256 وHKDF-SHA256 وAES-256-GCM ويمحو المفاتيح القديمة ويمنع إعادة الإرسال ويوحد أحجام الرسائل.</string>
+    <string name="aegis_ratchet_run">اختبار الراشت وتجديد المفتاح مباشرة</string>
+    <string name="aegis_rotation_title">إثبات تدوير وإلغاء المفتاح</string>
+    <string name="aegis_rotation_sub">إنشاء شهادة موقعة مرتين لربط مفتاح الهوية القديم بمفتاح جديد دون أي خادم مركزي أو رقم هاتف.</string>
+    <string name="aegis_rotation_generate">إنشاء إثبات تدوير موثّق</string>
+    <string name="aegis_matrix_title">ضمانات البنية الأمنية</string>
+    <string name="aegis_copy_action">نسخ</string>
+    <string name="aegis_copied">تم النسخ</string>
 
     <!-- Snackbars -->
     <string name="snackbar_reported_fmt">تم الإبلاغ عن «%1$s» (NIP-56)</string>

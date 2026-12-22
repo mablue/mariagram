@@ -37,7 +37,9 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
@@ -1220,7 +1222,7 @@ fun RelaysTab(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(stringResource(R.string.relays_proxy_title), style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
                             Text(
-                                text = "Route public relays through Orbot or a local tunnel while keeping LAN peers direct",
+                                text = "Optional local tunnel for public relays; LAN/hotspot mesh peers always connect directly",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tg.textSecondary
                             )
@@ -1316,6 +1318,13 @@ fun SettingsTab(
     onToggleHideReportedContent: (Boolean) -> Unit,
     onToggleDmSpamShield: (Boolean) -> Unit,
     onToggleStrictMariagramOnly: (Boolean) -> Unit = {},
+    meshRelayEnabled: Boolean = true,
+    meshServerStats: MeshServerStats = MeshServerStats(),
+    relayFailoverStatus: com.example.nostr.RelayFailoverStatus = com.example.nostr.RelayFailoverStatus(),
+    turnConfig: com.example.call.TurnConfig = com.example.call.TurnConfig(),
+    turnProbeStatus: com.example.call.TurnProbeStatus = com.example.call.TurnProbeStatus(),
+    onToggleMeshRelay: (Boolean) -> Unit = {},
+    onShowNotice: (String) -> Unit = {},
     safeVisualMode: com.example.safety.SafeVisualMode = com.example.safety.SafeVisualMode.BALANCED,
     onSetSafeVisualMode: (com.example.safety.SafeVisualMode) -> Unit = {},
     onSetAppLanguage: (String) -> Unit = {},
@@ -1358,6 +1367,9 @@ fun SettingsTab(
     var showCollectiveSafety by remember { mutableStateOf(false) }
     var showMediaSafetyDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showMultiPlatformSheet by remember { mutableStateOf(false) }
+    var showSelfTestSheet by remember { mutableStateOf(false) }
+    var showAegisVaultSheet by remember { mutableStateOf(false) }
     var showChatFoldersEditor by remember { mutableStateOf(false) }
     var botReportRequest by remember { mutableStateOf<ReportRequest?>(null) }
     var revealedNsec by remember { mutableStateOf<String?>(null) }
@@ -1853,6 +1865,30 @@ fun SettingsTab(
                     )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
+                        icon = Icons.Filled.Devices,
+                        iconBg = Color(0xFF7B1FA2),
+                        title = stringResource(R.string.multiplat_title),
+                        subtitle = stringResource(R.string.settings_multiplat_row_sub),
+                        onClick = { showMultiPlatformSheet = true }
+                    )
+                    HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
+                    TelegramSettingsRow(
+                        icon = Icons.Filled.BugReport,
+                        iconBg = Color(0xFFD81B60),
+                        title = stringResource(R.string.selftest_title),
+                        subtitle = stringResource(R.string.selftest_row_sub),
+                        onClick = { showSelfTestSheet = true }
+                    )
+                    HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
+                    TelegramSettingsRow(
+                        icon = Icons.Filled.Shield,
+                        iconBg = Color(0xFF00897B),
+                        title = stringResource(R.string.aegis_title),
+                        subtitle = stringResource(R.string.aegis_row_sub),
+                        onClick = { showAegisVaultSheet = true }
+                    )
+                    HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
+                    TelegramSettingsRow(
                         icon = Icons.Filled.Security,
                         iconBg = TgOnlineGreen,
                         title = stringResource(R.string.collective_safety_title),
@@ -2314,6 +2350,59 @@ fun SettingsTab(
                     Text(stringResource(R.string.action_close), color = tg.accent)
                 }
             }
+        )
+    }
+
+    if (showMultiPlatformSheet) {
+        MultiPlatformCenterSheet(
+            appLanguage = appLanguage,
+            selfPubkey = selfPubkey,
+            displayName = selfProfile?.name.orEmpty(),
+            meshRelayEnabled = meshRelayEnabled,
+            meshServerStats = meshServerStats,
+            strictMariagramOnly = strictMariagramOnly,
+            onToggleMeshRelay = onToggleMeshRelay,
+            onToggleStrictMariagramOnly = onToggleStrictMariagramOnly,
+            onNotify = onShowNotice,
+            onDismiss = { showMultiPlatformSheet = false }
+        )
+    }
+
+    if (showSelfTestSheet) {
+        val diagSnapshot = remember(
+            selfPubkey, appLanguage, darkTheme, allDialogs.size, allProfiles.size,
+            contactPubkeys.size, bots.size, strictMariagramOnly, relayFailoverStatus,
+            meshServerStats, turnConfig, turnProbeStatus
+        ) {
+            com.example.diagnostics.SelfTestSnapshot(
+                selfPubkey = selfPubkey,
+                appLanguage = appLanguage,
+                darkTheme = darkTheme,
+                dialogsCount = allDialogs.size,
+                profilesCount = allProfiles.size,
+                contactsCount = contactPubkeys.size,
+                botsCount = bots.size,
+                strictMariagramOnly = strictMariagramOnly,
+                relayFailoverStatus = relayFailoverStatus,
+                meshServerStats = meshServerStats,
+                turnConfig = turnConfig,
+                turnProbeStatus = turnProbeStatus
+            )
+        }
+        SelfTestSheet(
+            appLanguage = appLanguage,
+            snapshot = diagSnapshot,
+            onNotify = onShowNotice,
+            onDismiss = { showSelfTestSheet = false }
+        )
+    }
+
+    if (showAegisVaultSheet) {
+        AegisVaultSheet(
+            appLanguage = appLanguage,
+            selfPubkey = selfPubkey,
+            onNotify = onShowNotice,
+            onDismiss = { showAegisVaultSheet = false }
         )
     }
 

@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+<meta name="theme-color" content="#14102E"/>
+<link rel="manifest" href="manifest.json"/>
+<title>Mariagram</title>
+<style>
+  :root{--bg:#0B081D;--card:rgba(28,17,56,.8);--line:rgba(255,255,255,.14);--pink:#FF4F9A;--soft:#FFB3D1;--green:#2EE59D;--amber:#F5B749;--red:#FF5470;--text:#FFFFFF;--muted:#C7BCE0}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{min-height:100vh;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--text);background:
+    radial-gradient(640px 440px at 15% 15%,rgba(255,79,154,.28),transparent 65%),
+    radial-gradient(700px 500px at 88% 28%,rgba(34,54,148,.48),transparent 68%),
+    radial-gradient(660px 460px at 50% 90%,rgba(81,18,69,.52),transparent 70%),var(--bg);padding:20px 14px 48px}
+  .wrap{max-width:1020px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+  .top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-radius:24px;background:var(--card);border:1px solid var(--line);backdrop-filter:blur(16px)}
+  .brand{display:flex;align-items:center;gap:12px}
+  .logo{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#14102E,#4A154B);display:grid;place-items:center;border:1px solid rgba(255,179,209,.35)}
+  h1{font-size:1.25rem;font-weight:800}.sub{font-size:.82rem;color:var(--muted);margin-top:2px}
+  .lang{display:flex;gap:6px}.lbtn{min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.08);color:#fff;cursor:pointer;font-weight:700}
+  .lbtn.active{background:var(--pink);border-color:transparent}
+  .tabs{display:flex;gap:8px;background:rgba(20,12,43,.75);padding:6px;border-radius:18px;border:1px solid var(--line)}
+  .tab{flex:1;min-height:44px;border:none;border-radius:13px;background:transparent;color:var(--muted);font-weight:700;cursor:pointer}
+  .tab.active{background:linear-gradient(135deg,var(--pink),#9C27B0);color:#fff}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}
+  .card{padding:20px;border-radius:24px;background:var(--card);border:1px solid var(--line);backdrop-filter:blur(14px)}
+  input{width:100%;min-height:46px;padding:10px 14px;border-radius:14px;border:1px solid var(--line);background:rgba(9,6,24,.75);color:#fff;font-size:.92rem;outline:none;margin-top:8px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+  .btn{min-height:46px;padding:0 18px;border:none;border-radius:14px;background:linear-gradient(135deg,var(--pink),#8E24AA);color:#fff;font-weight:700;cursor:pointer}
+  .btn.alt{background:rgba(255,255,255,.12);border:1px solid var(--line)}.btn.danger{background:var(--red)}.btn.ok{background:#198754}
+  .stage{position:relative;border-radius:22px;overflow:hidden;min-height:340px;background:rgba(9,6,24,.85);border:1px solid var(--line);display:grid;place-items:center}
+  video{width:100%;max-height:500px;object-fit:cover;display:block}
+  .reacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.rbtn{min-width:46px;min-height:46px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.08);font-size:1.3rem;cursor:pointer}
+  .float{position:fixed;bottom:90px;left:50%;font-size:2.3rem;pointer-events:none;animation:rise 2.1s ease-out forwards}
+  @keyframes rise{0%{transform:translate(-50%,0) scale(.6);opacity:0}18%{opacity:1;transform:translate(-50%,-40px) scale(1.2)}100%{opacity:0;transform:translate(-50%,-360px) scale(.9)}}
+  .log{margin-top:12px;max-height:180px;overflow:auto;font-family:ui-monospace,monospace;font-size:.76rem;color:var(--soft);background:rgba(0,0,0,.35);padding:10px;border-radius:12px;direction:ltr;text-align:left}
+  .hidden{display:none!important}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:999px;background:var(--amber);margin-inline-end:6px}.dot.on{background:var(--green)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <div class="logo">
+        <svg width="28" height="28" viewBox="0 0 108 108"><polygon points="54,18 76,44 52,58 32,42" fill="#FF4F9A"/><polygon points="52,58 78,68 46,90 36,68" fill="#FFB3D1"/></svg>
+      </div>
+      <div>
+        <h1 id="tTitle">ماریاگرام</h1>
+        <p class="sub" id="tSub">پیام‌رسان نوستر و کنفرانس صوتی/تصویری رمزنگاری‌شده</p>
+      </div>
+    </div>
+    <div class="lang">
+      <button class="lbtn active" onclick="setLang('fa',this)">فارسی</button>
+      <button class="lbtn" onclick="setLang('en',this)">EN</button>
+      <button class="lbtn" onclick="setLang('ar',this)">العربية</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button id="tHub" class="tab active" onclick="showTab('hub')">اتصال و ریلی</button>
+    <button id="tConf" class="tab" onclick="showTab('conf')">کنفرانس تصویری</button>
+  </nav>
+
+  <section id="pHub" class="grid">
+    <div class="card">
+      <h3><span id="wsDot" class="dot"></span><span id="wsState">Disconnected</span></h3>
+      <input id="relayUrl" type="text" dir="ltr" value="wss://relay.damus.io" placeholder="ws://192.168.1.10:18080"/>
+      <div class="row">
+        <button class="btn" onclick="connectRelay()" id="bConn">اتصال به ریلی</button>
+        <button class="btn alt" onclick="setLocalRelay()">Phone LAN</button>
+      </div>
+      <div id="wsLog" class="log">Ready. Connect to your phone relay (ws://IP:18080) or a public wss:// Nostr relay.</div>
+    </div>
+    <div class="card">
+      <h3 id="tRoom">اتاق کنفرانس</h3>
+      <input id="roomInput" type="text" dir="ltr" value="main"/>
+      <input id="titleInput" type="text" value="Mariagram Conference"/>
+      <div class="row">
+        <button class="btn ok" onclick="showTab('conf');startMedia()" id="bJoinA">ورود با صدا و تصویر</button>
+        <button class="btn alt" onclick="copyRoomLink()" id="bCopyA">کپی لینک اتاق</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="pConf" class="card hidden">
+    <div class="stage">
+      <video id="localVideo" autoplay playsinline muted class="hidden"></video>
+      <div id="stageHint" style="text-align:center;color:var(--muted);padding:24px">Mariagram HD Audio / Video Conference</div>
+    </div>
+    <div class="row">
+      <button id="joinBtn" class="btn ok" onclick="startMedia()">ورود با صدا و تصویر</button>
+      <button id="muteBtn" class="btn alt hidden" onclick="toggleMute()">Mic</button>
+      <button id="camBtn" class="btn alt hidden" onclick="toggleCam()">Cam</button>
+      <button id="flipBtn" class="btn alt hidden" onclick="flipCam()">Flip</button>
+      <button id="leaveBtn" class="btn danger hidden" onclick="stopMedia()">خروج</button>
+      <button class="btn alt" onclick="copyRoomLink()">کپی لینک اتاق</button>
+    </div>
+    <div class="reacts">
+      <button class="rbtn" onclick="spawnReact('❤️')">❤️</button>
+      <button class="rbtn" onclick="spawnReact('👏')">👏</button>
+      <button class="rbtn" onclick="spawnReact('🔥')">🔥</button>
+      <button class="rbtn" onclick="spawnReact('😂')">😂</button>
+      <button class="rbtn" onclick="spawnReact('👍')">👍</button>
+      <button class="rbtn" onclick="spawnReact('🎉')">🎉</button>
+    </div>
+  </section>
+</div>
+<script>
+const I18N = {
+  fa:{dir:'rtl',title:'ماریاگرام',sub:'پیام‌رسان نوستر و کنفرانس صوتی/تصویری رمزنگاری‌شده',hub:'اتصال و ریلی',conf:'کنفرانس تصویری',conn:'اتصال به ریلی',room:'اتاق کنفرانس',join:'ورود با صدا و تصویر',copy:'کپی لینک اتاق',leave:'خروج'},
+  en:{dir:'ltr',title:'Mariagram',sub:'Encrypted Nostr Messenger & HD Audio/Video Conference',hub:'Relay & Hub',conf:'Video Conference',conn:'Connect Relay',room:'Conference Room',join:'Join Audio / Video',copy:'Copy Room Link',leave:'Leave'},
+  ar:{dir:'rtl',title:'مارياغرام',sub:'مراسلة نوستر ومؤتمر صوت وفيديو مشفر',hub:'الاتصال والمرحل',conf:'مؤتمر الفيديو',conn:'اتصال بالمرحل',room:'غرفة المؤتمر',join:'دخول بالصوت والفيديو',copy:'نسخ الرابط',leave:'مغادرة'}
+};
+function setLang(l,btn){
+  const t=I18N[l]||I18N.fa;
+  document.documentElement.lang=l;
+  document.documentElement.dir=t.dir;
+  document.getElementById('tTitle').textContent=t.title;
+  document.getElementById('tSub').textContent=t.sub;
+  document.getElementById('tHub').textContent=t.hub;
+  document.getElementById('tConf').textContent=t.conf;
+  document.getElementById('bConn').textContent=t.conn;
+  document.getElementById('tRoom').textContent=t.room;
+  document.getElementById('bJoinA').textContent=t.join;
+  document.getElementById('joinBtn').textContent=t.join;
+  document.getElementById('bCopyA').textContent=t.copy;
+  document.getElementById('leaveBtn').textContent=t.leave;
+  document.querySelectorAll('.lbtn').forEach(b=>b.classList.remove('active'));
+  if(btn)btn.classList.add('active');
+}
+let ws=null,stream=null,facing='user',muted=false,camOff=false,eventsSeen=0;
+function showTab(id){
+  document.getElementById('pHub').classList.toggle('hidden',id!=='hub');
+  document.getElementById('pConf').classList.toggle('hidden',id!=='conf');
+  document.getElementById('tHub').classList.toggle('active',id==='hub');
+  document.getElementById('tConf').classList.toggle('active',id==='conf');
+}
+function log(m){const el=document.getElementById('wsLog');el.textContent='['+new Date().toLocaleTimeString()+'] '+m+'\n'+el.textContent;}
+function setLocalRelay(){document.getElementById('relayUrl').value='ws://192.168.1.10:18080';}
+function connectRelay(){
+  const url=document.getElementById('relayUrl').value.trim();if(!url)return;
+  try{if(ws)ws.close();}catch(_){}
+  ws=new WebSocket(url);document.getElementById('wsState').textContent='Connecting…';
+  ws.onopen=()=>{document.getElementById('wsDot').classList.add('on');document.getElementById('wsState').textContent='Connected';log('Connected: '+url);ws.send(JSON.stringify(['REQ','mg_desk',{limit:25}]));};
+  ws.onmessage=(e)=>{eventsSeen++;if(eventsSeen<=5||eventsSeen%10===0)log('Event #'+eventsSeen+': '+String(e.data).slice(0,110));};
+  ws.onerror=()=>log('WebSocket error on '+url);
+  ws.onclose=()=>{document.getElementById('wsDot').classList.remove('on');document.getElementById('wsState').textContent='Disconnected';log('Disconnected');};
+}
+async function startMedia(){
+  try{
+    stopMedia();
+    stream=await navigator.mediaDevices.getUserMedia({audio:true,video:{facingMode:facing}});
+    const v=document.getElementById('localVideo');v.srcObject=stream;v.classList.remove('hidden');
+    document.getElementById('stageHint').classList.add('hidden');
+    ['muteBtn','camBtn','flipBtn','leaveBtn'].forEach(i=>document.getElementById(i).classList.remove('hidden'));
+    document.getElementById('joinBtn').classList.add('hidden');
+  }catch(err){document.getElementById('stageHint').textContent='Permission required: '+err.message;}
+}
+function stopMedia(){
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
+  const v=document.getElementById('localVideo');v.srcObject=null;v.classList.add('hidden');
+  document.getElementById('stageHint').classList.remove('hidden');
+  ['muteBtn','camBtn','flipBtn','leaveBtn'].forEach(i=>document.getElementById(i).classList.add('hidden'));
+  document.getElementById('joinBtn').classList.remove('hidden');
+}
+function toggleMute(){muted=!muted;if(stream)stream.getAudioTracks().forEach(t=>t.enabled=!muted);document.getElementById('muteBtn').textContent=muted?'Unmute':'Mic';}
+function toggleCam(){camOff=!camOff;if(stream)stream.getVideoTracks().forEach(t=>t.enabled=!camOff);document.getElementById('camBtn').textContent=camOff?'Cam On':'Cam';}
+function flipCam(){facing=facing==='user'?'environment':'user';startMedia();}
+function spawnReact(e){const el=document.createElement('div');el.className='float';el.textContent=e;el.style.left=(25+Math.random()*50)+'%';document.body.appendChild(el);setTimeout(()=>el.remove(),2200);}
+function copyRoomLink(){
+  const base=document.getElementById('relayUrl').value.replace(/^ws/i,'http');
+  const room=encodeURIComponent(document.getElementById('roomInput').value||'main');
+  const title=encodeURIComponent(document.getElementById('titleInput').value||'Mariagram');
+  const url=base.replace(/\/+$/,'')+'/conf?room='+room+'&title='+title;
+  navigator.clipboard?.writeText(url).then(()=>log('Copied: '+url)).catch(()=>prompt('Room link:',url));
+}
+</script>
+</body>
+</html>

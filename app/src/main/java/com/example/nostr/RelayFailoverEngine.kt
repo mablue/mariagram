@@ -34,8 +34,8 @@ data class RelayHealthRecord(
      * Unseen relays get a neutral baseline so they still get probed.
      */
     fun reliabilityScore(nowSec: Long = System.currentTimeMillis() / 1000L): Double {
-        val total = successCount + failureCount
-        val baseRate = if (total == 0) 0.55 else (successCount + 1.0) / (total + 2.0)
+        val total = successCount.coerceAtLeast(0).toLong() + failureCount.coerceAtLeast(0).toLong()
+        val baseRate = if (total == 0L) 0.55 else (successCount.coerceAtLeast(0).toDouble() + 1.0) / (total.toDouble() + 2.0)
         val latencyBonus = when {
             avgLatencyMs <= 0L -> 0.0
             avgLatencyMs < 400L -> 0.25
@@ -182,13 +182,13 @@ object RelayFailoverEngine {
             }
         }
 
-        fun collectFromJsonObject(obj: JSONObject?) {
-            if (obj == null) return
+        fun collectFromJsonObject(obj: JSONObject?, depth: Int = 0) {
+            if (obj == null || depth > 4 || found.size >= maxItems) return
             listOf("online", "relays", "data", "list", "items").forEach { key ->
                 val v = obj.opt(key)
                 when (v) {
                     is JSONArray -> collectFromJsonArray(v)
-                    is JSONObject -> collectFromJsonObject(v)
+                    is JSONObject -> collectFromJsonObject(v, depth + 1)
                 }
             }
             val keys = obj.keys()

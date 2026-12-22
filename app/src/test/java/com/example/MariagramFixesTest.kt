@@ -1123,7 +1123,15 @@ class MariagramFixesTest {
                 sdpMid = if (signalType == com.example.call.CallSignalType.ICE) "0" else null,
                 sdpMLineIndex = if (signalType == com.example.call.CallSignalType.ICE) 1 else 0,
                 candidate = if (signalType == com.example.call.CallSignalType.ICE) "candidate:1 1 UDP 2130706431 192.0.2.1 50000 typ host" else null,
-                reason = if (signalType == com.example.call.CallSignalType.HANGUP) "ended" else null
+                reason = if (signalType == com.example.call.CallSignalType.HANGUP) "ended" else null,
+                isVideo = signalType == com.example.call.CallSignalType.INVITE || signalType == com.example.call.CallSignalType.CONF_INVITE,
+                isMuted = signalType == com.example.call.CallSignalType.MEDIA_STATE,
+                isCameraOn = signalType == com.example.call.CallSignalType.MEDIA_STATE,
+                handRaised = signalType == com.example.call.CallSignalType.HAND_RAISE,
+                reaction = if (signalType == com.example.call.CallSignalType.REACT) "🔥" else null,
+                roomId = if (signalType == com.example.call.CallSignalType.CONF_INVITE) "room_alpha" else null,
+                roomTitle = if (signalType == com.example.call.CallSignalType.CONF_INVITE) "Flamingo Sync" else null,
+                members = if (signalType == com.example.call.CallSignalType.CONF_INVITE) listOf("pk1", "pk2") else emptyList()
             )
             val decoded = com.example.call.CallSignal.fromJsonString(signal.toJsonString())
             assertNotNull(decoded)
@@ -1134,7 +1142,18 @@ class MariagramFixesTest {
             assertEquals(signal.sdpMLineIndex, decoded.sdpMLineIndex)
             assertEquals(signal.candidate, decoded.candidate)
             assertEquals(signal.reason, decoded.reason)
+            assertEquals(signal.isVideo, decoded.isVideo)
+            assertEquals(signal.isMuted, decoded.isMuted)
+            assertEquals(signal.isCameraOn, decoded.isCameraOn)
+            assertEquals(signal.handRaised, decoded.handRaised)
+            assertEquals(signal.reaction, decoded.reaction)
+            assertEquals(signal.roomId, decoded.roomId)
+            assertEquals(signal.roomTitle, decoded.roomTitle)
+            assertEquals(signal.members, decoded.members)
         }
+        val idleCall = com.example.call.ActiveCallState()
+        assertFalse(idleCall.isVisible)
+        assertEquals(com.example.call.ConferenceLayoutMode.SPOTLIGHT, idleCall.layoutMode)
     }
 
     @Test
@@ -1466,6 +1485,244 @@ class MariagramFixesTest {
 
         // 7. Arabic letter normalization unifies ي/ك -> ی/ک
         assertEquals("سلام چطوری", com.example.avatar.SmartEmojiStickerEngine.normalize("سَلام چطوري"))
+    }
+
+    @Test
+    fun crossPlatformWebClientAndLinksWork() {
+        val wsUrls = listOf("ws://192.168.1.42:18080")
+        assertEquals("http://192.168.1.42:18080/", com.example.web.CrossPlatformLinks.buildWebAppUrl(wsUrls))
+        assertEquals("https://relay.example.com", com.example.web.CrossPlatformLinks.wsToHttpBaseUrl("wss://relay.example.com/"))
+
+        val confUrl = com.example.web.CrossPlatformLinks.buildWebConferenceUrl(wsUrls, "team room", "Flamingo Sync")
+        assertTrue(confUrl.startsWith("http://192.168.1.42:18080/conf?room=team+room&title=Flamingo+Sync"))
+        assertEquals("nostr:npub1test", com.example.web.CrossPlatformLinks.buildNostrDeepLink("npub1test"))
+        assertEquals("https://njump.me/npub1test", com.example.web.CrossPlatformLinks.buildUniversalWebProfileUrl("npub1test"))
+
+        val inviteText = com.example.web.CrossPlatformLinks.buildShareInviteText(
+            displayName = "Ali",
+            npub = "npub1test",
+            webUrl = "http://192.168.1.42:18080/",
+            confUrl = confUrl
+        )
+        assertTrue(inviteText.contains("Windows"))
+        assertTrue(inviteText.contains("iOS"))
+        assertTrue(inviteText.contains("macOS"))
+        assertTrue(inviteText.contains("Linux"))
+        assertTrue(inviteText.contains("nostr:npub1test"))
+
+        // Embedded HTTP server routes HTML/PWA for browsers and JSON for /health
+        val webResp = com.example.mesh.MeshMicroRelayServer.resolveHttpResponse(
+            path = "/",
+            queryParams = mapOf("lang" to "fa"),
+            hostHeader = "192.168.1.42:18080",
+            acceptHeader = "text/html,application/xhtml+xml",
+            capsulesCount = 12,
+            bridgeEnabled = true
+        )
+        assertTrue(webResp.contentType.startsWith("text/html"))
+        assertTrue(webResp.body.contains("dir=\"rtl\""))
+        assertTrue(webResp.body.contains("ws://192.168.1.42:18080"))
+        assertTrue(webResp.body.contains("getUserMedia"))
+
+        val confResp = com.example.mesh.MeshMicroRelayServer.resolveHttpResponse(
+            path = "/conf",
+            queryParams = mapOf("room" to "alpha", "title" to "Team"),
+            hostHeader = "192.168.1.42:18080",
+            acceptHeader = "text/html",
+            capsulesCount = 4,
+            bridgeEnabled = false
+        )
+        assertTrue(confResp.body.contains("showTab('conf')"))
+
+        val manifestResp = com.example.mesh.MeshMicroRelayServer.resolveHttpResponse(
+            path = "/manifest.json",
+            queryParams = emptyMap(),
+            hostHeader = "192.168.1.42:18080",
+            acceptHeader = "*/*",
+            capsulesCount = 0,
+            bridgeEnabled = false
+        )
+        assertTrue(manifestResp.contentType.contains("manifest+json"))
+        val manifestObj = org.json.JSONObject(manifestResp.body)
+        assertEquals("standalone", manifestObj.optString("display"))
+
+        val healthResp = com.example.mesh.MeshMicroRelayServer.resolveHttpResponse(
+            path = "/health",
+            queryParams = emptyMap(),
+            hostHeader = "192.168.1.42:18080",
+            acceptHeader = "application/json",
+            capsulesCount = 7,
+            bridgeEnabled = true
+        )
+        assertTrue(healthResp.contentType.startsWith("application/json"))
+        val healthObj = org.json.JSONObject(healthResp.body)
+        assertTrue(healthObj.optBoolean("web_ui"))
+        assertEquals(7, healthObj.optInt("capsules"))
+    }
+
+    @Test
+    fun nativeCoreBridgeParityWorks() {
+        assertTrue(com.example.core.NativeCoreBridge.version().startsWith("1.0.0"))
+        assertTrue(com.example.core.NativeCoreBridge.isValidHexPubkey("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"))
+        assertFalse(com.example.core.NativeCoreBridge.isValidHexPubkey("1234"))
+        assertEquals(
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            com.example.core.NativeCoreBridge.sha256Hex(ByteArray(0))
+        )
+        assertEquals(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            com.example.core.NativeCoreBridge.sha256Hex("abc".toByteArray(Charsets.UTF_8))
+        )
+        val h1 = com.example.core.NativeCoreBridge.fastHash64("mariagram")
+        val h2 = com.example.core.NativeCoreBridge.fastHash64("mariagram")
+        assertEquals(h1, h2)
+        assertTrue(com.example.core.NativeCoreBridge.validateIceUrl("turns:turn.example.com:443?transport=tcp"))
+        assertFalse(com.example.core.NativeCoreBridge.validateIceUrl("turn:turn.example.com:99999"))
+        assertTrue(
+            com.example.core.NativeCoreBridge.computeRelayScore(80, 20, 0, true) >
+                com.example.core.NativeCoreBridge.computeRelayScore(1200, 1, 5, false)
+        )
+        assertEquals(com.example.call.ConnectionQuality.EXCELLENT, com.example.core.NativeCoreBridge.computeCallQuality(65, 0.2))
+        assertEquals(com.example.call.ConnectionQuality.GOOD, com.example.core.NativeCoreBridge.computeCallQuality(190, 2.0))
+        assertEquals(com.example.call.ConnectionQuality.WEAK, com.example.core.NativeCoreBridge.computeCallQuality(450, 8.0))
+        assertEquals(com.example.call.ConnectionQuality.RECONNECTING, com.example.core.NativeCoreBridge.computeCallQuality(-1, 0.0))
+        assertEquals(
+            "سلام چطوری کابوس",
+            com.example.core.NativeCoreBridge.normalizePersianArabic("  سَلام   چطوري كابوس  ")
+        )
+        // Regression checks matching C++17 core fixes
+        assertEquals("موسی", com.example.core.NativeCoreBridge.normalizePersianArabic("موسى"))
+        assertTrue(com.example.core.NativeCoreBridge.computeRelayScore(100, 1_000_000_000, 0, true) > 0)
+        assertEquals(com.example.call.ConnectionQuality.EXCELLENT, com.example.core.NativeCoreBridge.computeCallQuality(50, -3.0))
+        assertEquals(com.example.call.ConnectionQuality.RECONNECTING, com.example.core.NativeCoreBridge.computeCallQuality(50, Double.NaN))
+        assertTrue(com.example.core.NativeCoreBridge.validateIceUrl("turns:[2001:db8::1]:443?transport=tcp"))
+        assertTrue(com.example.core.NativeCoreBridge.validateIceUrl("stun:[::1]:3478"))
+        assertFalse(com.example.core.NativeCoreBridge.validateIceUrl("turn:turn.example.com:"))
+        assertFalse(com.example.core.NativeCoreBridge.validateIceUrl("turn:a..b:3478"))
+        assertFalse(com.example.core.NativeCoreBridge.validateIceUrl("turn:.example.com:3478"))
+        // ResilientDns strict IPv4 check + RelayHealthRecord overflow safety
+        assertTrue(com.example.mesh.ResilientDns.isIpLiteral("192.168.1.5"))
+        assertFalse(com.example.mesh.ResilientDns.isIpLiteral("999.999.999.999"))
+        assertTrue(
+            com.example.nostr.RelayHealthRecord(
+                url = "wss://nos.lol",
+                successCount = Int.MAX_VALUE,
+                failureCount = 10
+            ).reliabilityScore() > 0.9
+        )
+        // Host header injection sanitized in embedded web server
+        val injectedHtml = com.example.mesh.MeshMicroRelayServer.resolveHttpResponse(
+            path = "/",
+            queryParams = emptyMap(),
+            hostHeader = "evil.com\"><script>alert(1)</script>",
+            acceptHeader = "text/html",
+            capsulesCount = 0,
+            bridgeEnabled = false
+        ).body
+        assertFalse(injectedHtml.contains("evil.com\"></script>"))
+        assertFalse(injectedHtml.contains("alert(1)"))
+    }
+
+    @Test
+    fun appSelfTestEngineProducesSafeReport() = kotlinx.coroutines.runBlocking {
+        val validPk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val snap = com.example.diagnostics.SelfTestSnapshot(
+            selfPubkey = validPk,
+            appLanguage = "fa",
+            darkTheme = true,
+            dialogsCount = 4,
+            profilesCount = 12,
+            contactsCount = 3,
+            botsCount = 1,
+            strictMariagramOnly = false,
+            relayFailoverStatus = com.example.nostr.RelayFailoverStatus(connectedCount = 3, activeCount = 5, candidatePoolSize = 9),
+            meshServerStats = com.example.mesh.MeshServerStats(running = false, port = 0),
+            turnConfig = com.example.call.TurnConfig(useBuiltInPublicTurn = true)
+        )
+        val report = com.example.diagnostics.AppSelfTestEngine.runFullSelfTest(context = null, snapshot = snap)
+        assertEquals(13, report.checks.size)
+        assertEquals(0, report.failCount)
+        assertTrue(report.passCount >= 10)
+        val text = report.formatForSharing()
+        assertTrue(text.contains("Mariagram Live Self-Test Report"))
+        assertTrue(text.contains("[PASS]"))
+        assertFalse(text.contains("nsec1"))
+    }
+
+    @Test
+    fun aegisProtocolEngineWorks() {
+        val engine = com.example.security.AegisProtocolEngine
+        val aliceKp = engine.generateEphemeralKeyPair()
+        val bobKp = engine.generateEphemeralKeyPair()
+        val secretA = engine.computeEcdhSharedSecret(aliceKp.private, bobKp.public)
+        val secretB = engine.computeEcdhSharedSecret(bobKp.private, aliceKp.public)
+        assertTrue(secretA.contentEquals(secretB))
+
+        val alice = com.example.security.AegisProtocolEngine.AegisRatchetSession.fromSharedRoot(secretA, aliceKp, isInitiator = true)
+        val bob = com.example.security.AegisProtocolEngine.AegisRatchetSession.fromSharedRoot(secretB, bobKp, isInitiator = false)
+
+        val msg1 = "hello aegis".toByteArray(Charsets.UTF_8)
+        val env1 = alice.encrypt(msg1, stealthPadding = true)
+        assertEquals(256, env1.paddedBucketBytes)
+        assertTrue(env1.jitterMs in 120L..1599L)
+        assertEquals(0L, engine.computeCoverJitterMs(false))
+        assertTrue(engine.padToUniformBucket(ByteArray(300)).size >= 512)
+
+        val dec1 = bob.decrypt(env1, stealthPadding = true)
+        assertEquals("hello aegis", String(dec1, Charsets.UTF_8))
+
+        // Replay must fail
+        assertTrue(runCatching { bob.decrypt(env1, stealthPadding = true) }.isFailure)
+
+        // Tampered ciphertext must fail AES-GCM verification AND must NOT desync/brick the session!
+        val env2 = alice.encrypt("secret two".toByteArray(Charsets.UTF_8), stealthPadding = true)
+        val tampered = env2.copy(
+            ciphertextB64 = java.util.Base64.getEncoder().encodeToString(
+                java.util.Base64.getDecoder().decode(env2.ciphertextB64).apply { this[0] = (this[0].toInt() xor 0xFF).toByte() }
+            )
+        )
+        assertTrue(runCatching { bob.decrypt(tampered, stealthPadding = true) }.isFailure)
+        // Authentic packet with same counter must still decrypt cleanly after forged packet rejection
+        val dec2 = bob.decrypt(env2, stealthPadding = true)
+        assertEquals("secret two", String(dec2, Charsets.UTF_8))
+        // Stale/wrong epoch must be rejected
+        assertTrue(runCatching { bob.decrypt(env2.copy(epoch = 99), stealthPadding = true) }.isFailure)
+
+        // PCS epoch rekey advances epoch and allows fresh encrypted exchange
+        val aliceNewKp = engine.generateEphemeralKeyPair()
+        val bobNewKp = engine.generateEphemeralKeyPair()
+        alice.rekeyEpoch(engine.encodePublicKey(bobNewKp.public), aliceNewKp)
+        bob.rekeyEpoch(engine.encodePublicKey(aliceNewKp.public), bobNewKp)
+        assertEquals(2, alice.currentEpoch)
+        assertEquals(2, bob.currentEpoch)
+        val envEpoch2 = alice.encrypt("post-compromise healed".toByteArray(Charsets.UTF_8), stealthPadding = true)
+        val decEpoch2 = bob.decrypt(envEpoch2, stealthPadding = true)
+        assertEquals("post-compromise healed", String(decEpoch2, Charsets.UTF_8))
+
+        // Decentralized dual-signed KeyRotationProof round-trip & tamper detection
+        val proof = engine.createKeyRotationProof(
+            oldKeyPair = aliceKp,
+            newKeyPair = aliceNewKp,
+            reason = "scheduled_rotation",
+            epoch = 2,
+            issuedAtSec = 1_760_000_000L
+        )
+        assertTrue(proof.verify())
+        val parsed = com.example.security.AegisProtocolEngine.KeyRotationProof.fromJsonString(proof.toJsonString())
+        assertNotNull(parsed)
+        assertTrue(parsed!!.verify())
+        assertFalse(parsed.copy(reason = "forged_reason").verify())
+
+        // Symmetric anti-MITM Safety Fingerprint
+        val pkA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val pkB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        assertEquals(
+            engine.computeSafetyFingerprint(pkA, pkB),
+            engine.computeSafetyFingerprint(pkB, pkA)
+        )
+
+        alice.wipe()
+        bob.wipe()
     }
 }
 
