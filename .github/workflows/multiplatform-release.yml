@@ -95,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build & rpm tools
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ rpm
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ rpm debugedit xz-utils
       - name: Build & test C++17 core (GCC)
         run: |
           cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Release
@@ -108,7 +108,13 @@ jobs:
         working-directory: packaging/desktop
         run: |
           npm install
-          npm run dist:linux
+          npx electron-builder --linux AppImage deb
+          npx electron-builder --linux rpm || {
+            echo "::group::Verbose RPM diagnostics"
+            DEBUG=electron-builder npx electron-builder --linux rpm || true
+            echo "::endgroup::"
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: Mariagram-Linux

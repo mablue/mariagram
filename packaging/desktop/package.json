@@ -5,6 +5,7 @@
   "description": "Cross-platform encrypted Nostr messaging and WebRTC audio/video conference companion.",
   "homepage": "https://mariagram.app",
   "author": "Mariagram <support@mariagram.app>",
+  "license": "UNLICENSED",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -68,6 +69,16 @@
           "target": "rpm",
           "arch": ["x64"]
         }
+      ]
+    },
+    "rpm": {
+      "fpm": [
+        "--rpm-compression",
+        "gzip",
+        "--rpm-tag",
+        "AutoReqProv: no",
+        "--rpm-tag",
+        "%define _build_id_links none"
       ]
     },
     "mac": {
