@@ -16,11 +16,47 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses & ensure CMake 3.22.1
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDK_MANAGER=$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          if [ -z "$SDK_MANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDK_MANAGER" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Ensure temporary debug keystore exists for Gradle compilation
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
       - name: Build release split APKs with native C++17 core
         run: |
-          chmod +x gradlew
-          ./gradlew :app:assembleRelease -PenableAbiSplits=true -PenableNativeCore=true
+          gradle :app:assembleRelease \
+            -PenableAbiSplits=true \
+            -PenableNativeCore=true \
+            --no-daemon
+
       - uses: actions/upload-artifact@v4
         with:
           name: Mariagram-Android-Native

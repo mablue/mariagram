@@ -3,6 +3,8 @@
   "productName": "Mariagram",
   "version": "1.0.0",
   "description": "Cross-platform encrypted Nostr messaging and WebRTC audio/video conference companion.",
+  "homepage": "https://mariagram.app",
+  "author": "Mariagram <support@mariagram.app>",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -51,7 +53,7 @@
     },
     "linux": {
       "category": "Network",
-      "maintainer": "Mariagram",
+      "maintainer": "Mariagram <support@mariagram.app>",
       "synopsis": "Encrypted Nostr Messenger & WebRTC Conference",
       "target": [
         {
