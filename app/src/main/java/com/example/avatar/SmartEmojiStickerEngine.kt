@@ -146,6 +146,63 @@ object SmartEmojiStickerEngine {
             keywords = listOf("نه", "خیر", "نخیر", "بد", "اشتباه", "مخالفم", "غلط", "لا", "no", "nope", "bad", "wrong", "nah", "disagree", "nakheir", "ghalat", "eshtebah"),
             emojis = listOf("👎", "❌", "😬"),
             stickers = listOf(AnimatedStickerId.THINK, AnimatedStickerId.WAIT)
+        ),
+        // Classic Cars & Rides (Peykan, Zamyad, Minibus, Benz, Pride, Moto, Vespa, Bike)
+        SemanticRule(
+            keywords = listOf("پیکان", "ماشین", "خودرو", "کلاسیک", "نوستالژی", "سواری", "عمو", "بیكان", "peykan", "car", "classic", "retro", "nostalgia", "drive", "🚗"),
+            emojis = listOf("🚗", "🥸", "😎"),
+            stickers = listOf(AnimatedStickerId.PEYKAN_CHILL, AnimatedStickerId.BENZ_VIP, AnimatedStickerId.PRIDE_DRIVE)
+        ),
+        SemanticRule(
+            keywords = listOf("نیسان", "زامیاد", "وانت", "بار", "جاده", "جاده چالوس", "نیسان آبی", "nissan", "zamyad", "pickup", "truck", "road", "🚙"),
+            emojis = listOf("🚙", "😎", "🌻"),
+            stickers = listOf(AnimatedStickerId.ZAMYAD_BOSS, AnimatedStickerId.PEYKAN_CHILL)
+        ),
+        SemanticRule(
+            keywords = listOf("مینی‌بوس", "مینی بوس", "اتوبوس", "سفر", "مسافرت", "سفری", "مینی باص", "minibus", "bus", "trip", "roadtrip", "travel", "🚐"),
+            emojis = listOf("🚐", "📻", "🎉"),
+            stickers = listOf(AnimatedStickerId.MINIBUS_TRIP, AnimatedStickerId.ZAMYAD_BOSS)
+        ),
+        SemanticRule(
+            keywords = listOf("بنز", "لاکچری", "پراید", "آنتیک", "benz", "mercedes", "pride", "vintage", "luxury"),
+            emojis = listOf("🚗", "👑", "😎"),
+            stickers = listOf(AnimatedStickerId.BENZ_VIP, AnimatedStickerId.PRIDE_DRIVE, AnimatedStickerId.PEYKAN_CHILL)
+        ),
+        SemanticRule(
+            keywords = listOf("موتور", "۱۲۵", "وسپا", "اسکوتر", "پیک", "دوچرخه", "رکاب", "دراجة", "moto", "motorcycle", "vespa", "scooter", "bike", "bicycle", "rider", "🏍️", "🛵", "🚲"),
+            emojis = listOf("🏍️", "🛵", "🚲", "🔥"),
+            stickers = listOf(AnimatedStickerId.MOTO_RIDER, AnimatedStickerId.VESPA_CHIC, AnimatedStickerId.BIKE_RIDE)
+        ),
+        // Tea, Samovar, Tar/Setar, Seeds, Ice Cream, Backgammon
+        SemanticRule(
+            keywords = listOf("چای", "استکان", "سماور", "چایی", "نبات", "استکان چای", "شاي", "سماور", "tea", "chai", "chay", "samovar", "estekan", "🍵", "🫖"),
+            emojis = listOf("🍵", "🫖", "☕"),
+            stickers = listOf(AnimatedStickerId.TEA_TIME, AnimatedStickerId.SAMOVAR_WARM, AnimatedStickerId.COFFEE)
+        ),
+        SemanticRule(
+            keywords = listOf("تار", "سه تار", "سه‌تار", "سنتی", "ساز", "ضبط", "کاست", "موسیقی", "نوازنده", "راديو", "tar", "setar", "boombox", "cassette", "radio", "music", "folk", "🪕", "📻"),
+            emojis = listOf("🪕", "📻", "🎵"),
+            stickers = listOf(AnimatedStickerId.TAR_MUSIC, AnimatedStickerId.DANCE, AnimatedStickerId.MINIBUS_TRIP)
+        ),
+        SemanticRule(
+            keywords = listOf("تخمه", "آفتابگردان", "تخمه آفتابگردان", "فیلم", "بستنی", "سنتی", "بستنی سنتی", "دورهمی", "بزر", "seeds", "sunflower", "ice cream", "tokhme", "bastani", "🍦", "🌻"),
+            emojis = listOf("🌻", "🍦", "😂"),
+            stickers = listOf(AnimatedStickerId.SEEDS_CHILL, AnimatedStickerId.ICE_CREAM)
+        ),
+        SemanticRule(
+            keywords = listOf("تخته", "نرد", "تخته نرد", "تاس", "طاولة", "backgammon", "takhte", "nard", "dice", "🎲"),
+            emojis = listOf("🎲", "🏆", "😏"),
+            stickers = listOf(AnimatedStickerId.BACKGAMMON_GG, AnimatedStickerId.GG)
+        ),
+        SemanticRule(
+            keywords = listOf("دسته گل", "گل", "بهار", "باغ", "دوربین", "عکس", "سلفی", "bouquet", "flower", "garden", "camera", "photo", "gol", "doorbin", "💐", "📷"),
+            emojis = listOf("💐", "📷", "🌹"),
+            stickers = listOf(AnimatedStickerId.VESPA_CHIC, AnimatedStickerId.BIKE_RIDE, AnimatedStickerId.LOVE)
+        ),
+        SemanticRule(
+            keywords = listOf("احترام", "چشم", "دست به کمر", "پیروزی", "لگد", "سیبیل", "پهلوان", "خاله", "salute", "peace", "victory", "kick", "mustache", "sibil", "✌️", "🫡"),
+            emojis = listOf("🫡", "✌️", "🥸", "🕺"),
+            stickers = listOf(AnimatedStickerId.SALUTE_SIR, AnimatedStickerId.PEACE_V, AnimatedStickerId.KICK_PARTY, AnimatedStickerId.HIPS_SASS)
         )
     )
 

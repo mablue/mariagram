@@ -21,6 +21,8 @@
   "build": {
     "appId": "ir.masoudsoft.mariagram",
     "productName": "Mariagram",
+    "asar": true,
+    "compression": "maximum",
     "directories": {
       "output": "dist"
     },

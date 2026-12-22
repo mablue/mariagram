@@ -62,6 +62,10 @@ import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VpnLock
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -1308,6 +1312,11 @@ fun SettingsTab(
     quarantinedMessages: List<MessageEntity> = emptyList(),
     collectiveSnapshot: CollectiveSnapshot = CollectiveSnapshot(),
     allProfiles: Map<String, ProfileEntity> = emptyMap(),
+    savedAccounts: List<com.example.nostr.SavedAccount> = emptyList(),
+    accountBusy: Boolean = false,
+    onSwitchAccount: (String) -> Unit = {},
+    onCreateOrImportAccount: (String?, String, String) -> Unit = { _, _, _ -> },
+    onRemoveSavedAccount: (String) -> Unit = {},
     nsecBackedUp: Boolean = true,
     usernameAvailability: UsernameAvailability = UsernameAvailability.Idle,
     onCheckUsername: (String) -> Unit = {},
@@ -1370,6 +1379,13 @@ fun SettingsTab(
     var showMultiPlatformSheet by remember { mutableStateOf(false) }
     var showSelfTestSheet by remember { mutableStateOf(false) }
     var showAegisVaultSheet by remember { mutableStateOf(false) }
+    var showPrivacyAccessSheet by remember { mutableStateOf(false) }
+    var showEntryQuizSheet by remember { mutableStateOf(false) }
+    var showNotificationSheet by remember { mutableStateOf(false) }
+    var showAccountSwitcher by remember { mutableStateOf(false) }
+    var notifyPrefs by remember {
+        mutableStateOf(com.example.notify.MariagramNotificationManager.loadPreferences(context))
+    }
     var showChatFoldersEditor by remember { mutableStateOf(false) }
     var botReportRequest by remember { mutableStateOf<ReportRequest?>(null) }
     var revealedNsec by remember { mutableStateOf<String?>(null) }
@@ -1665,6 +1681,19 @@ fun SettingsTab(
                     .padding(horizontal = 16.dp)
             ) {
                 Column {
+                    TelegramSettingsRow(
+                        icon = Icons.Filled.SwitchAccount,
+                        iconBg = Color(0xFF5E35B1),
+                        title = stringResource(R.string.accounts_title),
+                        subtitle = stringResource(
+                            R.string.accounts_row_sub_fmt,
+                            LocaleHelper.ltrIsolate(savedAccounts.size.coerceAtLeast(1).toString())
+                        ),
+                        badgeDotColor = if (savedAccounts.size > 1) TgOnlineGreen else Color(0xFF5E35B1),
+                        modifier = Modifier.testTag("settings_accounts_row"),
+                        onClick = { showAccountSwitcher = true }
+                    )
+                    HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
                         icon = Icons.Filled.Edit,
                         iconBg = TgBlue,
@@ -1962,11 +1991,33 @@ fun SettingsTab(
                     )
                     HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
                     TelegramSettingsRow(
+                        icon = Icons.Filled.NotificationsActive,
+                        iconBg = Color(0xFFE53935),
+                        title = stringResource(R.string.notify_title),
+                        subtitle = stringResource(R.string.notify_row_sub),
+                        badgeDotColor = if (notifyPrefs.masterEnabled) Color(0xFFE53935) else Color(0xFF9E9E9E),
+                        modifier = Modifier.testTag("settings_notifications_row"),
+                        onClick = { showNotificationSheet = true }
+                    )
+                    HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
+                    TelegramSettingsRow(
+                        icon = Icons.Filled.Quiz,
+                        iconBg = Color(0xFFFB8C00),
+                        title = stringResource(R.string.quiz_title),
+                        subtitle = stringResource(R.string.quiz_row_sub),
+                        badgeDotColor = Color(0xFFFB8C00),
+                        modifier = Modifier.testTag("settings_quizzes_row"),
+                        onClick = { showEntryQuizSheet = true }
+                    )
+                    HorizontalDivider(color = tg.divider, modifier = Modifier.padding(start = 58.dp))
+                    TelegramSettingsRow(
                         icon = Icons.Filled.Lock,
                         iconBg = Color(0xFF00897B),
-                        title = stringResource(R.string.settings_privacy_title),
-                        subtitle = stringResource(R.string.settings_privacy_sub),
-                        onClick = { showPrivacyDialog = true }
+                        title = stringResource(R.string.privacy_access_title),
+                        subtitle = stringResource(R.string.privacy_access_row_sub),
+                        badgeDotColor = TgOnlineGreen,
+                        modifier = Modifier.testTag("settings_privacy_row"),
+                        onClick = { showPrivacyAccessSheet = true }
                     )
                 }
             }
@@ -2406,6 +2457,79 @@ fun SettingsTab(
         )
     }
 
+    if (showPrivacyAccessSheet) {
+        val availableGroups = remember(allDialogs) {
+            allDialogs
+                .filter { it.isGroup && it.pubkeyOrGroupId.isNotBlank() }
+                .map { it.pubkeyOrGroupId to it.title.ifBlank { it.pubkeyOrGroupId.take(10) } }
+                .distinctBy { it.first }
+        }
+        val availablePeople = remember(allProfiles, contactPubkeys, allDialogs, selfPubkey) {
+            val map = linkedMapOf<String, String>()
+            allProfiles.forEach { (pk, prof) ->
+                if (pk != selfPubkey && pk.isNotBlank()) {
+                    map[pk] = prof.name.orEmpty().ifBlank { prof.username.orEmpty().ifBlank { pk.take(10) } }
+                }
+            }
+            allDialogs.filter { !it.isGroup && !it.isSavedMessages && it.pubkeyOrGroupId != selfPubkey }.forEach { dlg ->
+                if (dlg.pubkeyOrGroupId.isNotBlank() && dlg.pubkeyOrGroupId !in map) {
+                    map[dlg.pubkeyOrGroupId] = dlg.title.ifBlank { dlg.pubkeyOrGroupId.take(10) }
+                }
+            }
+            contactPubkeys.forEach { pk ->
+                if (pk != selfPubkey && pk.isNotBlank() && pk !in map) {
+                    map[pk] = pk.take(10)
+                }
+            }
+            map.entries.map { it.key to it.value }
+        }
+        PrivacyAccessSheet(
+            appLanguage = appLanguage,
+            selfPubkey = selfPubkey,
+            availableGroups = availableGroups,
+            availablePeople = availablePeople,
+            contactPubkeys = contactPubkeys,
+            onNotify = onShowNotice,
+            onDismiss = { showPrivacyAccessSheet = false }
+        )
+    }
+
+    if (showEntryQuizSheet) {
+        EntryQuizSheet(
+            appLanguage = appLanguage,
+            onNotify = onShowNotice,
+            onDismiss = { showEntryQuizSheet = false }
+        )
+    }
+
+    if (showNotificationSheet) {
+        NotificationSettingsSheet(
+            appLanguage = appLanguage,
+            onPrefsChanged = { notifyPrefs = it },
+            onNotify = onShowNotice,
+            onDismiss = { showNotificationSheet = false }
+        )
+    }
+
+    if (showAccountSwitcher) {
+        AccountSwitcherSheet(
+            appLanguage = appLanguage,
+            activePubkey = selfPubkey,
+            accounts = savedAccounts,
+            busy = accountBusy,
+            onSwitchAccount = { pk ->
+                showAccountSwitcher = false
+                onSwitchAccount(pk)
+            },
+            onCreateOrImportAccount = { sec, name, handle ->
+                showAccountSwitcher = false
+                onCreateOrImportAccount(sec, name, handle)
+            },
+            onRemoveAccount = onRemoveSavedAccount,
+            onDismiss = { showAccountSwitcher = false }
+        )
+    }
+
     if (showLanguageDialog) {
         val options = listOf(
             LocaleHelper.LANG_SYSTEM to stringResource(R.string.language_system),
@@ -2477,6 +2601,7 @@ private fun TelegramSettingsRow(
     iconBg: Color,
     title: String,
     subtitle: String,
+    badgeDotColor: Color? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -2488,7 +2613,23 @@ private fun TelegramSettingsRow(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TelegramSettingsIcon(icon = icon, containerColor = iconBg)
+        Box(modifier = Modifier.size(34.dp)) {
+            TelegramSettingsIcon(
+                icon = icon,
+                containerColor = iconBg,
+                modifier = Modifier.align(Alignment.Center)
+            )
+            if (badgeDotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(badgeDotColor)
+                        .border(1.5.dp, tg.cardBg, CircleShape)
+                        .align(Alignment.TopEnd)
+                )
+            }
+        }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)

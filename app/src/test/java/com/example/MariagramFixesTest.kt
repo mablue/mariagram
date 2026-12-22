@@ -1640,9 +1640,9 @@ class MariagramFixesTest {
             turnConfig = com.example.call.TurnConfig(useBuiltInPublicTurn = true)
         )
         val report = com.example.diagnostics.AppSelfTestEngine.runFullSelfTest(context = null, snapshot = snap)
-        assertEquals(13, report.checks.size)
+        assertEquals(20, report.checks.size)
         assertEquals(0, report.failCount)
-        assertTrue(report.passCount >= 10)
+        assertTrue(report.passCount >= 17)
         val text = report.formatForSharing()
         assertTrue(text.contains("Mariagram Live Self-Test Report"))
         assertTrue(text.contains("[PASS]"))
@@ -1724,5 +1724,391 @@ class MariagramFixesTest {
         alice.wipe()
         bob.wipe()
     }
+
+    @Test
+    fun privacyAccessEngineWorks() {
+        val self = "self_pk"
+        val alice = "alice_pk"
+        val bob = "bob_pk"
+        val carol = "carol_pk"
+        val contacts = setOf(alice, bob)
+
+        var policy = com.example.privacy.PrivacyPolicy()
+
+        // Self always allowed even when mode is NOBODY
+        policy = policy.withRule(
+            com.example.privacy.PrivacyResource.TAGS_CHANNELS,
+            com.example.privacy.ResourceRule(mode = com.example.privacy.AudienceMode.NOBODY)
+        )
+        assertTrue(com.example.privacy.PrivacyAccessEngine.canView(policy, com.example.privacy.PrivacyResource.TAGS_CHANNELS, self, self))
+        assertFalse(com.example.privacy.PrivacyAccessEngine.canView(policy, com.example.privacy.PrivacyResource.TAGS_CHANNELS, alice, self))
+
+        // CONTACTS mode allows contacts and denies strangers
+        policy = policy.withRule(
+            com.example.privacy.PrivacyResource.PROFILE_PHOTO,
+            com.example.privacy.ResourceRule(mode = com.example.privacy.AudienceMode.CONTACTS, excludedPubkeys = setOf(bob))
+        )
+        assertTrue(com.example.privacy.PrivacyAccessEngine.canView(policy, com.example.privacy.PrivacyResource.PROFILE_PHOTO, alice, self, contacts))
+        assertFalse(com.example.privacy.PrivacyAccessEngine.canView(policy, com.example.privacy.PrivacyResource.PROFILE_PHOTO, bob, self, contacts))
+        assertFalse(com.example.privacy.PrivacyAccessEngine.canView(policy, com.example.privacy.PrivacyResource.PROFILE_PHOTO, carol, self, contacts))
+
+        // SPECIFIC_GROUPS + allow-list + explicit exclusion override
+        policy = policy.withRule(
+            com.example.privacy.PrivacyResource.CALLS_CONFERENCE,
+            com.example.privacy.ResourceRule(
+                mode = com.example.privacy.AudienceMode.SPECIFIC_GROUPS,
+                allowedGroupIds = setOf("grp_vip"),
+                includedPubkeys = setOf(carol),
+                excludedPubkeys = setOf(bob)
+            )
+        )
+        assertTrue(com.example.privacy.PrivacyAccessEngine.canView(policy, com.example.privacy.PrivacyResource.CALLS_CONFERENCE, alice, self, viewerGroupIds = setOf("grp_vip")))
+        assertFalse(com.example.privacy.PrivacyAccessEngine.canView(policy, com.example.privacy.PrivacyResource.CALLS_CONFERENCE, alice, self, viewerGroupIds = setOf("grp_other")))
+        assertTrue(com.example.privacy.PrivacyAccessEngine.canView(policy, com.example.privacy.PrivacyResource.CALLS_CONFERENCE, carol, self))
+        assertFalse(com.example.privacy.PrivacyAccessEngine.canView(policy, com.example.privacy.PrivacyResource.CALLS_CONFERENCE, bob, self, viewerGroupIds = setOf("grp_vip")))
+
+        // EXCEPT_LIST mode allows everyone except excluded pubkey
+        policy = policy.withRule(
+            com.example.privacy.PrivacyResource.STORIES,
+            com.example.privacy.ResourceRule(mode = com.example.privacy.AudienceMode.EXCEPT_LIST, excludedPubkeys = setOf(bob))
+        )
+        assertTrue(com.example.privacy.PrivacyAccessEngine.canView(policy, com.example.privacy.PrivacyResource.STORIES, carol, self))
+        assertFalse(com.example.privacy.PrivacyAccessEngine.canView(policy, com.example.privacy.PrivacyResource.STORIES, bob, self))
+
+        // JSON round-trip preserves rules faithfully
+        val decoded = com.example.privacy.PrivacyPolicy.fromJsonString(policy.toJsonString())
+        assertEquals(policy.ruleFor(com.example.privacy.PrivacyResource.CALLS_CONFERENCE), decoded.ruleFor(com.example.privacy.PrivacyResource.CALLS_CONFERENCE))
+        assertEquals(policy.ruleFor(com.example.privacy.PrivacyResource.STORIES), decoded.ruleFor(com.example.privacy.PrivacyResource.STORIES))
+    }
+
+    @Test
+    fun entryQuizEngineWorks() {
+        val qSingle = com.example.privacy.QuizQuestion(
+            id = "q1",
+            type = com.example.privacy.QuizQuestionType.SINGLE_CHOICE,
+            prompt = "2 + 2 = ?",
+            options = listOf("3", "4", "5"),
+            correctIndices = setOf(1)
+        )
+        val qMulti = com.example.privacy.QuizQuestion(
+            id = "q2",
+            type = com.example.privacy.QuizQuestionType.MULTI_SELECT,
+            prompt = "Pick primes",
+            options = listOf("2", "3", "4"),
+            correctIndices = setOf(0, 1)
+        )
+        val qText = com.example.privacy.QuizQuestion(
+            id = "q3",
+            type = com.example.privacy.QuizQuestionType.TEXT_SHORT,
+            prompt = "Enter city",
+            acceptedTextAnswers = listOf("کتاب")
+        )
+        val quiz = com.example.privacy.EntranceQuiz(
+            id = "quiz_alpha",
+            title = "Conference Gate",
+            scope = com.example.privacy.QuizTargetScope.CONFERENCE,
+            targetId = "conf_1",
+            timeLimitSec = 60,
+            passingScorePct = 100,
+            cooldownSec = 30,
+            questions = listOf(qSingle, qMulti, qText)
+        )
+
+        // Passing attempt (Arabic kaf/yeh normalized to Persian)
+        val passRes = com.example.privacy.EntryQuizEngine.evaluateAttempt(
+            quiz = quiz,
+            responses = mapOf(
+                "q1" to com.example.privacy.QuizResponse(selectedIndices = setOf(1)),
+                "q2" to com.example.privacy.QuizResponse(selectedIndices = setOf(0, 1)),
+                "q3" to com.example.privacy.QuizResponse(textAnswer = "كـتاب")
+            ),
+            timedOut = false,
+            nowMs = 1_000L
+        )
+        assertTrue(passRes.passed)
+        assertEquals(3, passRes.correctCount)
+        assertEquals(100, passRes.scorePct)
+        assertEquals(0L, passRes.retryAvailableAtMs)
+
+        // Timeout fails even with correct answers and sets cooldown
+        val timeoutRes = com.example.privacy.EntryQuizEngine.evaluateAttempt(
+            quiz = quiz,
+            responses = mapOf(
+                "q1" to com.example.privacy.QuizResponse(selectedIndices = setOf(1)),
+                "q2" to com.example.privacy.QuizResponse(selectedIndices = setOf(0, 1)),
+                "q3" to com.example.privacy.QuizResponse(textAnswer = "کتاب")
+            ),
+            timedOut = true,
+            nowMs = 10_000L
+        )
+        assertFalse(timeoutRes.passed)
+        assertTrue(timeoutRes.timedOut)
+        assertTrue(com.example.privacy.EntryQuizEngine.isCoolingDown(timeoutRes.retryAvailableAtMs, nowMs = 20_000L))
+        assertFalse(com.example.privacy.EntryQuizEngine.isCoolingDown(timeoutRes.retryAvailableAtMs, nowMs = 45_000L))
+
+        // JSON round-trip preserves quiz structure
+        val parsed = com.example.privacy.EntranceQuiz.fromJsonString(quiz.toJsonString())
+        assertNotNull(parsed)
+        assertEquals(quiz.title, parsed!!.title)
+        assertEquals(quiz.questions.size, parsed.questions.size)
+        assertEquals(quiz.scope, parsed.scope)
+    }
+
+    @Test
+    fun notificationPrefsAndBadgesWork() {
+        val now = 1_700_000_000_000L
+        var prefs = com.example.notify.NotificationPreferences()
+
+        // Default unmuted
+        assertFalse(prefs.forCategory(com.example.notify.NotifyCategory.PRIVATE_DM).isMutedNow(now))
+
+        // Mute 1 hour expires after 1 hour
+        prefs = prefs.withMute(com.example.notify.NotifyCategory.GROUP_CHAT, com.example.notify.MuteMode.MUTE_1H, now)
+        assertTrue(prefs.forCategory(com.example.notify.NotifyCategory.GROUP_CHAT).isMutedNow(now + 60_000L))
+        assertFalse(prefs.forCategory(com.example.notify.NotifyCategory.GROUP_CHAT).isMutedNow(now + 3_700_000L))
+
+        // Mute forever stays muted
+        prefs = prefs.withMute(com.example.notify.NotifyCategory.NEW_TAG, com.example.notify.MuteMode.MUTE_FOREVER, now)
+        assertTrue(prefs.forCategory(com.example.notify.NotifyCategory.NEW_TAG).isMutedNow(now + 10_000_000_000L))
+
+        // Distinct channel IDs & JSON round-trip
+        prefs = prefs.withCategory(
+            com.example.notify.NotifyCategory.PRIVATE_DM,
+            prefs.forCategory(com.example.notify.NotifyCategory.PRIVATE_DM).copy(
+                sound = com.example.notify.SoundPreset.URGENT_RING,
+                vibration = com.example.notify.VibrationPreset.PULSE,
+                badgeColor = com.example.notify.BadgeColor.MAGENTA
+            )
+        )
+        val cid1 = com.example.notify.MariagramNotificationManager.channelId(
+            com.example.notify.NotifyCategory.PRIVATE_DM,
+            prefs.forCategory(com.example.notify.NotifyCategory.PRIVATE_DM)
+        )
+        val cid2 = com.example.notify.MariagramNotificationManager.channelId(
+            com.example.notify.NotifyCategory.GROUP_CHAT,
+            prefs.forCategory(com.example.notify.NotifyCategory.GROUP_CHAT)
+        )
+        assertTrue(cid1 != cid2)
+
+        val decoded = com.example.notify.NotificationPreferences.fromJsonString(prefs.toJsonString())
+        assertEquals(com.example.notify.SoundPreset.URGENT_RING, decoded.forCategory(com.example.notify.NotifyCategory.PRIVATE_DM).sound)
+        assertEquals(com.example.notify.BadgeColor.MAGENTA, decoded.forCategory(com.example.notify.NotifyCategory.PRIVATE_DM).badgeColor)
+        assertEquals(com.example.notify.VibrationPreset.PULSE, decoded.forCategory(com.example.notify.NotifyCategory.PRIVATE_DM).vibration)
+
+        // Badge summary aggregation
+        val badges = com.example.notify.BadgeSummary(dmCount = 2, groupCount = 3, tagCount = 1, callCount = 0, quizCount = 1)
+        assertEquals(7, badges.totalActive)
+        assertTrue(badges.hasAnyAlert)
+        assertFalse(com.example.notify.BadgeSummary().hasAnyAlert)
+    }
+
+    @Test
+    fun sandboxSelfTestAndMultiAccountVaultWork() = runBlocking {
+        // 1. Multi-account vault codec supports unlimited accounts, upsert, switching, and safe removal
+        val s1 = com.example.nostr.NostrCrypto.generateSecretKeyHex()
+        val p1 = com.example.nostr.NostrCrypto.derivePublicKeyHex(s1)!!
+        val s2 = com.example.nostr.NostrCrypto.generateSecretKeyHex()
+        val p2 = com.example.nostr.NostrCrypto.derivePublicKeyHex(s2)!!
+        val s3 = com.example.nostr.NostrCrypto.generateSecretKeyHex()
+        val p3 = com.example.nostr.NostrCrypto.derivePublicKeyHex(s3)!!
+
+        var vault = emptyList<com.example.nostr.SavedAccount>()
+        vault = com.example.nostr.AccountVaultCodec.upsert(vault, com.example.nostr.SavedAccount(p1, s1, "First", "first_id"))
+        vault = com.example.nostr.AccountVaultCodec.upsert(vault, com.example.nostr.SavedAccount(p2, s2, "Second", "second_id"))
+        vault = com.example.nostr.AccountVaultCodec.upsert(vault, com.example.nostr.SavedAccount(p3, s3, "Third", "third_id"))
+        // Upsert updates metadata without duplicating
+        vault = com.example.nostr.AccountVaultCodec.upsert(vault, com.example.nostr.SavedAccount(p2, s2, "Second Updated", ""))
+        val decoded = com.example.nostr.AccountVaultCodec.decode(com.example.nostr.AccountVaultCodec.encode(vault))
+        assertEquals(3, decoded.size)
+        assertEquals("Second Updated", decoded.first { it.pubkey == p2 }.displayName)
+        assertEquals("second_id", decoded.first { it.pubkey == p2 }.username)
+        val afterDrop = com.example.nostr.AccountVaultCodec.remove(decoded, p1)
+        assertEquals(2, afterDrop.size)
+        assertTrue(afterDrop.none { it.pubkey == p1 })
+
+        // 2. Full AppSelfTestEngine sandbox lifecycle finishes with zero failures and zero residue
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val report = com.example.diagnostics.AppSelfTestEngine.runFullSelfTest(
+            context = ctx,
+            snapshot = com.example.diagnostics.SelfTestSnapshot(
+                selfPubkey = p1,
+                appLanguage = "fa",
+                darkTheme = true,
+                dialogsCount = 0,
+                profilesCount = 0,
+                contactsCount = 0,
+                botsCount = 0,
+                strictMariagramOnly = true
+            )
+        )
+        val nonPermFailures = report.checks.filter { it.id != "permissions" && it.status == com.example.diagnostics.DiagStatus.FAIL }
+        assertEquals("Sandbox checks had failures: ${report.formatForSharing()}", 0, nonPermFailures.size)
+        assertTrue(report.checks.any { it.id == "sandbox_ids" && it.status == com.example.diagnostics.DiagStatus.PASS })
+        assertTrue(report.checks.any { it.id == "sandbox_accounts" && it.status == com.example.diagnostics.DiagStatus.PASS })
+        assertTrue(report.checks.any { it.id == "sandbox_groups_privacy" && it.status == com.example.diagnostics.DiagStatus.PASS })
+        assertTrue(report.checks.any { it.id == "sandbox_audio_first_call" && it.status == com.example.diagnostics.DiagStatus.PASS })
+        assertTrue(report.checks.any { it.id == "sandbox_quiz_live" && it.status == com.example.diagnostics.DiagStatus.PASS })
+        assertTrue(report.checks.any { it.id == "sandbox_notifications" && it.status == com.example.diagnostics.DiagStatus.PASS })
+        assertTrue(report.checks.any { it.id == "sandbox_cleanup" && it.status == com.example.diagnostics.DiagStatus.PASS })
+    }
+
+    @Test
+    fun expandedAvatarStudioSerializationPresetsAndPosesWork() {
+        // 1. Backward compatibility with legacy avatar JSON (no vehicle/vColor/backdrop)
+        val legacyJson = """{"sex":"MALE","h":1.05,"w":1.12,"skin":2,"hair":"SPIKY","hairColor":0,"eyes":"NORMAL","brows":"NORMAL","nose":"BUTTON","mouth":"GRIN","beard":"HANDLEBAR","top":"HOODIE","bottom":"JEANS","shoes":"SNEAKERS","oc1":0,"oc2":4,"eyewear":"NONE","hat":"NONE","prop":"NONE","pose":"CHILL"}"""
+        val legacy = com.example.avatar.AvatarConfig.fromJsonString(legacyJson)
+        assertNotNull(legacy)
+        assertEquals(com.example.avatar.VehicleStyle.NONE, legacy!!.vehicle)
+        assertEquals(com.example.avatar.AvatarBackdrop.NONE, legacy.backdrop)
+        assertEquals(0, legacy.vehicleColorIndex)
+        assertEquals(com.example.avatar.FacialHairStyle.HANDLEBAR, legacy.facialHair)
+
+        // 2. Full round-trip of all new classic/nostalgic Iranian fields
+        val rich = com.example.avatar.AvatarConfig(
+            sex = com.example.avatar.AvatarSex.MALE,
+            hairStyle = com.example.avatar.HairStyle.DISCO_AFRO,
+            hairColorIndex = 6,
+            eyeStyle = com.example.avatar.EyeStyle.SMUG_HALF,
+            eyebrowStyle = com.example.avatar.EyebrowStyle.CLASSIC_THICK,
+            noseStyle = com.example.avatar.NoseStyle.AQUILINE,
+            mouthStyle = com.example.avatar.MouthStyle.LAUGH_WIDE,
+            facialHair = com.example.avatar.FacialHairStyle.CHAHO_CURL,
+            topStyle = com.example.avatar.TopStyle.EMBROIDERED_SHIRT,
+            bottomStyle = com.example.avatar.BottomStyle.BELL_BOTTOMS,
+            shoeStyle = com.example.avatar.ShoeStyle.LOAFERS,
+            eyewear = com.example.avatar.EyewearStyle.AVIATOR_CLASSIC,
+            hat = com.example.avatar.HatStyle.FLAT_CAP,
+            handProp = com.example.avatar.HandPropStyle.TEA_GLASS,
+            pose = com.example.avatar.AvatarPose.LEAN_CAR,
+            vehicle = com.example.avatar.VehicleStyle.PEYKAN_CLASSIC,
+            vehicleColorIndex = 3,
+            backdrop = com.example.avatar.AvatarBackdrop.SUNSET_STREET
+        )
+        val roundTripped = com.example.avatar.AvatarConfig.fromJsonString(rich.toJsonString())
+        assertEquals(rich, roundTripped)
+
+        // 3. Every preset round-trips cleanly and stays within palette bounds
+        assertTrue(com.example.avatar.AvatarConfig.presets.size >= 8)
+        com.example.avatar.AvatarConfig.presets.forEach { preset ->
+            val p = preset.config
+            assertTrue(p.skinIndex in com.example.avatar.AvatarPalettes.skinTones.indices)
+            assertTrue(p.hairColorIndex in com.example.avatar.AvatarPalettes.hairColors.indices)
+            assertTrue(p.outfitPrimaryIndex in com.example.avatar.AvatarPalettes.outfitColors.indices)
+            assertTrue(p.outfitAccentIndex in com.example.avatar.AvatarPalettes.outfitColors.indices)
+            assertTrue(p.vehicleColorIndex in com.example.avatar.AvatarPalettes.vehicleColors.indices)
+            assertEquals(p, com.example.avatar.AvatarConfig.fromJsonString(p.toJsonString()))
+        }
+
+        // 4. Every AvatarPose maps cleanly to an AnimatedStickerId
+        com.example.avatar.AvatarPose.entries.forEach { pose ->
+            assertNotNull(com.example.avatar.AnimatedStickerId.fromName(null, pose))
+        }
+
+        // 5. Randomizer keeps female configs free of mustaches/beards
+        repeat(40) {
+            val r = com.example.avatar.AvatarConfig.randomize()
+            if (r.sex == com.example.avatar.AvatarSex.FEMALE) {
+                assertEquals(com.example.avatar.FacialHairStyle.NONE, r.facialHair)
+            }
+            assertTrue(r.vehicleColorIndex in com.example.avatar.AvatarPalettes.vehicleColors.indices)
+        }
+
+        // 6. Sticker pack includes new Rides & Classic categories, round-trips every sticker, and matches smart search
+        assertTrue(com.example.avatar.AnimatedStickerId.entries.size >= 46)
+        assertTrue(com.example.avatar.AnimatedStickerId.entries.any { it.category == com.example.avatar.StickerCategory.RIDES })
+        assertTrue(com.example.avatar.AnimatedStickerId.entries.any { it.category == com.example.avatar.StickerCategory.CLASSIC })
+        com.example.avatar.AnimatedStickerId.entries.forEach { stk ->
+            assertEquals(stk, com.example.avatar.AnimatedStickerId.fromName(stk.name))
+        }
+        assertTrue(com.example.avatar.SmartEmojiStickerEngine.suggest("پیکان کلاسیک").suggestedStickers.contains(com.example.avatar.AnimatedStickerId.PEYKAN_CHILL))
+        assertTrue(com.example.avatar.SmartEmojiStickerEngine.suggest("نیسان آبی").suggestedStickers.contains(com.example.avatar.AnimatedStickerId.ZAMYAD_BOSS))
+        assertTrue(com.example.avatar.SmartEmojiStickerEngine.suggest("استکان چای").suggestedStickers.contains(com.example.avatar.AnimatedStickerId.TEA_TIME))
+        assertTrue(com.example.avatar.SmartEmojiStickerEngine.suggest("تخته نرد").suggestedStickers.contains(com.example.avatar.AnimatedStickerId.BACKGAMMON_GG))
+        assertTrue(com.example.avatar.SmartEmojiStickerEngine.suggest("وسپا").suggestedStickers.contains(com.example.avatar.AnimatedStickerId.VESPA_CHIC))
+        assertTrue(com.example.avatar.AvatarEmojiTwinEngine.curatedEntries.any { it.category == com.example.avatar.EmojiTwinCategory.CLASSIC && it.emoji == "🍵" })
+        assertTrue(com.example.avatar.AvatarEmojiTwinEngine.curatedEntries.any { it.category == com.example.avatar.EmojiTwinCategory.CLASSIC && it.emoji == "🚗" })
+    }
+
+    @Test
+    fun realStickerAnimationAndFaceEffectsWork() {
+        // 1. Legacy JSON without faceFx defaults cleanly to FaceEffectStyle.NONE
+        val legacyJson = """{"sex":"MALE","hair":"CLASSIC","hairC":0,"eye":"NORMAL","brow":"NORMAL","nose":"CLASSIC","mouth":"GRIN","facial":"HANDLEBAR"}"""
+        val legacy = com.example.avatar.AvatarConfig.fromJsonString(legacyJson)
+        assertNotNull(legacy)
+        assertEquals(com.example.avatar.FaceEffectStyle.NONE, legacy!!.faceEffect)
+
+        // 2. Every FaceEffectStyle round-trips through JSON cleanly (19 objects including NONE)
+        assertEquals(19, com.example.avatar.FaceEffectStyle.entries.size)
+        com.example.avatar.FaceEffectStyle.entries.forEach { fx ->
+            val cfg = com.example.avatar.AvatarConfig(faceEffect = fx)
+            val parsed = com.example.avatar.AvatarConfig.fromJsonString(cfg.toJsonString())
+            assertEquals(fx, parsed?.faceEffect)
+        }
+
+        // 3. Wave animates elbow/shoulder/head dynamically across phases
+        val wave0 = com.example.avatar.computeStickerAnimFrame(com.example.avatar.AnimatedStickerId.WAVE, 0.0f)
+        val wave25 = com.example.avatar.computeStickerAnimFrame(com.example.avatar.AnimatedStickerId.WAVE, 0.25f)
+        val wave62 = com.example.avatar.computeStickerAnimFrame(com.example.avatar.AnimatedStickerId.WAVE, 0.625f)
+        assertTrue(wave25.leftArmUpperDelta != wave0.leftArmUpperDelta)
+        assertTrue(wave62.leftArmLowerDelta != wave0.leftArmLowerDelta)
+        assertTrue(wave25.headTiltDelta != wave0.headTiltDelta)
+        assertEquals(com.example.avatar.MouthStyle.LAUGH_WIDE, wave25.mouthOverride)
+
+        // 4. Laugh drives tears + sleepy eyes + shaking torso/head + squash-stretch & blush
+        val laugh = com.example.avatar.computeStickerAnimFrame(com.example.avatar.AnimatedStickerId.LAUGH, 0.125f)
+        assertEquals(com.example.avatar.FaceEffectStyle.LAUGH_TEARS, laugh.fxOverlay)
+        assertEquals(com.example.avatar.EyeStyle.SLEEPY, laugh.eyeOverride)
+        assertTrue(laugh.torsoTiltDelta != 0f && laugh.headTiltDelta != 0f)
+        assertTrue(laugh.squashX > 1f && laugh.squashY < 1f && laugh.blushBoost > 0f)
+
+        val hypeAir = com.example.avatar.computeStickerAnimFrame(com.example.avatar.AnimatedStickerId.HYPE, 0.25f)
+        assertTrue(hypeAir.squashY > 1f && hypeAir.squashX < 1f)
+
+        // 5. Tea sipping lifts right arm toward mouth with steam
+        val teaSip = com.example.avatar.computeStickerAnimFrame(com.example.avatar.AnimatedStickerId.TEA_TIME, 0.25f)
+        assertTrue(teaSip.rightArmUpperDelta < -20f)
+        assertTrue(teaSip.rightArmLowerDelta < -20f)
+        assertEquals(com.example.avatar.FaceEffectStyle.STEAM_PUFF, teaSip.fxOverlay)
+
+        // 6. Kick party bends and raises right leg
+        val kick = com.example.avatar.computeStickerAnimFrame(com.example.avatar.AnimatedStickerId.KICK_PARTY, 0.25f)
+        assertTrue(kick.rightLegUpperDelta < -20f)
+        assertTrue(kick.rightLegLowerDelta < -10f)
+
+        // 7. Freeze renders snow frost and shiver motion
+        val freeze = com.example.avatar.computeStickerAnimFrame(com.example.avatar.AnimatedStickerId.FREEZE, 0.05f)
+        assertEquals(com.example.avatar.FaceEffectStyle.SNOW_FROST, freeze.fxOverlay)
+        assertTrue(freeze.bodyBobX != 0f)
+
+        // 8. Vehicles spin wheels, bounce suspension, and emit exhaust (except bicycle)
+        val peykan = com.example.avatar.computeStickerAnimFrame(com.example.avatar.AnimatedStickerId.PEYKAN_CHILL, 0.25f)
+        assertTrue(peykan.wheelSpinRad > 0f)
+        assertTrue(peykan.showExhaustPuff)
+        assertTrue(peykan.vehicleBounceY < 0f)
+        val bike = com.example.avatar.computeStickerAnimFrame(com.example.avatar.AnimatedStickerId.BIKE_RIDE, 0.25f)
+        assertTrue(bike.wheelSpinRad > 0f)
+        assertFalse(bike.showExhaustPuff)
+
+        // 9. Every single sticker drives genuine internal joint/head/expression motion across phase
+        val samplePhases = listOf(0.0f, 0.125f, 0.25f, 0.375f, 0.625f, 0.86f)
+        com.example.avatar.AnimatedStickerId.entries.forEach { sticker ->
+            val frames = samplePhases.map { com.example.avatar.computeStickerAnimFrame(sticker, it) }
+            val hasInternalMotion = frames.any { f ->
+                f.leftArmUpperDelta != 0f ||
+                    f.leftArmLowerDelta != 0f ||
+                    f.rightArmUpperDelta != 0f ||
+                    f.rightArmLowerDelta != 0f ||
+                    f.leftLegUpperDelta != 0f ||
+                    f.rightLegUpperDelta != 0f ||
+                    f.torsoTiltDelta != 0f ||
+                    f.headTiltDelta != 0f ||
+                    f.headNodY != 0f ||
+                    f.eyeBlink > 0f ||
+                    f.wheelSpinRad != 0f
+            }
+            assertTrue("Expected real skeletal/facial motion for $sticker", hasInternalMotion)
+        }
+    }
 }
+
 

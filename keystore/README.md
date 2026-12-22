@@ -1,13 +1,18 @@
-# کلید امضای ثابت ریلیز ماریاگرام
+# کلیدهای امضای ثابت ریلیز ماریاگرام
 
-این پوشه شامل کلید امضای دائمی و اطلاعات آن برای امضای تمام نسخه‌های نهایی برنامه است:
+این پوشه شامل کلیدهای دائمی امضا برای تمام پلتفرم‌ها است (فقط در ریپازیتوری **Private** نگهداری شود):
 
-- `mariagram-release.jks` — کلید امضای اصلی (RSA 4096-bit، معتبر تا سال ۲۰۵۴)
-- `keystore-passwords.properties` — فایل خواندنی توسط ورک‌فلو گیت‌هاب اکشنز
-- `keystore-passwords.txt` — نسخه متنی برای نگهداری و پشتیبان‌گیری
+## اندروید (تغییرناپذیر)
+- `mariagram-release.jks` — کلید اصلی امضای APK و AAB/BIN (RSA 4096-bit)
+- `mariagram-release.jks.base64` — نسخه Base64 کلید اصلی
+- `keystore-passwords.properties` و `keystore-passwords.txt` — اطلاعات دسترسی کلید اندروید
 
-> **مهم:** هرگز این فایل‌ها را حذف یا بازتولید نکنید؛ اگر کلید عوض شود، اندروید و مارکت‌ها اجازه آپدیت روی نسخه قبلی را نمی‌دهند. همچنین تا زمانی که ریپازیتوری **Private** باقی بماند این کلید محفوظ است؛ اگر روزی ریپازیتوری را Public کردید، مقادیر را به GitHub Secrets (`RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`) منتقل کنید و این فایل‌ها را از تاریخچه Git پاک نمایید.
+## ویندوز، مک و لینوکس (امضای خودکار در ورک‌فلو مستقیم)
+- `mariagram-win-codesign.pfx` / `.cer` — گواهی امضای Authenticode ویندوز (RSA 4096-bit، SHA-256)
+- `mariagram-mac-codesign.p12` / `.cer` — گواهی امضای macOS (RSA 4096-bit، SHA-256)
+- `mariagram-gpg-private.asc` / `mariagram-gpg-public.asc` — کلید امضای GPG (RSA 4096-bit) برای امضای جداگانه `.asc` روی چک‌سام‌ها و بسته‌های لینوکس/سایر پلتفرم‌ها
+- `platform-signing.properties` — رمزهای خواندنی توسط `.github/workflows/tag-release-direct.yml`
 
-ورک‌فلو `.github/workflows/android-build.yml` به‌صورت خودکار در هر بیلد:
-1. شماره نسخه (`versionCode` و `versionName`) را بر اساس `version.properties` و شماره اجرای بیلد بالا می‌برد (اگر با تگ `vX.Y.Z` بیلد شود، نام نسخه همان تگ خواهد بود و `versionCode` همچنان افزایش می‌یابد).
-2. فایل APK یونیورسال کم‌حجم R8 را می‌سازد و با همین کلید دائمی امضا می‌کند.
+> **نکته مهم:** گواهی‌های self-signed ویندوز، مک و آیفون اصالت و تغییرنکردن فایل را تضمین می‌کنند، اما برای حذف هشدار سیستمی SmartScreen/Gatekeeper یا نصب مستقیم App Store در iOS، در صورت نیاز بعدی باید گواهی تجاری CA / حساب Apple Developer جایگزین شود.
+
+> **امنیت:** هرگز این کلیدها را حذف یا بازتولید نکنید. پیش از Public کردن ریپازیتوری، تمام رمزها و کلیدهای خصوصی را به GitHub Secrets منتقل کرده و فایل‌های خصوصی را از تاریخچه Git پاک کنید.

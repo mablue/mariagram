@@ -43,7 +43,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 enum class EmojiTwinCategory {
-    ALL, FACES, LOVE, HANDS, PARTY, MOOD, ENERGY
+    ALL, CLASSIC, FACES, LOVE, HANDS, PARTY, MOOD, ENERGY
 }
 
 enum class TwinAccessory {
@@ -236,7 +236,25 @@ object AvatarEmojiTwinEngine {
         e("❌", EmojiTwinCategory.ENERGY, EmojiTwinSpec("❌", EyeStyle.NORMAL, EyebrowStyle.ANGRY, MouthStyle.SMIRK, accessory = TwinAccessory.CROSS_BADGE, motion = TwinMotion.RAGE_VIBRATE, bgTop = Color(0xFF450A0A), bgBottom = Color(0xFFEF4444))),
         e("❓", EmojiTwinCategory.ENERGY, EmojiTwinSpec("❓", EyeStyle.GOOGLY, EyebrowStyle.SHOCKED, MouthStyle.SMIRK, headTiltDeg = 8f, hideEyewearForEyes = true, accessory = TwinAccessory.QUESTION, motion = TwinMotion.SWAY_WAVE, bgTop = Color(0xFF1E3A5F), bgBottom = Color(0xFF60A5FA))),
         e("⚔️", EmojiTwinCategory.ENERGY, EmojiTwinSpec("⚔️", EyeStyle.LASER, EyebrowStyle.ANGRY, MouthStyle.GRIN, hideEyewearForEyes = true, accessory = TwinAccessory.LIGHTNING, cornerGlyph = "⚔️", motion = TwinMotion.RAGE_VIBRATE, bgTop = Color(0xFF6A040F), bgBottom = Color(0xFFE85D04))),
-        e("🌟", EmojiTwinCategory.ENERGY, EmojiTwinSpec("🌟", EyeStyle.NORMAL, EyebrowStyle.FANCY, MouthStyle.GRIN, accessory = TwinAccessory.STARS, cornerGlyph = "🌟", motion = TwinMotion.BOUNCE, bgTop = Color(0xFF422006), bgBottom = Color(0xFFFACC15)))
+        e("🌟", EmojiTwinCategory.ENERGY, EmojiTwinSpec("🌟", EyeStyle.NORMAL, EyebrowStyle.FANCY, MouthStyle.GRIN, accessory = TwinAccessory.STARS, cornerGlyph = "🌟", motion = TwinMotion.BOUNCE, bgTop = Color(0xFF422006), bgBottom = Color(0xFFFACC15))),
+
+        // --- CLASSIC & NOSTALGIA ---
+        e("🍵", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🍵", EyeStyle.SLEEPY, EyebrowStyle.CLASSIC_THICK, MouthStyle.SMIRK, hideEyewearForEyes = true, accessory = TwinAccessory.STEAM, cornerGlyph = "🍵", motion = TwinMotion.GLOW_GENTLE, bgTop = Color(0xFF4E2A1E), bgBottom = Color(0xFFBC6C25))),
+        e("🫖", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🫖", EyeStyle.NORMAL, EyebrowStyle.CLASSIC_THICK, MouthStyle.LAUGH_WIDE, accessory = TwinAccessory.STEAM, cornerGlyph = "🫖", motion = TwinMotion.BOUNCE, bgTop = Color(0xFF6A3D00), bgBottom = Color(0xFFFFCA28))),
+        e("🚗", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🚗", EyeStyle.SMUG_HALF, EyebrowStyle.CLASSIC_THICK, MouthStyle.GRIN, accessory = TwinAccessory.SPARKLES, cornerGlyph = "🚗", motion = TwinMotion.SWAY_WAVE, bgTop = Color(0xFF3E2A6E), bgBottom = Color(0xFFFFA726))),
+        e("🚙", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🚙", EyeStyle.WINK, EyebrowStyle.CLASSIC_THICK, MouthStyle.LAUGH_WIDE, hideEyewearForEyes = true, accessory = TwinAccessory.SUN_RAYS, cornerGlyph = "🚙", motion = TwinMotion.BOUNCE, bgTop = Color(0xFF0D47A1), bgBottom = Color(0xFF42A5F5))),
+        e("🚐", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🚐", EyeStyle.NORMAL, EyebrowStyle.FANCY, MouthStyle.WHISTLE, accessory = TwinAccessory.MUSIC, cornerGlyph = "🚐", motion = TwinMotion.BOUNCE, bgTop = Color(0xFFE65100), bgBottom = Color(0xFFFFCA28))),
+        e("🏍️", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🏍️", EyeStyle.WINK, EyebrowStyle.ANGRY, MouthStyle.GRIN, hideEyewearForEyes = true, accessory = TwinAccessory.FIRE, cornerGlyph = "🏍️", motion = TwinMotion.RAGE_VIBRATE, bgTop = Color(0xFF7F1D1D), bgBottom = Color(0xFFFB923C))),
+        e("🛵", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🛵", EyeStyle.SPARKLE_GLAM, EyebrowStyle.SCULPTED, MouthStyle.KISS_POUT, blushBoost = 0.35f, hideEyewearForEyes = true, accessory = TwinAccessory.HEARTS, cornerGlyph = "🛵", motion = TwinMotion.SWAY_WAVE, bgTop = Color(0xFF831843), bgBottom = Color(0xFFF48FB1))),
+        e("🚲", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🚲", EyeStyle.NORMAL, EyebrowStyle.FANCY, MouthStyle.GRIN, accessory = TwinAccessory.SPARKLES, cornerGlyph = "🚲", motion = TwinMotion.SWAY_WAVE, bgTop = Color(0xFF00695C), bgBottom = Color(0xFF4DB6AC))),
+        e("🍦", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🍦", EyeStyle.SPARKLE_GLAM, EyebrowStyle.FANCY, MouthStyle.TONGUE, hideEyewearForEyes = true, accessory = TwinAccessory.STARS, cornerGlyph = "🍦", motion = TwinMotion.BOUNCE, bgTop = Color(0xFF0E7490), bgBottom = Color(0xFFFACC15))),
+        e("💐", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("💐", EyeStyle.HEART, EyebrowStyle.SCULPTED, MouthStyle.KISS_POUT, blushBoost = 0.42f, hideEyewearForEyes = true, accessory = TwinAccessory.HEARTS, cornerGlyph = "💐", motion = TwinMotion.PULSE_LOVE, bgTop = Color(0xFF881337), bgBottom = Color(0xFFF472B6))),
+        e("📻", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("📻", EyeStyle.NORMAL, EyebrowStyle.FANCY, MouthStyle.LAUGH_WIDE, accessory = TwinAccessory.MUSIC, cornerGlyph = "📻", motion = TwinMotion.SWAY_WAVE, bgTop = Color(0xFF4C1D95), bgBottom = Color(0xFFEC4899))),
+        e("📷", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("📷", EyeStyle.WINK, EyebrowStyle.FANCY, MouthStyle.SMIRK, hideEyewearForEyes = true, accessory = TwinAccessory.SPARKLES, cornerGlyph = "📷", motion = TwinMotion.POP_SHOCK, bgTop = Color(0xFF263238), bgBottom = Color(0xFF607D8B))),
+        e("🌻", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🌻", EyeStyle.NORMAL, EyebrowStyle.CLASSIC_THICK, MouthStyle.GRIN, accessory = TwinAccessory.SUN_RAYS, cornerGlyph = "🌻", motion = TwinMotion.GLOW_GENTLE, bgTop = Color(0xFF1B1B3A), bgBottom = Color(0xFFF59E0B))),
+        e("🪕", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🪕", EyeStyle.SLEEPY, EyebrowStyle.FANCY, MouthStyle.SMIRK, hideEyewearForEyes = true, accessory = TwinAccessory.MUSIC, cornerGlyph = "🪕", motion = TwinMotion.SWAY_WAVE, bgTop = Color(0xFF004D40), bgBottom = Color(0xFF26A69A))),
+        e("🎲", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🎲", EyeStyle.SMUG_HALF, EyebrowStyle.CLASSIC_THICK, MouthStyle.SMIRK, accessory = TwinAccessory.STARS, cornerGlyph = "🎲", motion = TwinMotion.BOUNCE, bgTop = Color(0xFF3E2723), bgBottom = Color(0xFFD7A86E))),
+        e("🥸", EmojiTwinCategory.CLASSIC, EmojiTwinSpec("🥸", EyeStyle.GOOGLY, EyebrowStyle.UNIBROW, MouthStyle.SMIRK, noseOverride = NoseStyle.AQUILINE, accessory = TwinAccessory.SPARKLES, cornerGlyph = "🥸", motion = TwinMotion.LAUGH_SHAKE, bgTop = Color(0xFF2D2A32), bgBottom = Color(0xFF8C7A6B)))
     )
 
     private val curatedMap: Map<String, EmojiTwinSpec> = curatedEntries.associate { it.emoji to it.spec }
@@ -383,26 +401,77 @@ fun AvatarEmojiTwinSticker(
     }
 
     val rad = phase * 2f * PI.toFloat()
-    val tx = when (spec.motion) {
-        TwinMotion.RAGE_VIBRATE, TwinMotion.SHIVER -> sin(rad * 4f) * 3.5f
-        else -> 0f
-    }
-    val ty = when (spec.motion) {
-        TwinMotion.BOUNCE -> -abs(sin(rad)) * 6f
-        TwinMotion.LAUGH_SHAKE -> sin(rad * 2f) * 3.5f
-        TwinMotion.FLOAT_DREAM -> sin(rad) * 4f
-        else -> 0f
-    }
-    val rot = when (spec.motion) {
-        TwinMotion.SWAY_WAVE -> sin(rad) * 7f
-        TwinMotion.LAUGH_SHAKE -> sin(rad * 2f) * 5f
-        TwinMotion.RAGE_VIBRATE -> sin(rad * 4f) * 3f
-        else -> 0f
-    }
-    val scale = when (spec.motion) {
-        TwinMotion.PULSE_LOVE -> 1f + abs(sin(rad)) * 0.07f
-        TwinMotion.POP_SHOCK -> 1f + abs(sin(rad * 2f)) * 0.08f
-        else -> 1f + sin(rad) * 0.02f
+    val s1 = sin(rad)
+    val s2 = sin(rad * 2f)
+    val s4 = sin(rad * 4f)
+    val ab = abs(s1)
+    val blinkD = abs(phase - 0.85f)
+    val blink = if (blinkD < 0.055f) (1f - blinkD / 0.055f).coerceIn(0f, 1f) else 0f
+
+    val twinAnimFrame = when (spec.motion) {
+        TwinMotion.BOUNCE -> AvatarAnimFrame(
+            headNodY = -ab * 0.055f,
+            squashX = if (ab > 0.55f) 0.96f else 1.05f,
+            squashY = if (ab > 0.55f) 1.05f else 0.95f,
+            eyeBlink = blink,
+            blushBoost = ab * 0.14f,
+            fxPhase = phase
+        )
+        TwinMotion.LAUGH_SHAKE -> AvatarAnimFrame(
+            headTiltDelta = s2 * 9f,
+            headNodY = abs(s2) * 0.025f,
+            squashX = 1f + abs(s2) * 0.04f,
+            squashY = 1f - abs(s2) * 0.03f,
+            blushBoost = 0.20f,
+            fxPhase = phase
+        )
+        TwinMotion.RAGE_VIBRATE -> AvatarAnimFrame(
+            headTiltDelta = s4 * 6f,
+            breathScale = 1f + abs(s2) * 0.05f,
+            pupilShiftX = s4 * 0.20f,
+            fxPhase = phase
+        )
+        TwinMotion.FLOAT_DREAM -> AvatarAnimFrame(
+            headNodY = s1 * 0.032f,
+            headTiltDelta = s1 * 5f,
+            breathScale = 1f + s1 * 0.03f,
+            eyeBlink = blink * 0.65f,
+            pupilShiftY = -0.18f,
+            fxPhase = phase
+        )
+        TwinMotion.PULSE_LOVE -> AvatarAnimFrame(
+            headTiltDelta = s1 * 6f,
+            breathScale = 1f + ab * 0.055f,
+            blushBoost = 0.18f + ab * 0.18f,
+            eyeBlink = blink,
+            fxPhase = phase
+        )
+        TwinMotion.SWAY_WAVE -> AvatarAnimFrame(
+            headTiltDelta = s1 * 9f,
+            pupilShiftX = s1 * 0.28f,
+            eyeBlink = blink,
+            fxPhase = phase
+        )
+        TwinMotion.SHIVER -> AvatarAnimFrame(
+            headTiltDelta = s4 * 5.5f,
+            headNodY = abs(s4) * 0.014f,
+            pupilShiftX = s4 * 0.25f,
+            fxPhase = phase
+        )
+        TwinMotion.POP_SHOCK -> AvatarAnimFrame(
+            headNodY = -abs(s2) * 0.035f,
+            squashX = 0.96f + (1f - abs(s2)) * 0.07f,
+            squashY = 1.06f - (1f - abs(s2)) * 0.06f,
+            pupilShiftX = s2 * 0.22f,
+            fxPhase = phase
+        )
+        TwinMotion.GLOW_GENTLE -> AvatarAnimFrame(
+            breathScale = 1f + s1 * 0.025f,
+            headNodY = s1 * 0.016f,
+            eyeBlink = blink,
+            pupilShiftX = s1 * 0.12f,
+            fxPhase = phase
+        )
     }
 
     val cornerRadius = (size.value * 0.24f).coerceIn(12f, 26f).dp
@@ -412,23 +481,24 @@ fun AvatarEmojiTwinSticker(
             .clip(RoundedCornerShape(cornerRadius))
             .background(Brush.verticalGradient(listOf(spec.bgTop, spec.bgBottom)))
             .border(
-                width = 1.dp,
-                color = Color.White.copy(alpha = 0.24f),
+                width = 1.2.dp,
+                brush = Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.10f))
+                ),
                 shape = RoundedCornerShape(cornerRadius)
             ),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    translationX = tx
-                    translationY = ty
-                    rotationZ = rot
-                    scaleX = scale
-                    scaleY = scale
-                }
-        ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent),
+                    center = Offset(this.size.width * 0.5f, this.size.height * 0.42f),
+                    radius = this.size.minDimension * 0.52f
+                ),
+                radius = this.size.minDimension * 0.52f,
+                center = Offset(this.size.width * 0.5f, this.size.height * 0.42f)
+            )
             drawTwinBackgroundEffects(spec.accessory, rad)
             drawAvatarTwinBust(
                 cfg = appliedConfig,
@@ -436,7 +506,8 @@ fun AvatarEmojiTwinSticker(
                 skinTintAlpha = spec.skinTintAlpha,
                 blushBoost = spec.blushBoost,
                 headTiltDeg = spec.headTiltDeg,
-                hideEyewearForEyes = spec.hideEyewearForEyes
+                hideEyewearForEyes = spec.hideEyewearForEyes,
+                animFrame = twinAnimFrame
             )
             drawTwinForegroundEffects(spec.accessory, rad)
         }
@@ -625,9 +696,21 @@ private fun DrawScope.drawTwinForegroundEffects(accessory: TwinAccessory, rad: F
             drawPath(right, horn)
         }
         TwinAccessory.ZZZ -> {
-            val lift = abs(sin(rad)) * h * 0.08f
-            drawCircle(Color(0xFFBAE6FD).copy(alpha = 0.85f), unit * 0.045f, Offset(w * 0.74f, h * 0.28f - lift))
-            drawCircle(Color(0xFF7DD3FC).copy(alpha = 0.75f), unit * 0.065f, Offset(w * 0.84f, h * 0.16f - lift))
+            val basePhase = ((rad / (2f * PI.toFloat())) % 1f + 1f) % 1f
+            for (i in 0..1) {
+                val t = (basePhase + i * 0.5f) % 1f
+                val alpha = (1f - t * 0.78f).coerceIn(0.2f, 1f)
+                val zx = w * (0.70f + t * 0.18f)
+                val zy = h * (0.34f - t * 0.24f)
+                val zs = unit * (0.042f + t * 0.042f)
+                val zp = Path().apply {
+                    moveTo(zx - zs, zy - zs)
+                    lineTo(zx + zs, zy - zs)
+                    lineTo(zx - zs, zy + zs)
+                    lineTo(zx + zs, zy + zs)
+                }
+                drawPath(zp, Color(0xFF90CAF9).copy(alpha = alpha), style = Stroke((zs * 0.34f).coerceAtLeast(2f), cap = StrokeCap.Round))
+            }
         }
         TwinAccessory.LIGHTNING -> {
             val p = Path().apply {
@@ -682,8 +765,16 @@ private fun DrawScope.drawTwinForegroundEffects(accessory: TwinAccessory, rad: F
             drawLine(Color.White, Offset(w * 0.85f, h * 0.15f), Offset(w * 0.75f, h * 0.25f), 3f, StrokeCap.Round)
         }
         TwinAccessory.QUESTION -> {
-            drawCircle(Color(0xFF38BDF8), unit * 0.09f, Offset(w * 0.80f, h * 0.19f))
-            drawCircle(Color.White, unit * 0.025f, Offset(w * 0.80f, h * 0.24f))
+            val qx = w * 0.80f
+            val qy = h * 0.21f + sin(rad) * h * 0.025f
+            val qp = Path().apply {
+                moveTo(qx - unit * 0.055f, qy - unit * 0.055f)
+                quadraticTo(qx - unit * 0.045f, qy - unit * 0.13f, qx + unit * 0.025f, qy - unit * 0.12f)
+                quadraticTo(qx + unit * 0.075f, qy - unit * 0.10f, qx + unit * 0.02f, qy - unit * 0.02f)
+                quadraticTo(qx, qy, qx, qy + unit * 0.03f)
+            }
+            drawPath(qp, Color(0xFF38BDF8), style = Stroke(unit * 0.036f, cap = StrokeCap.Round))
+            drawCircle(Color(0xFF38BDF8), unit * 0.024f, Offset(qx, qy + unit * 0.085f))
         }
         TwinAccessory.EXCLAIM -> {
             drawLine(Color(0xFFFACC15), Offset(w * 0.82f, h * 0.10f), Offset(w * 0.82f, h * 0.24f), unit * 0.055f, StrokeCap.Round)

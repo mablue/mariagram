@@ -597,6 +597,52 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    val savedAccounts: StateFlow<List<com.example.nostr.SavedAccount>> = repo.savedAccounts
+
+    fun switchAccount(targetPubkey: String) {
+        if (_loginBusy.value) return
+        _activeDialogKey.value = null
+        _loginBusy.value = true
+        viewModelScope.launch {
+            val ok = repo.switchAccount(targetPubkey)
+            _loginBusy.value = false
+            if (!ok) {
+                _loginError.value = "Could not switch account."
+            }
+        }
+    }
+
+    fun createOrImportAccount(rawSecretOrNull: String?, rawName: String, rawUsername: String) {
+        if (_loginBusy.value) return
+        val secretTrimmed = rawSecretOrNull?.trim().orEmpty()
+        val parsedSecret = if (secretTrimmed.isNotEmpty()) Bech32.parseSecretKey(secretTrimmed) else null
+        if (secretTrimmed.isNotEmpty() && parsedSecret == null) {
+            _loginError.value = "That doesn't look like a valid nsec or 64-character hex key."
+            return
+        }
+        val cleanName = rawName.trim()
+        val cleanHandle = NostrRepository.normalizeUsername(rawUsername)
+        if (cleanHandle.isNotEmpty() && !NostrRepository.isValidUsername(cleanHandle)) {
+            _loginError.value = "Username must be 4–24 characters using a–z, 0–9, or _."
+            return
+        }
+        _activeDialogKey.value = null
+        _loginBusy.value = true
+        viewModelScope.launch {
+            val ok = repo.login(parsedSecret, cleanName, cleanHandle)
+            _loginBusy.value = false
+            if (!ok) {
+                _loginError.value = "Could not add account."
+            }
+        }
+    }
+
+    fun removeSavedAccount(pubkey: String) {
+        viewModelScope.launch {
+            repo.removeSavedAccount(pubkey)
+        }
+    }
+
     fun forgetEverythingAndVanish() {
         _activeDialogKey.value = null
         viewModelScope.launch {
@@ -1251,6 +1297,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         val peer = allProfiles.value.firstOrNull { it.pubkey == peerPubkey }
         val callId = "call_${System.currentTimeMillis()}"
         val now = System.currentTimeMillis() / 1000L
+        // Audio-first default: camera starts OFF until user explicitly toggles it ON.
         _activeCall.value = com.example.call.ActiveCallState(
             callId = callId,
             peerPubkey = peerPubkey,
@@ -1259,17 +1306,17 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
             peerAvatarJson = peer?.avatarJson,
             isOutgoing = true,
             isVideoCall = enableVideo,
-            isCameraOn = enableVideo,
+            isCameraOn = false,
             isSpeakerOn = enableVideo,
             phase = com.example.call.CallPhase.OUTGOING_RINGING,
             startedAtSec = now,
             statusText = "Ringing…",
             participants = listOf(
-                buildSelfParticipant(isCameraOn = enableVideo),
+                buildSelfParticipant(isCameraOn = false),
                 buildPeerParticipant(peerPubkey)
             )
         )
-        if (!callEngine.startPeerConnection(enableVideo = enableVideo)) {
+        if (!callEngine.startPeerConnection(enableVideo = false)) {
             _activeCall.value = _activeCall.value.copy(
                 phase = com.example.call.CallPhase.ENDED,
                 statusText = "Media setup failed",
@@ -1285,7 +1332,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                     type = com.example.call.CallSignalType.INVITE,
                     sdp = sdp,
                     isVideo = enableVideo,
-                    isCameraOn = enableVideo
+                    isCameraOn = false
                 )
                 viewModelScope.launch { repo.sendCallSignal(peerPubkey, sig.toJsonString()) }
             },
@@ -1313,7 +1360,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         val roomId = groupId.ifBlank { callId }
         val now = System.currentTimeMillis() / 1000L
         val participants = buildList {
-            add(buildSelfParticipant(isCameraOn = withVideo))
+            add(buildSelfParticipant(isCameraOn = false))
             targetMembers.take(12).forEach { add(buildPeerParticipant(it)) }
         }
         _activeCall.value = com.example.call.ActiveCallState(
@@ -1322,7 +1369,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
             peerName = roomTitle.ifBlank { "Conference" },
             isOutgoing = true,
             isVideoCall = withVideo,
-            isCameraOn = withVideo,
+            isCameraOn = false,
             isSpeakerOn = true,
             isGroupConference = true,
             roomId = roomId,
@@ -1334,7 +1381,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
             statusText = if (primaryPeer.isNotBlank()) "Inviting…" else "Conference active",
             participants = participants
         )
-        if (!callEngine.startPeerConnection(enableVideo = withVideo)) {
+        if (!callEngine.startPeerConnection(enableVideo = false)) {
             _activeCall.value = _activeCall.value.copy(
                 phase = com.example.call.CallPhase.ENDED,
                 statusText = "Conference setup failed",
@@ -1351,7 +1398,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                         type = com.example.call.CallSignalType.INVITE,
                         sdp = sdp,
                         isVideo = withVideo,
-                        isCameraOn = withVideo,
+                        isCameraOn = false,
                         roomId = roomId,
                         roomTitle = roomTitle,
                         members = targetMembers
@@ -1414,19 +1461,19 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                 connectedAtSec = now,
                 statusText = "Connected"
             )
-            callEngine.startPeerConnection(enableVideo = cur.isVideoCall)
+            callEngine.startPeerConnection(enableVideo = false)
             val joinSig = com.example.call.CallSignal(
                 callId = cur.callId,
                 type = com.example.call.CallSignalType.CONF_JOIN,
                 isVideo = cur.isVideoCall,
-                isCameraOn = cur.isVideoCall,
+                isCameraOn = false,
                 roomId = cur.roomId.ifBlank { cur.callId }
             )
             viewModelScope.launch { broadcastToCallPeers(cur, joinSig) }
             return
         }
         _activeCall.value = cur.copy(phase = com.example.call.CallPhase.CONNECTING, statusText = "Connecting…")
-        if (!callEngine.startPeerConnection(enableVideo = cur.isVideoCall)) {
+        if (!callEngine.startPeerConnection(enableVideo = false)) {
             _activeCall.value = cur.copy(
                 phase = com.example.call.CallPhase.ENDED,
                 statusText = "Media setup failed",
@@ -1443,7 +1490,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                     type = com.example.call.CallSignalType.ANSWER,
                     sdp = answerSdp,
                     isVideo = cur.isVideoCall,
-                    isCameraOn = cur.isVideoCall,
+                    isCameraOn = false,
                     roomId = cur.roomId.ifBlank { null }
                 )
                 viewModelScope.launch { repo.sendCallSignal(cur.peerPubkey, sig.toJsonString()) }
@@ -1625,7 +1672,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                 val isConf = sig.type == com.example.call.CallSignalType.CONF_INVITE || sig.members.size > 1 || !sig.roomId.isNullOrBlank()
                 val selfPub = selfPubkey.value.orEmpty()
                 val participants = buildList {
-                    add(buildSelfParticipant(isCameraOn = sig.isVideo))
+                    add(buildSelfParticipant(isCameraOn = false))
                     add(buildPeerParticipant(peerPub))
                     sig.members.filter { it != selfPub && it != peerPub }.take(10).forEach {
                         add(buildPeerParticipant(it))
@@ -1639,7 +1686,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                     peerAvatarJson = peer?.avatarJson,
                     isOutgoing = false,
                     isVideoCall = sig.isVideo,
-                    isCameraOn = sig.isVideo,
+                    isCameraOn = false,
                     isSpeakerOn = sig.isVideo,
                     isGroupConference = isConf,
                     roomId = sig.roomId.orEmpty(),

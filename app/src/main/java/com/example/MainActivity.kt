@@ -284,10 +284,17 @@ private fun MariagramMainTabsHost(
     val bleSyncCount by vm.bleSyncCount.collectAsStateWithLifecycle()
     val meshCapsuleCount by vm.meshCapsuleCount.collectAsStateWithLifecycle()
     val pendingUpstreamCapsuleCount by vm.pendingUpstreamCapsuleCount.collectAsStateWithLifecycle()
+    val savedAccounts by vm.savedAccounts.collectAsStateWithLifecycle()
+    val accountBusy by vm.loginBusy.collectAsStateWithLifecycle()
 
     MainTabsScreen(
         selfPubkey = selfPubkey,
         selfProfile = selfProfile,
+        savedAccounts = savedAccounts,
+        accountBusy = accountBusy,
+        onSwitchAccount = vm::switchAccount,
+        onCreateOrImportAccount = vm::createOrImportAccount,
+        onRemoveSavedAccount = vm::removeSavedAccount,
         dialogs = dialogs,
         messageRequests = messageRequests,
         blockedSpamDialogs = blockedSpamDialogs,

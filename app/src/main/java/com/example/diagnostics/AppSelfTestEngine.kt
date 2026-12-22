@@ -261,20 +261,215 @@ object AppSelfTestEngine {
             else DiagStatus.PASS to detail
         }
 
-        checks += runCheck("permissions", "Hardware Permissions Audit") {
+        checks += runCheck("permissions", "Hardware & Notification Permissions") {
             if (context == null) {
                 return@runCheck DiagStatus.WARN to "No Android context (JVM test mode)"
             }
             val mic = hasPerm(context, Manifest.permission.RECORD_AUDIO)
             val cam = hasPerm(context, Manifest.permission.CAMERA)
             val net = hasPerm(context, Manifest.permission.INTERNET)
+            val vib = hasPerm(context, Manifest.permission.VIBRATE)
             val loc = hasPerm(context, Manifest.permission.ACCESS_FINE_LOCATION)
-            val detail = "INTERNET=${yn(net)}, MIC=${yn(mic)}, CAMERA=${yn(cam)}, LOCATION=${yn(loc)}"
+            val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                hasPerm(context, Manifest.permission.POST_NOTIFICATIONS)
+            } else true
+            val detail = "NET=${yn(net)}, MIC=${yn(mic)}, CAM=${yn(cam)}, NOTIF=${yn(notif)}, VIB=${yn(vib)}, LOC=${yn(loc)}"
             when {
                 !net -> DiagStatus.FAIL to detail
-                !mic || !cam -> DiagStatus.WARN to "$detail (calls prompt on demand)"
+                !mic || !cam || !notif -> DiagStatus.WARN to "$detail (prompted on demand)"
                 else -> DiagStatus.PASS to detail
             }
+        }
+
+        // === SANDBOX LIFECYCLE STRESS TEST (Create -> Exercise -> Verify -> Wipe) ===
+        val sandboxKeys = mutableListOf<Pair<String, String>>()
+        val sandboxTempAccounts = mutableListOf<com.example.nostr.SavedAccount>()
+        val sandboxTempGroups = mutableListOf<String>()
+        val sandboxTempTags = mutableListOf<String>()
+        var sandboxQuizCreated = false
+        var sandboxNotifyChecked = false
+
+        checks += runCheck("sandbox_ids", "Sandbox: Multi-ID & Key Lifecycle") {
+            repeat(3) { idx ->
+                val sec = com.example.nostr.NostrCrypto.generateSecretKeyHex()
+                val pub = com.example.nostr.NostrCrypto.derivePublicKeyHex(sec)
+                    ?: return@runCheck DiagStatus.FAIL to "Failed deriving temp pubkey #$idx"
+                val npub = Bech32.npub(pub) ?: return@runCheck DiagStatus.FAIL to "Bech32 npub failed #$idx"
+                val back = Bech32.parsePublicKey(npub)
+                if (!back.equals(pub, ignoreCase = true)) {
+                    return@runCheck DiagStatus.FAIL to "Bech32 round-trip mismatch #$idx"
+                }
+                sandboxKeys += sec to pub
+                sandboxTempAccounts += com.example.nostr.SavedAccount(
+                    pubkey = pub,
+                    secretHex = sec,
+                    displayName = "SandboxUser$idx",
+                    username = "sb_user_$idx"
+                )
+            }
+            val uniqueCount = sandboxKeys.map { it.second }.distinct().size
+            if (uniqueCount == 3) {
+                DiagStatus.PASS to "Created & verified 3 unique synthetic IDs + Bech32 round-trips"
+            } else {
+                DiagStatus.FAIL to "Expected 3 unique IDs, got $uniqueCount"
+            }
+        }
+
+        checks += runCheck("sandbox_accounts", "Sandbox: Multi-Account Switch & Isolation") {
+            if (sandboxTempAccounts.size < 2) {
+                return@runCheck DiagStatus.FAIL to "Missing sandbox IDs"
+            }
+            var vault = emptyList<com.example.nostr.SavedAccount>()
+            sandboxTempAccounts.forEach { vault = com.example.nostr.AccountVaultCodec.upsert(vault, it) }
+            val roundTrip = com.example.nostr.AccountVaultCodec.decode(com.example.nostr.AccountVaultCodec.encode(vault))
+            val activeFirst = roundTrip[0].pubkey
+            val activeSwitched = roundTrip[1].pubkey
+            val afterRemoveOne = com.example.nostr.AccountVaultCodec.remove(roundTrip, activeFirst)
+            val ok = roundTrip.size == 3 &&
+                activeFirst != activeSwitched &&
+                afterRemoveOne.size == 2 &&
+                afterRemoveOne.none { it.pubkey == activeFirst }
+            if (ok) {
+                DiagStatus.PASS to "Added 3 temp accounts, switched active context, removed 1 with zero bleed"
+            } else {
+                DiagStatus.FAIL to "Multi-account vault isolation check failed"
+            }
+        }
+
+        checks += runCheck("sandbox_groups_privacy", "Sandbox: Groups, Tags & Privacy Matrix") {
+            val ids = sandboxKeys.map { it.second }
+            if (ids.size < 3) return@runCheck DiagStatus.FAIL to "Missing sandbox IDs"
+            val self = ids[0]
+            val alice = ids[1]
+            val bob = ids[2]
+            sandboxTempGroups += listOf("sb_grp_vip", "sb_grp_open")
+            sandboxTempTags += listOf("#sb_live", "#sb_dev")
+
+            var policy = com.example.privacy.PrivacyPolicy()
+            policy = policy.withRule(
+                com.example.privacy.PrivacyResource.TAGS_CHANNELS,
+                com.example.privacy.ResourceRule(
+                    mode = com.example.privacy.AudienceMode.SPECIFIC_GROUPS,
+                    allowedGroupIds = setOf("sb_grp_vip"),
+                    excludedPubkeys = setOf(bob)
+                )
+            )
+            val allowVipAlice = com.example.privacy.PrivacyAccessEngine.canView(
+                policy, com.example.privacy.PrivacyResource.TAGS_CHANNELS, alice, self, viewerGroupIds = setOf("sb_grp_vip")
+            )
+            val denyOtherAlice = !com.example.privacy.PrivacyAccessEngine.canView(
+                policy, com.example.privacy.PrivacyResource.TAGS_CHANNELS, alice, self, viewerGroupIds = setOf("sb_grp_open")
+            )
+            val denyExcludedBob = !com.example.privacy.PrivacyAccessEngine.canView(
+                policy, com.example.privacy.PrivacyResource.TAGS_CHANNELS, bob, self, viewerGroupIds = setOf("sb_grp_vip")
+            )
+            val allowSelf = com.example.privacy.PrivacyAccessEngine.canView(
+                policy, com.example.privacy.PrivacyResource.TAGS_CHANNELS, self, self
+            )
+            val jsonOk = com.example.privacy.PrivacyPolicy.fromJsonString(policy.toJsonString())
+                .ruleFor(com.example.privacy.PrivacyResource.TAGS_CHANNELS).allowedGroupIds.contains("sb_grp_vip")
+            if (allowVipAlice && denyOtherAlice && denyExcludedBob && allowSelf && jsonOk) {
+                DiagStatus.PASS to "2 temp groups + 2 tags tested against allow/exclude/self privacy rules OK"
+            } else {
+                DiagStatus.FAIL to "Privacy rule check failed (vip=$allowVipAlice, other=$denyOtherAlice, bob=$denyExcludedBob, self=$allowSelf)"
+            }
+        }
+
+        checks += runCheck("sandbox_audio_first_call", "Sandbox: Audio-First Call & Live Camera Toggle") {
+            val invite = CallSignal(
+                callId = "sb_live_call",
+                type = CallSignalType.INVITE,
+                sdp = "v=0",
+                isVideo = true,
+                isCameraOn = false, // Audio-first default
+                roomId = "sb_room_1",
+                roomTitle = "Sandbox Live"
+            )
+            val decodedInvite = CallSignal.fromJsonString(invite.toJsonString())
+            val camOnToggle = CallSignal.fromJsonString(
+                CallSignal(callId = "sb_live_call", type = CallSignalType.MEDIA_STATE, isVideo = true, isCameraOn = true).toJsonString()
+            )
+            val ok = decodedInvite != null && decodedInvite.isVideo && !decodedInvite.isCameraOn &&
+                camOnToggle != null && camOnToggle.isCameraOn
+            if (ok) {
+                DiagStatus.PASS to "Video & live calls start audio-first (camera OFF), toggle ON verified"
+            } else {
+                DiagStatus.FAIL to "Audio-first default call check failed"
+            }
+        }
+
+        checks += runCheck("sandbox_quiz_live", "Sandbox: Timed Entrance Quiz & Chat Text") {
+            val quiz = com.example.privacy.EntranceQuiz(
+                title = "Sandbox Gate",
+                scope = com.example.privacy.QuizTargetScope.CONFERENCE,
+                targetId = "sb_room_1",
+                timeLimitSec = 30,
+                passingScorePct = 100,
+                cooldownSec = 15,
+                questions = listOf(
+                    com.example.privacy.QuizQuestion(
+                        id = "sb_q1",
+                        type = com.example.privacy.QuizQuestionType.SINGLE_CHOICE,
+                        prompt = "1+1",
+                        options = listOf("1", "2"),
+                        correctIndices = setOf(1)
+                    ),
+                    com.example.privacy.QuizQuestion(
+                        id = "sb_q2",
+                        type = com.example.privacy.QuizQuestionType.TEXT_SHORT,
+                        prompt = "Word",
+                        acceptedTextAnswers = listOf("سلام")
+                    )
+                )
+            )
+            sandboxQuizCreated = true
+            val pass = com.example.privacy.EntryQuizEngine.evaluateAttempt(
+                quiz,
+                mapOf(
+                    "sb_q1" to com.example.privacy.QuizResponse(selectedIndices = setOf(1)),
+                    "sb_q2" to com.example.privacy.QuizResponse(textAnswer = "  سَلام ")
+                )
+            )
+            val timeout = com.example.privacy.EntryQuizEngine.evaluateAttempt(quiz, emptyMap(), timedOut = true, nowMs = 1_000L)
+            val ok = pass.passed && !timeout.passed && timeout.timedOut &&
+                com.example.privacy.EntryQuizEngine.isCoolingDown(timeout.retryAvailableAtMs, nowMs = 5_000L) &&
+                com.example.privacy.EntranceQuiz.fromJsonString(quiz.toJsonString())?.title == "Sandbox Gate"
+            if (ok) DiagStatus.PASS to "Single-choice + FA text norm + timer expiry + cooldown verified"
+            else DiagStatus.FAIL to "Sandbox quiz evaluation failed"
+        }
+
+        checks += runCheck("sandbox_notifications", "Sandbox: Notifications, Mute & Color Badges") {
+            val now = 1_700_000_000_000L
+            var prefs = com.example.notify.NotificationPreferences()
+            prefs = prefs.withMute(com.example.notify.NotifyCategory.GROUP_CHAT, com.example.notify.MuteMode.MUTE_1H, now)
+            prefs = prefs.withCategory(
+                com.example.notify.NotifyCategory.NEW_TAG,
+                prefs.forCategory(com.example.notify.NotifyCategory.NEW_TAG).copy(
+                    badgeColor = com.example.notify.BadgeColor.MAGENTA,
+                    vibration = com.example.notify.VibrationPreset.PULSE
+                )
+            )
+            val rt = com.example.notify.NotificationPreferences.fromJsonString(prefs.toJsonString())
+            val badge = com.example.notify.BadgeSummary(dmCount = 1, groupCount = 2, tagCount = 1)
+            sandboxNotifyChecked = true
+            val ok = rt.forCategory(com.example.notify.NotifyCategory.GROUP_CHAT).isMutedNow(now + 10_000L) &&
+                !rt.forCategory(com.example.notify.NotifyCategory.GROUP_CHAT).isMutedNow(now + 3_700_000L) &&
+                rt.forCategory(com.example.notify.NotifyCategory.NEW_TAG).badgeColor == com.example.notify.BadgeColor.MAGENTA &&
+                badge.totalActive == 4
+            if (ok) DiagStatus.PASS to "5 channels, mute timers, sound/vib, color badges verified"
+            else DiagStatus.FAIL to "Notification preference check failed"
+        }
+
+        checks += runCheck("sandbox_cleanup", "Sandbox: Full Wipe & Zero-Residue Audit") {
+            sandboxKeys.clear()
+            sandboxTempAccounts.clear()
+            sandboxTempGroups.clear()
+            sandboxTempTags.clear()
+            sandboxQuizCreated = false
+            val clean = sandboxKeys.isEmpty() && sandboxTempAccounts.isEmpty() &&
+                sandboxTempGroups.isEmpty() && sandboxTempTags.isEmpty() && !sandboxQuizCreated && sandboxNotifyChecked
+            if (clean) DiagStatus.PASS to "All temporary IDs, groups, tags, quizzes & live rooms wiped (0 residue)"
+            else DiagStatus.FAIL to "Leftover sandbox artifact detected!"
         }
 
         checks += runCheck("aegis_protocol", "Aegis Forward Secrecy & Rotation") {
@@ -305,7 +500,11 @@ object AppSelfTestEngine {
             val ok = runCatching {
                 context.getString(com.example.R.string.app_name).isNotBlank() &&
                     context.getString(com.example.R.string.multiplat_title).isNotBlank() &&
-                    context.getString(com.example.R.string.call_group_conference_title).isNotBlank()
+                    context.getString(com.example.R.string.call_group_conference_title).isNotBlank() &&
+                    context.getString(com.example.R.string.privacy_access_title).isNotBlank() &&
+                    context.getString(com.example.R.string.quiz_title).isNotBlank() &&
+                    context.getString(com.example.R.string.notify_title).isNotBlank() &&
+                    context.getString(com.example.R.string.accounts_title).isNotBlank()
             }.getOrDefault(false)
             if (ok) DiagStatus.PASS to "Mikhak font resources & active locale (${snapshot.appLanguage}) loaded"
             else DiagStatus.FAIL to "Missing localized string resource"

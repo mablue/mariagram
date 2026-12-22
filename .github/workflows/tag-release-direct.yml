@@ -1,7 +1,8 @@
-name: Tag Release Direct (Zero Artifact Quota)
+name: Mariagram Auto-Release (Zero Artifact Quota)
 
 on:
   push:
+    branches: [ main, master ]
     tags: [ 'v*' ]
   workflow_dispatch:
 
@@ -10,7 +11,7 @@ permissions:
 
 jobs:
   version:
-    name: Compute Version & Prepare Tagged Release
+    name: Compute Auto-Version & Prepare Release
     runs-on: ubuntu-latest
     outputs:
       version_code: ${{ steps.ver.outputs.version_code }}
@@ -44,20 +45,25 @@ jobs:
           echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
           echo "Resolved: $TAG_NAME (versionCode=$VERSION_CODE)"
 
-      - name: Prepare bilingual release notes
+      - name: Stage public verification keys & bilingual release notes
         env:
           VERSION_NAME: ${{ steps.ver.outputs.version_name }}
           VERSION_CODE: ${{ steps.ver.outputs.version_code }}
           REPO: ${{ github.repository }}
         run: |
+          mkdir -p public-keys
+          [ -f keystore/mariagram-gpg-public.asc ] && cp -f keystore/mariagram-gpg-public.asc public-keys/
+          [ -f keystore/mariagram-win-codesign.cer ] && cp -f keystore/mariagram-win-codesign.cer public-keys/
+          [ -f keystore/mariagram-mac-codesign.cer ] && cp -f keystore/mariagram-mac-codesign.cer public-keys/
+
           {
             echo "## Mariagram v${VERSION_NAME} (Build ${VERSION_CODE})"
             echo ""
-            echo "Direct tagged release published without GitHub Actions Artifacts storage."
-            echo "Package ID: \`ir.masoudsoft.mariagram\`"
+            echo "Automated official release published directly to GitHub Releases without consuming Actions Artifacts storage."
+            echo "Package ID: \`ir.masoudsoft.mariagram\` — All builds are minified/compressed (R8 + shrinkResources on Android, C++17 Release + stripped binaries, Electron ASAR maximum compression) and signed using repository signing keys."
             echo ""
-            echo "انتشار مستقیم تگی بدون مصرف سهمیه آرتیفکت گیتهاب."
-            echo "شناسه پکیج: \`ir.masoudsoft.mariagram\`"
+            echo "انتشار خودکار و رسمی ماریاگرام به‌صورت مستقیم در Releases گیتهاب بدون مصرف سهمیه آرتیفکت."
+            echo "شناسه پکیج: \`ir.masoudsoft.mariagram\` — تمام فایل‌ها فشرده و بهینه‌شده (R8 و shrinkResources در اندروید، Release و strip در C++17، فشرده‌سازی حداکثری ASAR در دسکتاپ) و امضاشده با کلیدهای ثابت هستند."
             echo ""
             echo "| Platform / پلتفرم | File / فایل | Latest Link / لینک مستقیم آخرین نسخه |"
             echo "| --- | --- | --- |"
@@ -73,11 +79,12 @@ jobs:
             echo "| macOS DMG | \`Mariagram-macos.dmg\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-macos.dmg) |"
             echo "| iOS Unsigned IPA | \`Mariagram-ios-unsigned.ipa\` | [Download / دانلود](https://github.com/${REPO}/releases/latest/download/Mariagram-ios-unsigned.ipa) |"
             echo ""
-            echo "Per-platform SHA-256 digests are attached as \`SHA256SUMS-*.txt\`."
-            echo "مقادیر SHA-256 هر پلتفرم در فایل‌های \`SHA256SUMS-*.txt\` پیوست شده است."
+            echo "### Verification / بررسی اصالت فایل‌ها"
+            echo "Public keys (\`mariagram-gpg-public.asc\`, \`mariagram-win-codesign.cer\`, \`mariagram-mac-codesign.cer\`), detached \`.asc\` signatures, and \`SHA256SUMS-*.txt\` files are attached to this release."
+            echo "کلیدهای عمومی، امضاهای جداگانه \`.asc\` و فایل‌های \`SHA256SUMS-*.txt\` پیوست همین ریلیز هستند."
           } > release-notes.md
 
-      - name: Create or update tagged GitHub Release
+      - name: Create or update official tagged GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag_name }}
@@ -86,9 +93,11 @@ jobs:
           draft: false
           prerelease: false
           make_latest: "true"
+          files: public-keys/*
+          fail_on_unmatched_files: false
 
   android-direct:
-    name: Android Direct Upload (R8 Split APKs + Bazaar AAB & BIN)
+    name: Android (R8 Split APKs + Bazaar AAB & BIN + C++17 + GPG)
     needs: version
     runs-on: ubuntu-latest
     steps:
@@ -149,7 +158,7 @@ jobs:
             -PappVersionName=${{ needs.version.outputs.version_name }} \
             --no-daemon
 
-      - name: Sign Split APKs + Sign AAB + Generate Cafe Bazaar BIN
+      - name: Sign Split APKs + Sign AAB + Cafe Bazaar BIN + GPG Checksums
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
@@ -194,9 +203,7 @@ jobs:
 
           for INPUT_APK in app/build/outputs/apk/release/*-release.apk; do
             BASE=$(basename "$INPUT_APK")
-            if [[ "$BASE" == *"universal"* ]]; then
-              continue
-            fi
+            [[ "$BASE" == *"universal"* ]] && continue
             ABI_TAG=$(echo "$BASE" | sed -E 's/^app-(.*)-release\.apk$/\1/')
             ALIGNED_APK="${RUNNER_TEMP}/aligned-${ABI_TAG}.apk"
             FINAL_APK="release-direct/Mariagram-android-${ABI_TAG}-r8.apk"
@@ -246,14 +253,21 @@ jobs:
             --key-pass env:RELEASE_KEY_PASSWORD
           rm -f "$BS_JAR"
           BIN_FOUND=$(find "${RUNNER_TEMP}/bazaar-bin" -maxdepth 1 -name "*.bin" | head -n 1)
-          if [ -z "$BIN_FOUND" ]; then
-            echo "::error::Cafe Bazaar .bin file was not generated!"
-            exit 1
-          fi
+          [ -z "$BIN_FOUND" ] && { echo "::error::Cafe Bazaar .bin file was not generated!"; exit 1; }
           cp -f "$BIN_FOUND" release-direct/Mariagram-cafebazaar-release.bin
 
           (cd release-direct && sha256sum * > ../SHA256SUMS-android.txt)
           mv SHA256SUMS-android.txt release-direct/SHA256SUMS-android.txt
+
+          if [ -f keystore/mariagram-gpg-private.asc ] && [ -f keystore/platform-signing.properties ] && command -v gpg >/dev/null 2>&1; then
+            GPG_PASS=$(grep -E '^GPG_PASSPHRASE=' keystore/platform-signing.properties | cut -d'=' -f2- | tr -d '\r\n')
+            GPG_HOME=$(mktemp -d)
+            chmod 700 "$GPG_HOME"
+            GNUPGHOME="$GPG_HOME" gpg --batch --import keystore/mariagram-gpg-private.asc >/dev/null 2>&1
+            GNUPGHOME="$GPG_HOME" gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASS" \
+              --armor --detach-sign -o release-direct/SHA256SUMS-android.txt.asc release-direct/SHA256SUMS-android.txt
+            rm -rf "$GPG_HOME"
+          fi
           ls -lh release-direct/
 
       - name: Upload Android assets directly to tagged Release
@@ -264,12 +278,12 @@ jobs:
           fail_on_unmatched_files: true
 
   windows-direct:
-    name: Windows Direct Upload (EXE + Portable + C++17 Core)
+    name: Windows (Signed EXE + Portable + C++17 Core)
     needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build & test C++17 core (MSVC)
+      - name: Build & test C++17 core (MSVC Release)
         shell: pwsh
         run: |
           cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Release
@@ -278,7 +292,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Build Windows EXE + Portable & stage direct assets
+      - name: Build, Authenticode-sign & stage Windows assets
         working-directory: packaging/desktop
         shell: pwsh
         env:
@@ -294,6 +308,27 @@ jobs:
           if ($port) { Copy-Item $port.FullName ../../release-direct/Mariagram-windows-portable.exe -Force }
           Copy-Item ../../core/build/Release/mariagram_core.dll ../../release-direct/mariagram_core-windows-x64.dll -Force
           Copy-Item ../../core/build/Release/mariagram_cli.exe ../../release-direct/mariagram_cli-windows-x64.exe -Force
+
+          # Authenticode SHA-256 signing using repository PFX certificate
+          $pfxPath = Resolve-Path ../../keystore/mariagram-win-codesign.pfx -ErrorAction SilentlyContinue
+          $propsPath = Resolve-Path ../../keystore/platform-signing.properties -ErrorAction SilentlyContinue
+          if ($pfxPath -and $propsPath) {
+            $winPass = (Get-Content $propsPath | Where-Object { $_ -match '^WIN_PFX_PASSWORD=' }) -replace '^WIN_PFX_PASSWORD=',''
+            $winPass = $winPass.Trim()
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match '\\x64\\' } |
+              Sort-Object FullName -Descending | Select-Object -First 1
+            if ($signtool -and $winPass) {
+              Get-ChildItem ../../release-direct -File | Where-Object { $_.Extension -in '.exe','.dll' } | ForEach-Object {
+                Write-Host "Signing $($_.Name)..."
+                & $signtool.FullName sign /fd SHA256 /f $pfxPath.Path /p $winPass /tr http://timestamp.digicert.com /td SHA256 $_.FullName
+                if ($LASTEXITCODE -ne 0) {
+                  & $signtool.FullName sign /fd SHA256 /f $pfxPath.Path /p $winPass $_.FullName
+                }
+              }
+            }
+          }
+
           Get-ChildItem ../../release-direct -File | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$h  $($_.Name)"
@@ -307,26 +342,29 @@ jobs:
           fail_on_unmatched_files: false
 
   linux-direct:
-    name: Linux Direct Upload (AppImage + DEB + RPM + C++17 Core)
+    name: Linux (Stripped + GPG-Signed AppImage + DEB + RPM + C++17 Core)
     needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install build & rpm tools
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ rpm debugedit xz-utils
-      - name: Build & test C++17 core (GCC)
+      - name: Install build, strip, rpm & gpg tools
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ binutils rpm debugedit xz-utils gnupg
+      - name: Build, test & strip C++17 core (GCC Release)
         run: |
           cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Release
           cmake --build core/build -j$(nproc)
           ctest --test-dir core/build --output-on-failure
+          strip --strip-unneeded core/build/libmariagram_core.so || true
+          strip --strip-unneeded core/build/mariagram_cli || true
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Build Linux AppImage, DEB, RPM & stage direct assets
+      - name: Build Linux AppImage, DEB, RPM & GPG-sign all outputs
         working-directory: packaging/desktop
         env:
           VERSION_NAME: ${{ needs.version.outputs.version_name }}
         run: |
+          set -euo pipefail
           npm version --no-git-tag-version "$VERSION_NAME" --allow-same-version
           npm install
           npx electron-builder --linux AppImage deb
@@ -342,8 +380,22 @@ jobs:
           cp -f dist/*.rpm ../../release-direct/Mariagram-linux-x86_64.rpm
           cp -f ../../core/build/libmariagram_core.so ../../release-direct/libmariagram_core-linux-x64.so
           cp -f ../../core/build/mariagram_cli ../../release-direct/mariagram_cli-linux-x64
+
           (cd ../../release-direct && sha256sum * > ../SHA256SUMS-linux.txt)
           mv ../../SHA256SUMS-linux.txt ../../release-direct/SHA256SUMS-linux.txt
+
+          if [ -f ../../keystore/mariagram-gpg-private.asc ] && [ -f ../../keystore/platform-signing.properties ]; then
+            GPG_PASS=$(grep -E '^GPG_PASSPHRASE=' ../../keystore/platform-signing.properties | cut -d'=' -f2- | tr -d '\r\n')
+            GPG_HOME=$(mktemp -d)
+            chmod 700 "$GPG_HOME"
+            GNUPGHOME="$GPG_HOME" gpg --batch --import ../../keystore/mariagram-gpg-private.asc >/dev/null 2>&1
+            for target in ../../release-direct/Mariagram-linux-* ../../release-direct/SHA256SUMS-linux.txt; do
+              [ -f "$target" ] || continue
+              GNUPGHOME="$GPG_HOME" gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASS" \
+                --armor --detach-sign -o "${target}.asc" "$target"
+            done
+            rm -rf "$GPG_HOME"
+          fi
       - name: Upload Linux assets directly to tagged Release
         uses: softprops/action-gh-release@v2
         with:
@@ -352,24 +404,27 @@ jobs:
           fail_on_unmatched_files: false
 
   macos-direct:
-    name: macOS Direct Upload (DMG + C++17 Core)
+    name: macOS (Signed DMG + Stripped C++17 Core)
     needs: version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build & test C++17 core (Clang)
+      - name: Build, test & strip C++17 core (Clang Release)
         run: |
           cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Release
           cmake --build core/build -j
           ctest --test-dir core/build --output-on-failure
+          strip -x core/build/libmariagram_core.dylib || true
+          strip -x core/build/mariagram_cli || true
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Build macOS DMG & stage direct assets
+      - name: Build, code-sign & stage macOS DMG
         working-directory: packaging/desktop
         env:
           VERSION_NAME: ${{ needs.version.outputs.version_name }}
         run: |
+          set -euo pipefail
           npm version --no-git-tag-version "$VERSION_NAME" --allow-same-version
           npm install
           npm run dist:mac
@@ -378,8 +433,38 @@ jobs:
           [ -n "$DMG" ] && cp -f "$DMG" ../../release-direct/Mariagram-macos.dmg
           cp -f ../../core/build/libmariagram_core.dylib ../../release-direct/libmariagram_core-macos.dylib
           cp -f ../../core/build/mariagram_cli ../../release-direct/mariagram_cli-macos
+
+          SIGN_ID="-"
+          KEYCHAIN_PATH=""
+          if [ -f ../../keystore/mariagram-mac-codesign.p12 ] && [ -f ../../keystore/platform-signing.properties ]; then
+            MAC_PASS=$(grep -E '^MAC_P12_PASSWORD=' ../../keystore/platform-signing.properties | cut -d'=' -f2- | tr -d '\r\n')
+            KEYCHAIN_PATH="${RUNNER_TEMP}/mariagram-sign.keychain-db"
+            KC_PASS=$(openssl rand -hex 12)
+            security create-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
+            security import ../../keystore/mariagram-mac-codesign.p12 -k "$KEYCHAIN_PATH" -P "$MAC_PASS" -T /usr/bin/codesign || true
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN_PATH" || true
+            FOUND_ID=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" 2>/dev/null | awk -F'"' '/"/{print $2; exit}' || true)
+            [ -n "$FOUND_ID" ] && SIGN_ID="$FOUND_ID"
+          fi
+          for f in ../../release-direct/Mariagram-macos.dmg ../../release-direct/libmariagram_core-macos.dylib ../../release-direct/mariagram_cli-macos; do
+            [ -f "$f" ] || continue
+            codesign --force --keychain "${KEYCHAIN_PATH:-}" --sign "$SIGN_ID" "$f" 2>/dev/null || codesign --force --sign - "$f" || true
+          done
+          [ -n "$KEYCHAIN_PATH" ] && security delete-keychain "$KEYCHAIN_PATH" || true
+
           (cd ../../release-direct && shasum -a 256 * > ../SHA256SUMS-macos.txt)
           mv ../../SHA256SUMS-macos.txt ../../release-direct/SHA256SUMS-macos.txt
+
+          if [ -f ../../keystore/mariagram-gpg-private.asc ] && [ -f ../../keystore/platform-signing.properties ] && command -v gpg >/dev/null 2>&1; then
+            GPG_PASS=$(grep -E '^GPG_PASSPHRASE=' ../../keystore/platform-signing.properties | cut -d'=' -f2- | tr -d '\r\n')
+            GPG_HOME=$(mktemp -d)
+            chmod 700 "$GPG_HOME"
+            GNUPGHOME="$GPG_HOME" gpg --batch --import ../../keystore/mariagram-gpg-private.asc >/dev/null 2>&1
+            GNUPGHOME="$GPG_HOME" gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASS" \
+              --armor --detach-sign -o ../../release-direct/SHA256SUMS-macos.txt.asc ../../release-direct/SHA256SUMS-macos.txt || true
+            rm -rf "$GPG_HOME"
+          fi
       - name: Upload macOS assets directly to tagged Release
         uses: softprops/action-gh-release@v2
         with:
@@ -388,7 +473,7 @@ jobs:
           fail_on_unmatched_files: false
 
   ios-direct:
-    name: iOS Direct Upload (Unsigned IPA + Static C++17 Core)
+    name: iOS (Static C++17 Core + Ad-Hoc Signed IPA)
     needs: version
     runs-on: macos-latest
     steps:
@@ -406,7 +491,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Build unsigned iOS IPA & stage direct assets
+      - name: Build & ad-hoc sign iOS IPA
         working-directory: packaging/ios
         env:
           VERSION_NAME: ${{ needs.version.outputs.version_name }}
@@ -432,10 +517,20 @@ jobs:
             clean build
           mkdir -p Payload ../../release-direct
           cp -r build/Build/Products/Release-iphoneos/App.app Payload/
-          zip -r ../../release-direct/Mariagram-ios-unsigned.ipa Payload
+          codesign --force --deep --sign - Payload/App.app || true
+          zip -r -9 ../../release-direct/Mariagram-ios-unsigned.ipa Payload
           cp -f ../../core/build-ios/Release-iphoneos/libmariagram_core.a ../../release-direct/libmariagram_core-ios-arm64.a
           (cd ../../release-direct && shasum -a 256 * > ../SHA256SUMS-ios.txt)
           mv ../../SHA256SUMS-ios.txt ../../release-direct/SHA256SUMS-ios.txt
+          if [ -f ../../keystore/mariagram-gpg-private.asc ] && [ -f ../../keystore/platform-signing.properties ] && command -v gpg >/dev/null 2>&1; then
+            GPG_PASS=$(grep -E '^GPG_PASSPHRASE=' ../../keystore/platform-signing.properties | cut -d'=' -f2- | tr -d '\r\n')
+            GPG_HOME=$(mktemp -d)
+            chmod 700 "$GPG_HOME"
+            GNUPGHOME="$GPG_HOME" gpg --batch --import ../../keystore/mariagram-gpg-private.asc >/dev/null 2>&1
+            GNUPGHOME="$GPG_HOME" gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASS" \
+              --armor --detach-sign -o ../../release-direct/SHA256SUMS-ios.txt.asc ../../release-direct/SHA256SUMS-ios.txt || true
+            rm -rf "$GPG_HOME"
+          fi
       - name: Upload iOS assets directly to tagged Release
         uses: softprops/action-gh-release@v2
         with:

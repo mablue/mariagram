@@ -349,6 +349,9 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val db = MariagramDatabase.getInstance(context)
     private val keyStore = NostrKeyStore(context)
+    private val accountVaultStore = com.example.nostr.AccountVaultStore(context)
+    private val _savedAccounts = MutableStateFlow<List<com.example.nostr.SavedAccount>>(emptyList())
+    val savedAccounts: StateFlow<List<com.example.nostr.SavedAccount>> = _savedAccounts.asStateFlow()
     private val _transportConfig = MutableStateFlow(ResilientTransportConfig())
     val transportConfig: StateFlow<ResilientTransportConfig> = _transportConfig.asStateFlow()
 
@@ -946,10 +949,22 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                     runOneTimeNetworkIsolationCleanup(pubHex)
                     ensureProfileExists(pubHex, markMariagram = true)
                     ensureStarterBots()
+                    val activeProf = db.profileDao().getByPubkey(pubHex)
+                    _savedAccounts.value = accountVaultStore.upsert(
+                        com.example.nostr.SavedAccount(
+                            pubkey = pubHex,
+                            secretHex = savedSecret,
+                            displayName = activeProf?.name.orEmpty(),
+                            username = activeProf?.username.orEmpty(),
+                            avatarJson = activeProf?.avatarJson
+                        )
+                    )
                     subscribeAll(pubHex)
                     startRelayFailoverWatchdog()
                     startMeshSubsystems()
                 }
+            } else {
+                _savedAccounts.value = accountVaultStore.loadAll()
             }
             _initialized.value = true
         }
@@ -1835,10 +1850,53 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
         publishInboxRelays()
         ensureStarterBots()
+        val freshProf = db.profileDao().getByPubkey(pubHex)
+        _savedAccounts.value = accountVaultStore.upsert(
+            com.example.nostr.SavedAccount(
+                pubkey = pubHex,
+                secretHex = secretHex,
+                displayName = freshProf?.name.orEmpty().ifBlank { cleanName },
+                username = freshProf?.username.orEmpty().ifBlank { cleanHandle.orEmpty() },
+                avatarJson = freshProf?.avatarJson ?: defaultAvatar
+            )
+        )
         subscribeAll(pubHex)
         startRelayFailoverWatchdog()
         startMeshSubsystems()
         true
+    }
+
+    suspend fun switchAccount(targetPubkey: String): Boolean = withContext(Dispatchers.IO) {
+        val currentPub = _selfPubkey.value
+        val saved = accountVaultStore.loadAll()
+        val target = saved.firstOrNull { it.pubkey.equals(targetPubkey, ignoreCase = true) }
+            ?: return@withContext false
+        if (currentPub.equals(target.pubkey, ignoreCase = true)) return@withContext true
+
+        // Snapshot latest metadata for current account before switching
+        val currentSec = secretBytes
+        if (currentPub != null && currentSec != null) {
+            val curProf = db.profileDao().getByPubkey(currentPub)
+            accountVaultStore.upsert(
+                com.example.nostr.SavedAccount(
+                    pubkey = currentPub,
+                    secretHex = Bech32.toHex(currentSec),
+                    displayName = curProf?.name.orEmpty(),
+                    username = curProf?.username.orEmpty(),
+                    avatarJson = curProf?.avatarJson
+                )
+            )
+        }
+        stopMeshSubsystems()
+        relayPool.shutdown()
+        val ok = login(target.secretHex, target.displayName, target.username)
+        _savedAccounts.value = accountVaultStore.loadAll()
+        ok
+    }
+
+    suspend fun removeSavedAccount(pubkey: String) = withContext(Dispatchers.IO) {
+        if (_selfPubkey.value.equals(pubkey, ignoreCase = true)) return@withContext
+        _savedAccounts.value = accountVaultStore.remove(pubkey)
     }
 
     suspend fun logout() = withContext(Dispatchers.IO) {

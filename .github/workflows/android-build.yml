@@ -1,11 +1,6 @@
-name: Mariagram Unified Auto-Version Release
+name: Manual Artifact Build (Uses Artifact Quota)
 
 on:
-  push:
-    branches: [ main, master ]
-    tags: [ 'v*' ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:

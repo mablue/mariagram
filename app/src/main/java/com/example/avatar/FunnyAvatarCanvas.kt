@@ -9,28 +9,31 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 
 /**
  * Full-body & headshot expressive funny avatar renderer using Jetpack Compose Canvas.
- * Dynamically adapts proportions for heightScale, weightScale, sex/species, outfits,
- * face objects, hats, eyewear, and held props.
+ * Supports two-segment articulated limbs, per-joint skeletal animation frames,
+ * dynamic facial expression overrides/blinking, nostalgic Iranian & classic vehicles,
+ * rich backdrops, face-effect sticker objects, hairstyles, scarves, mustaches, eyewear, outfits, and props.
  */
 @Composable
 fun FunnyAvatarCanvas(
     config: AvatarConfig,
     modifier: Modifier = Modifier,
     headOnly: Boolean = false,
-    poseOverride: AvatarPose? = null
+    poseOverride: AvatarPose? = null,
+    animFrame: AvatarAnimFrame? = null
 ) {
     val activeConfig = if (poseOverride != null) config.copy(pose = poseOverride) else config
     Canvas(modifier = modifier) {
         if (headOnly) {
-            drawHeadOnly(activeConfig)
+            drawHeadOnly(activeConfig, animFrame)
         } else {
-            drawFullBody(activeConfig)
+            drawFullBody(activeConfig, animFrame)
         }
     }
 }
@@ -44,255 +47,287 @@ private fun hairColorAt(idx: Int): Color =
 private fun outfitColorAt(idx: Int): Color =
     AvatarPalettes.outfitColors[idx.coerceIn(0, AvatarPalettes.outfitColors.lastIndex)]
 
+private fun vehicleColorAt(idx: Int): Color =
+    AvatarPalettes.vehicleColors[idx.coerceIn(0, AvatarPalettes.vehicleColors.lastIndex)]
+
 internal fun DrawScope.drawAvatarTwinBust(
     cfg: AvatarConfig,
     skinTint: Color? = null,
     skinTintAlpha: Float = 0f,
     blushBoost: Float = 0f,
     headTiltDeg: Float = 0f,
-    hideEyewearForEyes: Boolean = false
+    hideEyewearForEyes: Boolean = false,
+    animFrame: AvatarAnimFrame? = null
 ) {
     val s = minOf(size.width, size.height)
     val cx = size.width / 2f
+    val f = animFrame ?: AvatarAnimFrame()
     val headW = s * 0.56f * (0.88f + cfg.weightScale.coerceIn(0.74f, 1.38f) * 0.12f)
     val headH = s * 0.58f
-    val headCy = size.height * 0.54f
+    val headCy = size.height * 0.54f + f.headNodY * size.height
     val primary = outfitColorAt(cfg.outfitPrimaryIndex)
-    drawOval(
-        color = primary,
-        topLeft = Offset(cx - headW * 0.80f, headCy + headH * 0.42f),
-        size = Size(headW * 1.6f, headH * 0.85f)
-    )
     withTransform({
-        if (headTiltDeg != 0f) rotate(headTiltDeg, pivot = Offset(cx, headCy))
+        if (f.squashX != 1f || f.squashY != 1f || f.breathScale != 1f) {
+            scale(f.squashX * f.breathScale, f.squashY * f.breathScale, pivot = Offset(cx, size.height * 0.92f))
+        }
     }) {
-        drawHead(
-            cfg = cfg,
-            cx = cx,
-            cy = headCy,
-            headW = headW,
-            headH = headH,
-            skinTint = skinTint,
-            skinTintAlpha = skinTintAlpha,
-            blushBoost = blushBoost,
-            hideEyewearForEyes = hideEyewearForEyes
+        drawOval(
+            color = primary,
+            topLeft = Offset(cx - headW * 0.80f, headCy + headH * 0.42f),
+            size = Size(headW * 1.6f, headH * 0.85f)
         )
+        drawOval(
+            color = Color.White.copy(alpha = 0.14f),
+            topLeft = Offset(cx - headW * 0.55f, headCy + headH * 0.46f),
+            size = Size(headW * 0.72f, headH * 0.24f)
+        )
+        withTransform({
+            val tilt = headTiltDeg + f.headTiltDelta
+            if (tilt != 0f) rotate(tilt, pivot = Offset(cx, headCy))
+        }) {
+            drawHead(
+                cfg = cfg,
+                cx = cx,
+                cy = headCy,
+                headW = headW,
+                headH = headH,
+                skinTint = skinTint,
+                skinTintAlpha = skinTintAlpha,
+                blushBoost = (blushBoost + f.blushBoost).coerceIn(0f, 0.70f),
+                hideEyewearForEyes = hideEyewearForEyes,
+                animFrame = animFrame
+            )
+        }
     }
 }
 
-private fun DrawScope.drawHeadOnly(cfg: AvatarConfig) {
+private fun DrawScope.drawHeadOnly(cfg: AvatarConfig, animFrame: AvatarAnimFrame? = null) {
     val s = minOf(size.width, size.height)
     val cx = size.width / 2f
     val headW = s * 0.54f * (0.86f + cfg.weightScale.coerceIn(0.74f, 1.38f) * 0.14f)
     val headH = s * 0.58f
-    val headCy = size.height * 0.56f
-    // Shoulders peek at bottom
+    val headCy = size.height * 0.56f + (animFrame?.headNodY ?: 0f) * size.height
     val primary = outfitColorAt(cfg.outfitPrimaryIndex)
     drawOval(
         color = primary,
         topLeft = Offset(cx - headW * 0.85f, headCy + headH * 0.42f),
         size = Size(headW * 1.7f, headH * 0.9f)
     )
-    drawHead(cfg, cx, headCy, headW, headH)
+    withTransform({
+        val tilt = animFrame?.headTiltDelta ?: 0f
+        if (tilt != 0f) rotate(tilt, pivot = Offset(cx, headCy))
+    }) {
+        drawHead(cfg, cx, headCy, headW, headH, animFrame = animFrame)
+    }
 }
 
-private fun DrawScope.drawFullBody(cfg: AvatarConfig) {
+private fun DrawScope.drawFullBody(cfg: AvatarConfig, animFrame: AvatarAnimFrame? = null) {
     val w = size.width
     val h = size.height
-    val cx = w / 2f
+    val groundY = h * 0.93f
+    val f = animFrame ?: AvatarAnimFrame()
 
-    // Proportions driven by heightScale and weightScale
+    // 1. Optional nostalgic backdrop
+    drawAvatarBackdrop(cfg.backdrop, groundY)
+
+    // 2. Optional iconic vehicle rendered behind/beside character with live suspension & spinning wheels
+    val hasVehicle = cfg.vehicle != VehicleStyle.NONE
+    if (hasVehicle) {
+        drawAvatarVehicle(
+            style = cfg.vehicle,
+            bodyColor = vehicleColorAt(cfg.vehicleColorIndex),
+            groundY = groundY,
+            bounceY = f.vehicleBounceY,
+            wheelSpinRad = f.wheelSpinRad,
+            showExhaustPuff = f.showExhaustPuff
+        )
+    }
+
+    val baseRig = rigForPose(cfg.pose)
+    val leftArmAngles = LimbAngles(baseRig.leftArm.upperDeg + f.leftArmUpperDelta, baseRig.leftArm.lowerDeg + f.leftArmLowerDelta)
+    val rightArmAngles = LimbAngles(baseRig.rightArm.upperDeg + f.rightArmUpperDelta, baseRig.rightArm.lowerDeg + f.rightArmLowerDelta)
+    val leftLegAngles = LimbAngles(baseRig.leftLeg.upperDeg + f.leftLegUpperDelta, baseRig.leftLeg.lowerDeg + f.leftLegLowerDelta)
+    val rightLegAngles = LimbAngles(baseRig.rightLeg.upperDeg + f.rightLegUpperDelta, baseRig.rightLeg.lowerDeg + f.rightLegLowerDelta)
+
     val hScale = cfg.heightScale.coerceIn(0.75f, 1.3f)
     val wScale = cfg.weightScale.coerceIn(0.74f, 1.38f)
+
+    // Shift character slightly forward-left when posing next to a classic vehicle
+    val cx = w * (if (hasVehicle) 0.34f else 0.50f) + (baseRig.bodyOffsetX + f.bodyBobX) * w
+    val charScale = if (hasVehicle) 0.86f else 1.0f
 
     val skin = skinColorAt(cfg.skinIndex)
     val primary = outfitColorAt(cfg.outfitPrimaryIndex)
     val accent = outfitColorAt(cfg.outfitAccentIndex)
 
-    val groundY = h * 0.94f
-    val totalHeight = h * 0.80f * (0.76f + 0.24f * hScale)
-    val topY = groundY - totalHeight
+    val totalHeight = h * 0.80f * charScale * (0.76f + 0.24f * hScale)
+    val topY = groundY - totalHeight + (baseRig.bodyOffsetY + f.bodyBobY) * h
 
-    // Soft shadow on floor
+    // Ground contact shadow shrinks slightly when jumping
+    val jumpLift = (-(baseRig.bodyOffsetY + f.bodyBobY)).coerceAtLeast(0f)
+    val shadowScale = (1f - jumpLift * 2.2f).coerceIn(0.60f, 1f)
     drawOval(
-        color = Color.Black.copy(alpha = 0.20f),
-        topLeft = Offset(cx - w * 0.24f * wScale, groundY - h * 0.025f),
-        size = Size(w * 0.48f * wScale, h * 0.05f)
+        color = Color.Black.copy(alpha = 0.24f * shadowScale),
+        topLeft = Offset(cx - w * 0.21f * wScale * charScale * shadowScale, groundY - h * 0.024f),
+        size = Size(w * 0.42f * wScale * charScale * shadowScale, h * 0.048f * shadowScale)
     )
 
-    val headH = totalHeight * 0.27f
+    withTransform({
+        if (f.squashX != 1f || f.squashY != 1f) {
+            scale(f.squashX, f.squashY, pivot = Offset(cx, groundY))
+        }
+    }) {
+    val headH = totalHeight * 0.275f
     val headW = headH * (0.92f * (0.85f + wScale * 0.15f))
-    val headCy = topY + headH * 0.58f
+    val headCy = topY + headH * 0.58f + f.headNodY * h
 
     val shoulderW = when (cfg.sex) {
-        AvatarSex.MALE -> w * 0.27f * wScale
-        AvatarSex.FEMALE -> w * 0.22f * wScale
-        AvatarSex.ROBOT -> w * 0.29f * wScale
-        AvatarSex.ALIEN -> w * 0.20f * wScale
-    }
+        AvatarSex.MALE -> totalHeight * 0.20f * wScale
+        AvatarSex.FEMALE -> totalHeight * 0.165f * wScale
+        AvatarSex.ROBOT -> totalHeight * 0.215f * wScale
+        AvatarSex.ALIEN -> totalHeight * 0.15f * wScale
+    } * f.breathScale
     val waistW = when (cfg.sex) {
-        AvatarSex.FEMALE -> shoulderW * (0.72f + (wScale - 1f).coerceAtLeast(0f) * 0.4f)
+        AvatarSex.FEMALE -> shoulderW * (0.74f + (wScale - 1f).coerceAtLeast(0f) * 0.38f)
         else -> shoulderW * (0.88f + (wScale - 1f).coerceAtLeast(0f) * 0.35f)
     }
 
     val neckTop = headCy + headH * 0.44f
     val torsoTop = neckTop + totalHeight * 0.03f
-    val torsoH = totalHeight * 0.33f
+    val torsoH = totalHeight * 0.32f
     val torsoBottom = torsoTop + torsoH
-    val legH = (groundY - torsoBottom) * 0.86f
-    val legW = (waistW * 0.38f).coerceAtLeast(w * 0.055f)
+    val legTotal = (groundY - torsoBottom) * 0.90f
+    val legW = (waistW * 0.40f).coerceAtLeast(w * 0.042f)
 
-    // Superhero cape or wizard cloak behind torso
-    if (cfg.topStyle == TopStyle.SUPERHERO || cfg.topStyle == TopStyle.WIZARD_ROBE) {
-        val capeColor = if (cfg.topStyle == TopStyle.SUPERHERO) Color(0xFFD32F2F) else accent
+    // Back cape or long coat
+    if (cfg.topStyle == TopStyle.SUPERHERO || cfg.topStyle == TopStyle.WIZARD_ROBE || cfg.topStyle == TopStyle.FLORAL_TUNIC) {
+        val capeColor = when (cfg.topStyle) {
+            TopStyle.SUPERHERO -> Color(0xFFD32F2F)
+            TopStyle.FLORAL_TUNIC -> primary.copy(alpha = 0.94f)
+            else -> accent
+        }
+        val capeSway = f.torsoTiltDelta * 1.4f
         val capePath = Path().apply {
             moveTo(cx - shoulderW * 0.85f, torsoTop)
             lineTo(cx + shoulderW * 0.85f, torsoTop)
-            lineTo(cx + shoulderW * 1.35f, groundY - totalHeight * 0.08f)
-            lineTo(cx - shoulderW * 1.35f, groundY - totalHeight * 0.08f)
+            lineTo(cx + shoulderW * 1.28f + capeSway, torsoBottom + legTotal * (if (cfg.topStyle == TopStyle.FLORAL_TUNIC) 0.52f else 0.82f))
+            lineTo(cx - shoulderW * 1.28f + capeSway, torsoBottom + legTotal * (if (cfg.topStyle == TopStyle.FLORAL_TUNIC) 0.52f else 0.82f))
             close()
         }
-        drawPath(capePath, color = capeColor)
+        drawPath(capePath, capeColor)
+        if (cfg.topStyle == TopStyle.FLORAL_TUNIC) {
+            for (i in -1..1) {
+                drawCircle(accent.copy(alpha = 0.85f), shoulderW * 0.14f, Offset(cx + i * shoulderW * 0.65f, torsoBottom + legTotal * 0.34f))
+                drawCircle(Color(0xFFFFF59D), shoulderW * 0.055f, Offset(cx + i * shoulderW * 0.65f, torsoBottom + legTotal * 0.34f))
+            }
+        }
     }
 
-    // Neck
-    drawRect(
-        color = skin.copy(alpha = 0.92f),
-        topLeft = Offset(cx - headW * 0.16f, neckTop - 4f),
-        size = Size(headW * 0.32f, totalHeight * 0.06f)
-    )
-
-    // Legs & Bottoms
-    val legGap = waistW * 0.28f
-    val leftLegX = cx - legGap - legW / 2f
-    val rightLegX = cx + legGap - legW / 2f
+    // Two-segment articulated legs & bottoms
     val pantsColor = when (cfg.bottomStyle) {
         BottomStyle.JEANS -> Color(0xFF28558A)
+        BottomStyle.BAGGY_90S -> Color(0xFF396B9D)
         BottomStyle.SPACE_LEGS -> Color(0xFFE0E7EF)
         BottomStyle.CARGO -> Color(0xFF5D6D47)
-        else -> accent.copy(alpha = 0.9f)
+        BottomStyle.CLASSIC_SLACKS -> Color(0xFF37474F)
+        BottomStyle.BELL_BOTTOMS -> accent.copy(alpha = 0.95f)
+        else -> accent.copy(alpha = 0.90f)
     }
+    val hipY = torsoBottom - 4f
+    val leftHip = Offset(cx - waistW * 0.42f, hipY)
+    val rightHip = Offset(cx + waistW * 0.42f, hipY)
+    val isShorts = cfg.bottomStyle == BottomStyle.SHORTS || cfg.bottomStyle == BottomStyle.SKIRT || cfg.bottomStyle == BottomStyle.PLEATED_SKIRT
+    val isBell = cfg.bottomStyle == BottomStyle.BELL_BOTTOMS
 
-    if (cfg.bottomStyle == BottomStyle.SKIRT) {
-        // Bare legs
-        drawRoundRect(skin, Offset(leftLegX, torsoBottom), Size(legW * 0.85f, legH), CornerRadius(10f, 10f))
-        drawRoundRect(skin, Offset(rightLegX, torsoBottom), Size(legW * 0.85f, legH), CornerRadius(10f, 10f))
+    val leftAnkle = drawArticulatedLeg(leftHip, legTotal * 0.50f, legTotal * 0.48f, legW, leftLegAngles, pantsColor, skin, isShorts, isBell)
+    val rightAnkle = drawArticulatedLeg(rightHip, legTotal * 0.50f, legTotal * 0.48f, legW, rightLegAngles, pantsColor, skin, isShorts, isBell)
+
+    drawArticulatedShoe(cfg.shoeStyle, accent, leftAnkle, legW, faceRight = true)
+    drawArticulatedShoe(cfg.shoeStyle, accent, rightAnkle, legW, faceRight = true)
+
+    // Pleated or classic skirt overlay
+    if (cfg.bottomStyle == BottomStyle.SKIRT || cfg.bottomStyle == BottomStyle.PLEATED_SKIRT) {
         val skirtPath = Path().apply {
-            moveTo(cx - waistW * 0.9f, torsoBottom - 4f)
-            lineTo(cx + waistW * 0.9f, torsoBottom - 4f)
-            lineTo(cx + waistW * 1.35f, torsoBottom + legH * 0.56f)
-            lineTo(cx - waistW * 1.35f, torsoBottom + legH * 0.56f)
+            moveTo(cx - waistW * 0.95f, torsoBottom - 4f)
+            lineTo(cx + waistW * 0.95f, torsoBottom - 4f)
+            lineTo(cx + waistW * 1.48f, torsoBottom + legTotal * 0.54f)
+            lineTo(cx - waistW * 1.48f, torsoBottom + legTotal * 0.54f)
             close()
         }
-        drawPath(skirtPath, color = pantsColor)
-    } else {
-        val shortsFactor = if (cfg.bottomStyle == BottomStyle.SHORTS) 0.48f else 1f
-        if (shortsFactor < 1f) {
-            drawRoundRect(skin, Offset(leftLegX, torsoBottom), Size(legW * 0.9f, legH), CornerRadius(10f, 10f))
-            drawRoundRect(skin, Offset(rightLegX, torsoBottom), Size(legW * 0.9f, legH), CornerRadius(10f, 10f))
+        drawPath(skirtPath, pantsColor)
+        drawPath(skirtPath, Color(0xFF231F20).copy(alpha = 0.25f), style = Stroke(2f))
+        if (cfg.bottomStyle == BottomStyle.PLEATED_SKIRT) {
+            for (i in -2..2) {
+                drawLine(Color.Black.copy(alpha = 0.16f), Offset(cx + i * waistW * 0.34f, torsoBottom), Offset(cx + i * waistW * 0.50f, torsoBottom + legTotal * 0.52f), 2f)
+            }
         }
-        drawRoundRect(pantsColor, Offset(leftLegX, torsoBottom - 4f), Size(legW, legH * shortsFactor), CornerRadius(12f, 12f))
-        drawRoundRect(pantsColor, Offset(rightLegX, torsoBottom - 4f), Size(legW, legH * shortsFactor), CornerRadius(12f, 12f))
     }
 
-    // Shoes
-    val shoeTop = torsoBottom + legH * 0.85f
-    val shoeH = groundY - shoeTop
-    drawShoes(cfg.shoeStyle, accent, leftLegX, rightLegX, legW, shoeTop, shoeH)
-
-    // Arms & Pose
-    val armW = (shoulderW * 0.28f).coerceAtLeast(w * 0.042f)
-    val armLen = torsoH * 0.92f
-    val sleeveColor = if (cfg.topStyle == TopStyle.CROP_TOP || cfg.topStyle == TopStyle.TSHIRT) skin else primary
-
-    // Left arm
-    val leftArmAngle = when (cfg.pose) {
-        AvatarPose.WAVE -> 132f
-        AvatarPose.PARTY -> 145f
-        AvatarPose.FLEX -> 95f
-        AvatarPose.COOL -> -28f
-        AvatarPose.CHILL -> 16f
-    }
+    // Upper body group with dynamic torso tilt
     withTransform({
-        rotate(leftArmAngle, pivot = Offset(cx - shoulderW, torsoTop + armW * 0.5f))
+        val tilt = baseRig.torsoTiltDeg + f.torsoTiltDelta
+        if (tilt != 0f) rotate(tilt, pivot = Offset(cx, torsoBottom))
     }) {
-        drawRoundRect(
-            color = sleeveColor,
-            topLeft = Offset(cx - shoulderW - armW * 0.8f, torsoTop),
-            size = Size(armW, armLen),
-            cornerRadius = CornerRadius(armW, armW)
+        drawRect(skin.copy(alpha = 0.94f), Offset(cx - headW * 0.16f, neckTop - 4f), Size(headW * 0.32f, totalHeight * 0.065f))
+        drawRect(Color.Black.copy(alpha = 0.10f), Offset(cx - headW * 0.16f, neckTop - 2f), Size(headW * 0.32f, totalHeight * 0.022f))
+
+        val armW = (shoulderW * 0.28f).coerceAtLeast(w * 0.036f)
+        val armHalf = torsoH * 0.46f
+        val isShortSleeve = cfg.topStyle == TopStyle.CROP_TOP || cfg.topStyle == TopStyle.TSHIRT || cfg.topStyle == TopStyle.RETRO_POLO || cfg.topStyle == TopStyle.HAWAIIAN
+        val upperSleeve = when (cfg.topStyle) {
+            TopStyle.TUXEDO -> Color(0xFF1B2430)
+            TopStyle.ASTRONAUT -> Color(0xFFECEFF1)
+            TopStyle.LEATHER_JACKET -> Color(0xFF262A2F)
+            TopStyle.DENIM_JACKET -> Color(0xFF396B9D)
+            else -> primary
+        }
+        val lowerSleeve = if (isShortSleeve) skin else upperSleeve
+
+        val leftShoulder = Offset(cx - shoulderW * 0.92f, torsoTop + armW * 0.45f)
+        val rightShoulder = Offset(cx + shoulderW * 0.92f, torsoTop + armW * 0.45f)
+
+        drawArticulatedArm(
+            shoulder = leftShoulder,
+            upperLen = armHalf,
+            lowerLen = armHalf * 0.94f,
+            thickness = armW,
+            angles = leftArmAngles,
+            upperColor = upperSleeve,
+            lowerColor = lowerSleeve,
+            skinColor = skin,
+            peaceFingers = baseRig.leftPeaceFingers
         )
-        drawCircle(
-            color = skin,
-            radius = armW * 0.55f,
-            center = Offset(cx - shoulderW - armW * 0.3f, torsoTop + armLen)
+
+        drawTorsoOutfit(cfg, cx, torsoTop, torsoH, shoulderW, waistW, skin, primary, accent)
+
+        val rightHand = drawArticulatedArm(
+            shoulder = rightShoulder,
+            upperLen = armHalf,
+            lowerLen = armHalf * 0.94f,
+            thickness = armW,
+            angles = rightArmAngles,
+            upperColor = upperSleeve,
+            lowerColor = lowerSleeve,
+            skinColor = skin,
+            pointFinger = baseRig.rightPointFinger
         )
-    }
 
-    // Right arm
-    val rightArmAngle = when (cfg.pose) {
-        AvatarPose.PARTY -> -145f
-        AvatarPose.FLEX -> -95f
-        AvatarPose.COOL -> 28f
-        else -> -18f
-    }
-    val rightHandPos: Offset
-    withTransform({
-        rotate(rightArmAngle, pivot = Offset(cx + shoulderW, torsoTop + armW * 0.5f))
-    }) {
-        drawRoundRect(
-            color = sleeveColor,
-            topLeft = Offset(cx + shoulderW - armW * 0.2f, torsoTop),
-            size = Size(armW, armLen),
-            cornerRadius = CornerRadius(armW, armW)
-        )
-        val handCenter = Offset(cx + shoulderW + armW * 0.3f, torsoTop + armLen)
-        drawCircle(color = skin, radius = armW * 0.55f, center = handCenter)
-        drawHandProp(cfg.handProp, handCenter, armW)
-    }
-    rightHandPos = Offset(cx + shoulderW + armW * 0.3f, torsoTop + armLen)
-    if (cfg.handProp != HandPropStyle.NONE && cfg.pose == AvatarPose.CHILL) {
-        // Keep prop upright in chill pose already handled in transform above
-        rightHandPos
-    }
+        if (cfg.handProp != HandPropStyle.NONE) {
+            withTransform({
+                if (f.propSwingDeg != 0f) rotate(f.propSwingDeg, pivot = rightHand)
+            }) {
+                drawHandProp(cfg.handProp, rightHand, armW)
+            }
+        }
 
-    // Torso & Clothing Top
-    drawTorsoOutfit(cfg, cx, torsoTop, torsoH, shoulderW, waistW, skin, primary, accent)
-
-    // Head + Hair + Face + Hats + Eyewear
-    drawHead(cfg, cx, headCy, headW, headH)
-}
-
-private fun DrawScope.drawShoes(
-    style: ShoeStyle,
-    accent: Color,
-    leftLegX: Float,
-    rightLegX: Float,
-    legW: Float,
-    shoeTop: Float,
-    shoeH: Float
-) {
-    val shoeW = when (style) {
-        ShoeStyle.CLOWN -> legW * 1.65f
-        else -> legW * 1.25f
+        // Dynamic head tilt & nod
+        withTransform({
+            val headTilt = baseRig.headTiltDeg + f.headTiltDelta
+            if (headTilt != 0f) rotate(headTilt, pivot = Offset(cx, neckTop))
+        }) {
+            drawHead(cfg, cx, headCy, headW, headH, blushBoost = f.blushBoost, animFrame = f)
+        }
     }
-    val shoeColor = when (style) {
-        ShoeStyle.CLOWN -> Color(0xFFE53935)
-        ShoeStyle.BOOTS -> Color(0xFF4E342E)
-        ShoeStyle.FLIP_FLOPS -> Color(0xFF26C6DA)
-        ShoeStyle.ROLLER_SKATES -> accent
-        ShoeStyle.SNEAKERS -> Color(0xFFF5F7FA)
-    }
-    drawRoundRect(shoeColor, Offset(leftLegX - (shoeW - legW) * 0.6f, shoeTop), Size(shoeW, shoeH), CornerRadius(14f, 14f))
-    drawRoundRect(shoeColor, Offset(rightLegX - (shoeW - legW) * 0.2f, shoeTop), Size(shoeW, shoeH), CornerRadius(14f, 14f))
-
-    if (style == ShoeStyle.ROLLER_SKATES) {
-        val wheelR = shoeH * 0.36f
-        val wheelY = shoeTop + shoeH
-        drawCircle(Color(0xFF212121), wheelR, Offset(leftLegX, wheelY))
-        drawCircle(Color(0xFF212121), wheelR, Offset(leftLegX + legW * 0.8f, wheelY))
-        drawCircle(Color(0xFF212121), wheelR, Offset(rightLegX + 2f, wheelY))
-        drawCircle(Color(0xFF212121), wheelR, Offset(rightLegX + legW * 0.85f, wheelY))
     }
 }
 
@@ -309,18 +344,14 @@ private fun DrawScope.drawTorsoOutfit(
 ) {
     val effectiveTorsoH = if (cfg.topStyle == TopStyle.CROP_TOP) torsoH * 0.72f else torsoH
     if (cfg.topStyle == TopStyle.CROP_TOP) {
-        // Show midriff
-        drawRoundRect(
-            color = skin,
-            topLeft = Offset(cx - waistW * 0.88f, torsoTop + effectiveTorsoH - 8f),
-            size = Size(waistW * 1.76f, torsoH * 0.36f),
-            cornerRadius = CornerRadius(14f, 14f)
-        )
+        drawRoundRect(skin, Offset(cx - waistW * 0.88f, torsoTop + effectiveTorsoH - 8f), Size(waistW * 1.76f, torsoH * 0.36f), CornerRadius(14f, 14f))
     }
 
     val topColor = when (cfg.topStyle) {
         TopStyle.TUXEDO -> Color(0xFF1B2430)
         TopStyle.ASTRONAUT -> Color(0xFFECEFF1)
+        TopStyle.LEATHER_JACKET -> Color(0xFF262A2F)
+        TopStyle.DENIM_JACKET -> Color(0xFF396B9D)
         else -> primary
     }
 
@@ -331,108 +362,91 @@ private fun DrawScope.drawTorsoOutfit(
         lineTo(cx - waistW, torsoTop + effectiveTorsoH)
         close()
     }
-    drawPath(bodyPath, color = topColor)
+    drawPath(bodyPath, topColor)
+    // Soft 2.5D shoulder highlight & bottom shadow band for storybook polish
+    val sheenPath = Path().apply {
+        moveTo(cx - shoulderW * 0.90f, torsoTop + 2f)
+        lineTo(cx + shoulderW * 0.40f, torsoTop + 2f)
+        lineTo(cx - waistW * 0.12f, torsoTop + effectiveTorsoH * 0.72f)
+        lineTo(cx - waistW * 0.90f, torsoTop + effectiveTorsoH * 0.42f)
+        close()
+    }
+    drawPath(sheenPath, Color.White.copy(alpha = 0.11f))
+    drawPath(bodyPath, Color(0xFF231F20).copy(alpha = 0.28f), style = Stroke(2.2f, join = StrokeJoin.Round))
 
-    // Chubby belly highlight if weightScale > 1.08
     if (cfg.weightScale > 1.08f) {
-        drawOval(
-            color = topColor,
-            topLeft = Offset(cx - waistW * 1.08f, torsoTop + effectiveTorsoH * 0.25f),
-            size = Size(waistW * 2.16f, effectiveTorsoH * 0.78f)
-        )
+        drawOval(topColor, Offset(cx - waistW * 1.08f, torsoTop + effectiveTorsoH * 0.25f), Size(waistW * 2.16f, effectiveTorsoH * 0.78f))
     }
 
-    // Outfit details
     when (cfg.topStyle) {
         TopStyle.HOODIE -> {
-            // Kangaroo pocket + drawstrings
-            drawRoundRect(
-                color = accent.copy(alpha = 0.85f),
-                topLeft = Offset(cx - waistW * 0.55f, torsoTop + effectiveTorsoH * 0.58f),
-                size = Size(waistW * 1.1f, effectiveTorsoH * 0.30f),
-                cornerRadius = CornerRadius(12f, 12f)
-            )
+            drawRoundRect(accent.copy(alpha = 0.85f), Offset(cx - waistW * 0.55f, torsoTop + effectiveTorsoH * 0.58f), Size(waistW * 1.1f, effectiveTorsoH * 0.30f), CornerRadius(12f, 12f))
             drawLine(Color.White, Offset(cx - shoulderW * 0.16f, torsoTop + 6f), Offset(cx - shoulderW * 0.16f, torsoTop + effectiveTorsoH * 0.36f), 3f)
             drawLine(Color.White, Offset(cx + shoulderW * 0.16f, torsoTop + 6f), Offset(cx + shoulderW * 0.16f, torsoTop + effectiveTorsoH * 0.36f), 3f)
         }
         TopStyle.TUXEDO -> {
-            // White shirt V + Bowtie
             val vPath = Path().apply {
                 moveTo(cx - shoulderW * 0.3f, torsoTop)
                 lineTo(cx + shoulderW * 0.3f, torsoTop)
                 lineTo(cx, torsoTop + effectiveTorsoH * 0.55f)
                 close()
             }
-            drawPath(vPath, color = Color.White)
-            drawCircle(accent, radius = shoulderW * 0.11f, center = Offset(cx, torsoTop + 14f))
+            drawPath(vPath, Color.White)
+            drawCircle(accent, shoulderW * 0.11f, Offset(cx, torsoTop + 14f))
+        }
+        TopStyle.LEATHER_JACKET -> {
+            drawLine(Color(0xFFCFD8DC), Offset(cx + shoulderW * 0.14f, torsoTop + 4f), Offset(cx - waistW * 0.14f, torsoTop + effectiveTorsoH - 4f), 3.2f)
+            drawRect(Color.White.copy(alpha = 0.88f), Offset(cx - shoulderW * 0.22f, torsoTop), Size(shoulderW * 0.44f, effectiveTorsoH * 0.30f))
+        }
+        TopStyle.DENIM_JACKET -> {
+            drawLine(Color(0xFFFFD54F), Offset(cx, torsoTop), Offset(cx, torsoTop + effectiveTorsoH), 2.5f)
+            drawRect(Color(0xFF284F75), Offset(cx - shoulderW * 0.58f, torsoTop + effectiveTorsoH * 0.28f), Size(shoulderW * 0.36f, effectiveTorsoH * 0.24f))
+            drawRect(Color(0xFF284F75), Offset(cx + shoulderW * 0.22f, torsoTop + effectiveTorsoH * 0.28f), Size(shoulderW * 0.36f, effectiveTorsoH * 0.24f))
+        }
+        TopStyle.RETRO_POLO -> {
+            drawRect(accent, Offset(cx - shoulderW * 0.96f, torsoTop + effectiveTorsoH * 0.34f), Size(shoulderW * 1.92f, effectiveTorsoH * 0.18f))
+            drawLine(Color.White, Offset(cx, torsoTop), Offset(cx, torsoTop + effectiveTorsoH * 0.32f), 3f)
+        }
+        TopStyle.EMBROIDERED_SHIRT -> {
+            drawRect(accent.copy(alpha = 0.85f), Offset(cx - shoulderW * 0.28f, torsoTop + 4f), Size(shoulderW * 0.56f, effectiveTorsoH * 0.62f))
+            for (i in 0..3) {
+                drawCircle(Color(0xFFFFF59D), shoulderW * 0.06f, Offset(cx, torsoTop + effectiveTorsoH * (0.14f + i * 0.13f)))
+            }
+        }
+        TopStyle.CARDIGAN -> {
+            drawRect(Color(0xFFF5ECE0), Offset(cx - shoulderW * 0.26f, torsoTop), Size(shoulderW * 0.52f, effectiveTorsoH))
+            for (i in 0..2) {
+                drawCircle(Color(0xFF3E2723), shoulderW * 0.055f, Offset(cx - shoulderW * 0.34f, torsoTop + effectiveTorsoH * (0.28f + i * 0.24f)))
+            }
+        }
+        TopStyle.PUFFER_JACKET -> {
+            for (i in 1..3) {
+                val qy = torsoTop + effectiveTorsoH * (i * 0.25f)
+                drawLine(Color.Black.copy(alpha = 0.16f), Offset(cx - shoulderW * 0.9f, qy), Offset(cx + shoulderW * 0.9f, qy), 2.5f)
+            }
+            drawLine(Color.White, Offset(cx, torsoTop), Offset(cx, torsoTop + effectiveTorsoH), 3f)
         }
         TopStyle.HAWAIIAN -> {
-            // Cheerful tropical flowers
             listOf(
                 Offset(cx - waistW * 0.4f, torsoTop + effectiveTorsoH * 0.32f),
                 Offset(cx + waistW * 0.35f, torsoTop + effectiveTorsoH * 0.65f),
                 Offset(cx - waistW * 0.15f, torsoTop + effectiveTorsoH * 0.78f)
             ).forEach { center ->
-                drawCircle(accent, radius = shoulderW * 0.16f, center = center)
-                drawCircle(Color.Yellow, radius = shoulderW * 0.06f, center = center)
+                drawCircle(accent, shoulderW * 0.16f, center)
+                drawCircle(Color.Yellow, shoulderW * 0.06f, center)
             }
         }
         TopStyle.SUPERHERO -> {
-            // Hero chest emblem
-            drawCircle(accent, radius = shoulderW * 0.28f, center = Offset(cx, torsoTop + effectiveTorsoH * 0.36f))
-            drawCircle(Color.Yellow, radius = shoulderW * 0.14f, center = Offset(cx, torsoTop + effectiveTorsoH * 0.36f))
+            drawCircle(accent, shoulderW * 0.28f, Offset(cx, torsoTop + effectiveTorsoH * 0.36f))
+            drawCircle(Color.Yellow, shoulderW * 0.14f, Offset(cx, torsoTop + effectiveTorsoH * 0.36f))
         }
-        TopStyle.TRACKSUIT -> {
-            drawLine(Color.White, Offset(cx, torsoTop), Offset(cx, torsoTop + effectiveTorsoH), 4f)
-        }
+        TopStyle.TRACKSUIT -> drawLine(Color.White, Offset(cx, torsoTop), Offset(cx, torsoTop + effectiveTorsoH), 4f)
         TopStyle.ASTRONAUT -> {
             drawRect(accent, Offset(cx - shoulderW * 0.4f, torsoTop + effectiveTorsoH * 0.24f), Size(shoulderW * 0.8f, effectiveTorsoH * 0.28f))
             drawCircle(Color(0xFF4CAF50), shoulderW * 0.08f, Offset(cx - shoulderW * 0.2f, torsoTop + effectiveTorsoH * 0.38f))
             drawCircle(Color(0xFFE53935), shoulderW * 0.08f, Offset(cx + shoulderW * 0.2f, torsoTop + effectiveTorsoH * 0.38f))
         }
-        else -> {}
-    }
-}
-
-private fun DrawScope.drawHandProp(prop: HandPropStyle, hand: Offset, armW: Float) {
-    when (prop) {
-        HandPropStyle.NONE -> {}
-        HandPropStyle.COFFEE -> {
-            drawRoundRect(Color.White, Offset(hand.x - armW * 0.7f, hand.y - armW * 1.1f), Size(armW * 1.4f, armW * 1.5f), CornerRadius(6f, 6f))
-            drawRect(Color(0xFF5D4037), Offset(hand.x - armW * 0.55f, hand.y - armW * 0.9f), Size(armW * 1.1f, armW * 0.4f))
-        }
-        HandPropStyle.PIZZA -> {
-            val p = Path().apply {
-                moveTo(hand.x, hand.y - armW * 2.2f)
-                lineTo(hand.x + armW * 1.4f, hand.y + armW * 0.4f)
-                lineTo(hand.x - armW * 1.2f, hand.y + armW * 0.2f)
-                close()
-            }
-            drawPath(p, Color(0xFFFFD54F))
-            drawCircle(Color(0xFFD32F2F), armW * 0.28f, Offset(hand.x, hand.y - armW * 0.7f))
-            drawCircle(Color(0xFFD32F2F), armW * 0.24f, Offset(hand.x + armW * 0.4f, hand.y - armW * 0.1f))
-        }
-        HandPropStyle.CHICKEN -> {
-            drawOval(Color(0xFFFFEB3B), Offset(hand.x - armW * 0.6f, hand.y - armW * 2.6f), Size(armW * 1.3f, armW * 2.4f))
-            drawCircle(Color(0xFFE53935), armW * 0.35f, Offset(hand.x + armW * 0.1f, hand.y - armW * 2.7f))
-        }
-        HandPropStyle.GUITAR -> {
-            drawOval(Color(0xFFE53935), Offset(hand.x - armW * 1.1f, hand.y - armW * 1.3f), Size(armW * 2.2f, armW * 1.8f))
-            drawRect(Color(0xFF3E2723), Offset(hand.x - armW * 0.25f, hand.y - armW * 3.6f), Size(armW * 0.5f, armW * 2.6f))
-        }
-        HandPropStyle.WAND -> {
-            drawLine(Color(0xFF5D4037), Offset(hand.x, hand.y), Offset(hand.x + armW * 1.8f, hand.y - armW * 2.4f), strokeWidth = 5f)
-            drawCircle(Color(0xFFFFEB3B), armW * 0.55f, Offset(hand.x + armW * 1.9f, hand.y - armW * 2.5f))
-        }
-        HandPropStyle.DUMBBELL -> {
-            drawLine(Color(0xFF90A4AE), Offset(hand.x - armW * 1.4f, hand.y), Offset(hand.x + armW * 1.4f, hand.y), strokeWidth = 6f)
-            drawCircle(Color(0xFF37474F), armW * 0.65f, Offset(hand.x - armW * 1.4f, hand.y))
-            drawCircle(Color(0xFF37474F), armW * 0.65f, Offset(hand.x + armW * 1.4f, hand.y))
-        }
-        HandPropStyle.PHONE -> {
-            drawRoundRect(Color(0xFF263238), Offset(hand.x - armW * 0.5f, hand.y - armW * 1.7f), Size(armW * 1.1f, armW * 1.8f), CornerRadius(6f, 6f))
-            drawRoundRect(Color(0xFFFCB8DD), Offset(hand.x - armW * 0.35f, hand.y - armW * 1.5f), Size(armW * 0.8f, armW * 1.4f), CornerRadius(4f, 4f))
-        }
+        else -> Unit
     }
 }
 
@@ -445,40 +459,22 @@ private fun DrawScope.drawHead(
     skinTint: Color? = null,
     skinTintAlpha: Float = 0f,
     blushBoost: Float = 0f,
-    hideEyewearForEyes: Boolean = false
+    hideEyewearForEyes: Boolean = false,
+    animFrame: AvatarAnimFrame? = null
 ) {
     val skin = skinColorAt(cfg.skinIndex)
     val hairColor = hairColorAt(cfg.hairColorIndex)
+    val headOutline = Color(0xFF231F20).copy(alpha = 0.24f)
 
-    // Back hair layer (Afro, Long, Pigtails, Mullet)
-    when (cfg.hairStyle) {
-        HairStyle.AFRO -> {
-            drawCircle(hairColor, radius = headW * 0.84f, center = Offset(cx, cy - headH * 0.14f))
-        }
-        HairStyle.LONG -> {
-            drawRoundRect(
-                color = hairColor,
-                topLeft = Offset(cx - headW * 0.62f, cy - headH * 0.44f),
-                size = Size(headW * 1.24f, headH * 1.22f),
-                cornerRadius = CornerRadius(headW * 0.45f, headW * 0.45f)
-            )
-        }
-        HairStyle.PIGTAILS -> {
-            drawCircle(hairColor, radius = headW * 0.28f, center = Offset(cx - headW * 0.66f, cy - headH * 0.10f))
-            drawCircle(hairColor, radius = headW * 0.28f, center = Offset(cx + headW * 0.66f, cy - headH * 0.10f))
-        }
-        HairStyle.MULLET -> {
-            drawRoundRect(
-                color = hairColor,
-                topLeft = Offset(cx - headW * 0.56f, cy + headH * 0.05f),
-                size = Size(headW * 1.12f, headH * 0.65f),
-                cornerRadius = CornerRadius(14f, 14f)
-            )
-        }
-        else -> {}
-    }
+    val activeEyes = animFrame?.eyeOverride ?: cfg.eyeStyle
+    val activeBrows = animFrame?.eyebrowOverride ?: cfg.eyebrowStyle
+    val activeMouth = animFrame?.mouthOverride ?: cfg.mouthStyle
+    val blink = animFrame?.eyeBlink ?: 0f
+    val pupilX = animFrame?.pupilShiftX ?: 0f
+    val pupilY = animFrame?.pupilShiftY ?: 0f
 
-    // Ears (or Alien antennae)
+    drawBackHair(cfg.hairStyle, hairColor, cx, cy, headW, headH)
+
     if (cfg.sex == AvatarSex.ALIEN) {
         drawLine(skin, Offset(cx - headW * 0.25f, cy - headH * 0.45f), Offset(cx - headW * 0.42f, cy - headH * 0.72f), 4f)
         drawLine(skin, Offset(cx + headW * 0.25f, cy - headH * 0.45f), Offset(cx + headW * 0.42f, cy - headH * 0.72f), 4f)
@@ -487,96 +483,105 @@ private fun DrawScope.drawHead(
     } else {
         drawCircle(skin, headW * 0.13f, Offset(cx - headW * 0.49f, cy + headH * 0.04f))
         drawCircle(skin, headW * 0.13f, Offset(cx + headW * 0.49f, cy + headH * 0.04f))
-    }
-
-    // Head shape (Robot is boxy, Alien is almond-tall, Male/Female rounded)
-    if (cfg.sex == AvatarSex.ROBOT) {
-        drawRoundRect(
-            color = skin,
-            topLeft = Offset(cx - headW * 0.5f, cy - headH * 0.5f),
-            size = Size(headW, headH),
-            cornerRadius = CornerRadius(headW * 0.18f, headW * 0.18f)
-        )
-    } else {
-        drawOval(
-            color = skin,
-            topLeft = Offset(cx - headW * 0.5f, cy - headH * 0.5f),
-            size = Size(headW, headH)
-        )
-    }
-
-    // Mood skin tint overlay (e.g. cold blue, flushed red, dizzy green)
-    if (skinTint != null && skinTintAlpha > 0f) {
-        if (cfg.sex == AvatarSex.ROBOT) {
-            drawRoundRect(
-                color = skinTint.copy(alpha = skinTintAlpha.coerceIn(0f, 0.55f)),
-                topLeft = Offset(cx - headW * 0.5f, cy - headH * 0.5f),
-                size = Size(headW, headH),
-                cornerRadius = CornerRadius(headW * 0.18f, headW * 0.18f)
-            )
-        } else {
-            drawOval(
-                color = skinTint.copy(alpha = skinTintAlpha.coerceIn(0f, 0.55f)),
-                topLeft = Offset(cx - headW * 0.5f, cy - headH * 0.5f),
-                size = Size(headW, headH)
-            )
+        if (cfg.sex == AvatarSex.FEMALE) {
+            drawCircle(Color(0xFFFFD54F), headW * 0.055f, Offset(cx - headW * 0.50f, cy + headH * 0.16f), style = Stroke(2.2f))
+            drawCircle(Color(0xFFFFD54F), headW * 0.055f, Offset(cx + headW * 0.50f, cy + headH * 0.16f), style = Stroke(2.2f))
         }
     }
 
-    // Rosy cheeks for extra charm (boosted on blush/love/shy twins)
-    val baseBlush = if (cfg.sex == AvatarSex.FEMALE || cfg.weightScale > 1.15f) 0.28f else 0f
-    val totalBlush = (baseBlush + blushBoost).coerceIn(0f, 0.65f)
-    if (totalBlush > 0f) {
-        val cheekR = headW * (0.11f + blushBoost * 0.06f)
-        drawCircle(Color(0xFFFF4F79).copy(alpha = totalBlush), cheekR, Offset(cx - headW * 0.28f, cy + headH * 0.11f))
-        drawCircle(Color(0xFFFF4F79).copy(alpha = totalBlush), cheekR, Offset(cx + headW * 0.28f, cy + headH * 0.11f))
+    if (cfg.sex == AvatarSex.ROBOT) {
+        drawRoundRect(skin, Offset(cx - headW * 0.5f, cy - headH * 0.5f), Size(headW, headH), CornerRadius(headW * 0.18f, headW * 0.18f))
+        drawRoundRect(headOutline, Offset(cx - headW * 0.5f, cy - headH * 0.5f), Size(headW, headH), CornerRadius(headW * 0.18f, headW * 0.18f), style = Stroke(2.2f))
+    } else {
+        drawOval(skin, Offset(cx - headW * 0.5f, cy - headH * 0.5f), Size(headW, headH))
+        drawOval(headOutline, Offset(cx - headW * 0.5f, cy - headH * 0.5f), Size(headW, headH), style = Stroke(2.2f))
     }
 
-    // Facial hair (under mouth/eyes)
-    drawFacialHair(cfg.facialHair, hairColor, cx, cy, headW, headH)
+    drawOval(Color.White.copy(alpha = 0.16f), Offset(cx - headW * 0.26f, cy - headH * 0.37f), Size(headW * 0.32f, headH * 0.15f))
+    // Subtle chin depth shadow for softer 2.5D head volume
+    drawArc(
+        color = Color(0xFF5D4037).copy(alpha = 0.09f),
+        startAngle = 15f,
+        sweepAngle = 150f,
+        useCenter = false,
+        topLeft = Offset(cx - headW * 0.46f, cy - headH * 0.42f),
+        size = Size(headW * 0.92f, headH * 0.88f),
+        style = Stroke(width = headW * 0.06f, cap = StrokeCap.Round)
+    )
 
-    // Eyes
-    drawEyes(cfg.eyeStyle, cx, cy - headH * 0.08f, headW, headH)
+    if (skinTint != null && skinTintAlpha > 0f) {
+        if (cfg.sex == AvatarSex.ROBOT) {
+            drawRoundRect(skinTint.copy(alpha = skinTintAlpha.coerceIn(0f, 0.55f)), Offset(cx - headW * 0.5f, cy - headH * 0.5f), Size(headW, headH), CornerRadius(headW * 0.18f, headW * 0.18f))
+        } else {
+            drawOval(skinTint.copy(alpha = skinTintAlpha.coerceIn(0f, 0.55f)), Offset(cx - headW * 0.5f, cy - headH * 0.5f), Size(headW, headH))
+        }
+    }
 
-    // Eyebrows
-    drawEyebrows(cfg.eyebrowStyle, hairColor, cx, cy - headH * 0.22f, headW, headH)
+    val baseBlush = if (cfg.sex == AvatarSex.FEMALE || cfg.weightScale > 1.15f) 0.28f else 0.08f
+    val totalBlush = (baseBlush + blushBoost).coerceIn(0f, 0.65f)
+    if (totalBlush > 0f) {
+        val cheekR = headW * (0.115f + blushBoost * 0.055f)
+        drawCircle(Color(0xFFFF4F79).copy(alpha = totalBlush * 0.50f), cheekR * 1.28f, Offset(cx - headW * 0.28f, cy + headH * 0.11f))
+        drawCircle(Color(0xFFFF4F79).copy(alpha = totalBlush * 0.50f), cheekR * 1.28f, Offset(cx + headW * 0.28f, cy + headH * 0.11f))
+        drawCircle(Color(0xFFFF4F79).copy(alpha = totalBlush * 0.82f), cheekR * 0.82f, Offset(cx - headW * 0.28f, cy + headH * 0.11f))
+        drawCircle(Color(0xFFFF4F79).copy(alpha = totalBlush * 0.82f), cheekR * 0.82f, Offset(cx + headW * 0.28f, cy + headH * 0.11f))
+    }
 
-    // Nose
+    // Smooth progressive eyelid blinking instead of abrupt snapping!
+    drawEyes(activeEyes, cx, cy - headH * 0.08f, headW, headH, pupilX, pupilY, blink = blink, skinColor = skin)
+    drawEyebrows(activeBrows, hairColor, cx, cy - headH * 0.22f, headW, headH)
     drawNose(cfg.noseStyle, skin, cx, cy + headH * 0.06f, headW, headH)
-
-    // Mouth
-    drawMouth(cfg.mouthStyle, cx, cy + headH * 0.24f, headW, headH)
-
-    // Front hair layer
+    drawMouth(activeMouth, cx, cy + headH * 0.24f, headW, headH)
+    drawFacialHair(cfg.facialHair, hairColor, cx, cy, headW, headH)
     drawFrontHair(cfg.hairStyle, hairColor, cx, cy, headW, headH)
 
-    // Eyewear (over eyes & hair — optionally translucent when strong eye emotion like hearts/tears is shown)
     if (!hideEyewearForEyes) {
         drawEyewear(cfg.eyewear, cx, cy - headH * 0.08f, headW, headH)
     }
-
-    // Hat (top of head)
     drawHat(cfg.hat, outfitColorAt(cfg.outfitAccentIndex), cx, cy - headH * 0.44f, headW, headH)
+
+    // Shared face-effect sticker object (user's chosen design effect OR animated sticker emotion FX!)
+    val activeFx = animFrame?.fxOverlay ?: cfg.faceEffect
+    if (activeFx != FaceEffectStyle.NONE) {
+        drawFaceEffectOverlay(activeFx, cx, cy, headW, headH, animFrame?.fxPhase ?: 0.25f)
+    }
 }
 
-private fun DrawScope.drawEyes(style: EyeStyle, cx: Float, ey: Float, headW: Float, headH: Float) {
+private fun DrawScope.drawEyes(
+    style: EyeStyle,
+    cx: Float,
+    ey: Float,
+    headW: Float,
+    headH: Float,
+    pupilShiftX: Float = 0f,
+    pupilShiftY: Float = 0f,
+    blink: Float = 0f,
+    skinColor: Color = Color(0xFFFFD1B3)
+) {
     val sep = headW * 0.20f
     val r = headW * 0.095f
+    val px = pupilShiftX * r * 0.9f
+    val py = pupilShiftY * r * 0.9f
+    if (blink >= 0.72f && style != EyeStyle.HEART && style != EyeStyle.LASER) {
+        drawArc(Color(0xFF1F242D), 12f, 156f, false, Offset(cx - sep - r, ey - r * 0.35f), Size(r * 2f, r * 0.9f), style = Stroke(3.6f, cap = StrokeCap.Round))
+        drawArc(Color(0xFF1F242D), 12f, 156f, false, Offset(cx + sep - r, ey - r * 0.35f), Size(r * 2f, r * 0.9f), style = Stroke(3.6f, cap = StrokeCap.Round))
+        return
+    }
     when (style) {
         EyeStyle.CYCLOPS -> {
             drawCircle(Color.White, r * 1.9f, Offset(cx, ey))
-            drawCircle(Color(0xFF1F242D), r * 0.95f, Offset(cx, ey))
-            drawCircle(Color.White, r * 0.3f, Offset(cx - r * 0.3f, ey - r * 0.3f))
+            drawCircle(Color(0xFF1F242D), r * 0.95f, Offset(cx + px, ey + py))
+            drawCircle(Color.White, r * 0.3f, Offset(cx + px - r * 0.3f, ey + py - r * 0.3f))
         }
         EyeStyle.GOOGLY -> {
             drawCircle(Color.White, r * 1.35f, Offset(cx - sep, ey))
             drawCircle(Color.White, r * 1.35f, Offset(cx + sep, ey))
-            drawCircle(Color.Black, r * 0.6f, Offset(cx - sep - r * 0.35f, ey - r * 0.25f))
-            drawCircle(Color.Black, r * 0.6f, Offset(cx + sep + r * 0.35f, ey + r * 0.25f))
+            drawCircle(Color.Black, r * 0.6f, Offset(cx - sep - r * 0.35f + px, ey - r * 0.25f + py))
+            drawCircle(Color.Black, r * 0.6f, Offset(cx + sep + r * 0.35f - px, ey + r * 0.25f - py))
         }
         EyeStyle.WINK -> {
             drawCircle(Color.White, r, Offset(cx - sep, ey))
-            drawCircle(Color(0xFF1F242D), r * 0.55f, Offset(cx - sep, ey))
+            drawCircle(Color(0xFF1F242D), r * 0.55f, Offset(cx - sep + px, ey + py))
             drawArc(Color(0xFF1F242D), 180f, 180f, false, Offset(cx + sep - r, ey - r * 0.3f), Size(r * 2, r), style = Stroke(3.5f))
         }
         EyeStyle.HEART -> {
@@ -601,13 +606,53 @@ private fun DrawScope.drawEyes(style: EyeStyle, cx: Float, ey: Float, headW: Flo
             drawLine(Color(0xFF1F242D), Offset(cx - sep - r, ey), Offset(cx - sep + r, ey), 4f)
             drawLine(Color(0xFF1F242D), Offset(cx + sep - r, ey), Offset(cx + sep + r, ey), 4f)
         }
+        EyeStyle.SPARKLE_GLAM -> {
+            for (side in listOf(-1f, 1f)) {
+                val ex = cx + side * sep
+                drawCircle(Color.White, r * 1.15f, Offset(ex, ey))
+                drawCircle(Color(0xFF2B2420), r * 0.65f, Offset(ex + px, ey + py))
+                drawCircle(Color.White, r * 0.28f, Offset(ex + px - r * 0.25f, ey + py - r * 0.28f))
+                drawCircle(Color.White, r * 0.14f, Offset(ex + px + r * 0.24f, ey + py + r * 0.22f))
+                drawLine(Color(0xFF1F242D), Offset(ex + side * r * 0.7f, ey - r * 0.4f), Offset(ex + side * r * 1.38f, ey - r * 0.85f), 2.8f, StrokeCap.Round)
+            }
+        }
+        EyeStyle.SMUG_HALF -> {
+            for (side in listOf(-1f, 1f)) {
+                val ex = cx + side * sep
+                drawCircle(Color.White, r, Offset(ex, ey))
+                drawCircle(Color(0xFF1F242D), r * 0.56f, Offset(ex + r * 0.22f + px, ey + py))
+                drawLine(Color(0xFF1F242D), Offset(ex - r, ey - r * 0.35f), Offset(ex + r, ey - r * 0.25f), 3.6f, StrokeCap.Round)
+            }
+        }
         EyeStyle.NORMAL -> {
             drawCircle(Color.White, r, Offset(cx - sep, ey))
             drawCircle(Color.White, r, Offset(cx + sep, ey))
-            drawCircle(Color(0xFF1F242D), r * 0.56f, Offset(cx - sep, ey))
-            drawCircle(Color(0xFF1F242D), r * 0.56f, Offset(cx + sep, ey))
-            drawCircle(Color.White, r * 0.2f, Offset(cx - sep - r * 0.25f, ey - r * 0.25f))
-            drawCircle(Color.White, r * 0.2f, Offset(cx + sep - r * 0.25f, ey - r * 0.25f))
+            drawCircle(Color(0xFF1F242D), r * 0.56f, Offset(cx - sep + px, ey + py))
+            drawCircle(Color(0xFF1F242D), r * 0.56f, Offset(cx + sep + px, ey + py))
+            drawCircle(Color.White, r * 0.22f, Offset(cx - sep + px - r * 0.24f, ey + py - r * 0.24f))
+            drawCircle(Color.White, r * 0.22f, Offset(cx + sep + px - r * 0.24f, ey + py - r * 0.24f))
+            drawCircle(Color.White.copy(alpha = 0.65f), r * 0.10f, Offset(cx - sep + px + r * 0.20f, ey + py + r * 0.20f))
+            drawCircle(Color.White.copy(alpha = 0.65f), r * 0.10f, Offset(cx + sep + px + r * 0.20f, ey + py + r * 0.20f))
+        }
+    }
+    // Smooth descending upper eyelid curtain during partial blink (0.08..0.72)
+    if (blink in 0.08f..0.72f && style != EyeStyle.SLEEPY && style != EyeStyle.HEART && style != EyeStyle.LASER) {
+        val lidH = (r * 2.15f) * (blink / 0.72f)
+        for (side in listOf(-1f, 1f)) {
+            val ex = cx + side * sep
+            drawRoundRect(
+                color = skinColor,
+                topLeft = Offset(ex - r * 1.15f, ey - r * 1.10f),
+                size = Size(r * 2.30f, lidH),
+                cornerRadius = CornerRadius(r * 0.4f, r * 0.4f)
+            )
+            drawLine(
+                color = Color(0xFF1F242D),
+                start = Offset(ex - r * 1.05f, ey - r * 1.10f + lidH),
+                end = Offset(ex + r * 1.05f, ey - r * 1.10f + lidH),
+                strokeWidth = 2.8f,
+                cap = StrokeCap.Round
+            )
         }
     }
 }
@@ -617,8 +662,14 @@ private fun DrawScope.drawEyebrows(style: EyebrowStyle, color: Color, cx: Float,
     val bw = headW * 0.14f
     val stroke = (headW * 0.045f).coerceAtLeast(2.5f)
     when (style) {
-        EyebrowStyle.UNIBROW -> {
-            drawLine(color, Offset(cx - sep - bw, by), Offset(cx + sep + bw, by), stroke * 1.25f, StrokeCap.Round)
+        EyebrowStyle.UNIBROW -> drawLine(color, Offset(cx - sep - bw, by), Offset(cx + sep + bw, by), stroke * 1.25f, StrokeCap.Round)
+        EyebrowStyle.CLASSIC_THICK -> {
+            drawLine(color, Offset(cx - sep - bw * 1.08f, by), Offset(cx - sep + bw * 1.05f, by - 2f), stroke * 1.4f, StrokeCap.Round)
+            drawLine(color, Offset(cx + sep - bw * 1.05f, by - 2f), Offset(cx + sep + bw * 1.08f, by), stroke * 1.4f, StrokeCap.Round)
+        }
+        EyebrowStyle.SCULPTED -> {
+            drawArc(color, 195f, 150f, false, Offset(cx - sep - bw, by - 5f), Size(bw * 2.0f, bw * 1.1f), style = Stroke(stroke * 0.85f, cap = StrokeCap.Round))
+            drawArc(color, 195f, 150f, false, Offset(cx + sep - bw, by - 5f), Size(bw * 2.0f, bw * 1.1f), style = Stroke(stroke * 0.85f, cap = StrokeCap.Round))
         }
         EyebrowStyle.ANGRY -> {
             drawLine(color, Offset(cx - sep - bw, by - 4f), Offset(cx - sep + bw * 0.7f, by + 5f), stroke, StrokeCap.Round)
@@ -657,24 +708,37 @@ private fun DrawScope.drawNose(style: NoseStyle, skin: Color, cx: Float, ny: Flo
             drawCircle(Color(0xFF880E4F), headW * 0.028f, Offset(cx - headW * 0.04f, ny))
             drawCircle(Color(0xFF880E4F), headW * 0.028f, Offset(cx + headW * 0.04f, ny))
         }
-        NoseStyle.CLASSIC -> {
-            drawLine(Color.Black.copy(alpha = 0.32f), Offset(cx, ny - headH * 0.05f), Offset(cx + headW * 0.04f, ny + headH * 0.04f), 3f, StrokeCap.Round)
+        NoseStyle.AQUILINE -> {
+            val p = Path().apply {
+                moveTo(cx - headW * 0.02f, ny - headH * 0.08f)
+                quadraticTo(cx + headW * 0.11f, ny + headH * 0.01f, cx + headW * 0.02f, ny + headH * 0.06f)
+            }
+            drawPath(p, Color.Black.copy(alpha = 0.30f), style = Stroke(3.2f, cap = StrokeCap.Round))
         }
-        NoseStyle.BUTTON -> {
-            drawCircle(Color.Black.copy(alpha = 0.22f), headW * 0.045f, Offset(cx, ny))
-        }
+        NoseStyle.CLASSIC -> drawLine(Color.Black.copy(alpha = 0.32f), Offset(cx, ny - headH * 0.05f), Offset(cx + headW * 0.04f, ny + headH * 0.04f), 3f, StrokeCap.Round)
+        NoseStyle.BUTTON -> drawCircle(Color.Black.copy(alpha = 0.22f), headW * 0.045f, Offset(cx, ny))
     }
 }
 
 private fun DrawScope.drawMouth(style: MouthStyle, cx: Float, my: Float, headW: Float, headH: Float) {
     val mw = headW * 0.28f
     when (style) {
-        MouthStyle.SHOCKED -> {
-            drawOval(Color(0xFF4A141C), Offset(cx - mw * 0.4f, my - headH * 0.06f), Size(mw * 0.8f, headH * 0.13f))
+        MouthStyle.SHOCKED -> drawOval(Color(0xFF4A141C), Offset(cx - mw * 0.4f, my - headH * 0.06f), Size(mw * 0.8f, headH * 0.13f))
+        MouthStyle.WHISTLE -> drawCircle(Color(0xFF4A141C), mw * 0.26f, Offset(cx + mw * 0.18f, my))
+        MouthStyle.KISS_POUT -> {
+            drawOval(Color(0xFFE91E63), Offset(cx - mw * 0.42f, my - headH * 0.04f), Size(mw * 0.84f, headH * 0.09f))
+            drawLine(Color(0xFF880E4F), Offset(cx - mw * 0.38f, my), Offset(cx + mw * 0.38f, my), 1.8f)
+        }
+        MouthStyle.LAUGH_WIDE -> {
+            drawArc(Color(0xFF3E1019), 0f, 180f, true, Offset(cx - mw * 1.15f, my - headH * 0.06f), Size(mw * 2.3f, headH * 0.21f))
+            drawRoundRect(Color.White, Offset(cx - mw * 0.88f, my - headH * 0.05f), Size(mw * 1.76f, headH * 0.055f), CornerRadius(5f, 5f))
+            drawOval(Color(0xFFFF5277), Offset(cx - mw * 0.48f, my + headH * 0.045f), Size(mw * 0.96f, headH * 0.085f))
+            drawArc(Color(0xFF231F20).copy(alpha = 0.28f), 0f, 180f, false, Offset(cx - mw * 1.15f, my - headH * 0.06f), Size(mw * 2.3f, headH * 0.21f), style = Stroke(2.2f))
         }
         MouthStyle.TONGUE -> {
-            drawArc(Color(0xFF4A141C), 0f, 180f, true, Offset(cx - mw, my - headH * 0.05f), Size(mw * 2f, headH * 0.14f))
-            drawOval(Color(0xFFFF5277), Offset(cx - mw * 0.35f, my + headH * 0.02f), Size(mw * 0.7f, headH * 0.12f))
+            drawArc(Color(0xFF3E1019), 0f, 180f, true, Offset(cx - mw, my - headH * 0.05f), Size(mw * 2f, headH * 0.14f))
+            drawOval(Color(0xFFFF5277), Offset(cx - mw * 0.35f, my + headH * 0.02f), Size(mw * 0.7f, headH * 0.125f))
+            drawLine(Color(0xFFC2185B).copy(alpha = 0.45f), Offset(cx, my + headH * 0.04f), Offset(cx, my + headH * 0.11f), 1.8f, StrokeCap.Round)
         }
         MouthStyle.BUCK_TEETH -> {
             drawArc(Color(0xFF4A141C), 0f, 180f, true, Offset(cx - mw, my - headH * 0.04f), Size(mw * 2f, headH * 0.12f))
@@ -684,207 +748,18 @@ private fun DrawScope.drawMouth(style: MouthStyle, cx: Float, my: Float, headW: 
         MouthStyle.GRILLZ -> {
             drawRoundRect(Color(0xFFFFD54F), Offset(cx - mw, my - headH * 0.03f), Size(mw * 2f, headH * 0.09f), CornerRadius(8f, 8f))
             drawLine(Color(0xFF8D6E63), Offset(cx, my - headH * 0.03f), Offset(cx, my + headH * 0.06f), 2f)
+            drawLine(Color.White.copy(alpha = 0.65f), Offset(cx - mw * 0.75f, my - headH * 0.01f), Offset(cx + mw * 0.75f, my - headH * 0.01f), 1.8f, StrokeCap.Round)
         }
         MouthStyle.SMIRK -> {
-            drawLine(Color(0xFF3E2723), Offset(cx - mw * 0.7f, my + 2f), Offset(cx + mw * 0.8f, my - 5f), 4f, StrokeCap.Round)
+            val sPath = Path().apply {
+                moveTo(cx - mw * 0.72f, my + 2f)
+                quadraticTo(cx + mw * 0.10f, my + 7f, cx + mw * 0.82f, my - 5f)
+            }
+            drawPath(sPath, Color(0xFF3E2723), style = Stroke(3.8f, cap = StrokeCap.Round))
         }
         MouthStyle.GRIN -> {
-            drawArc(Color.White, 0f, 180f, true, Offset(cx - mw, my - headH * 0.05f), Size(mw * 2f, headH * 0.15f))
-            drawArc(Color(0xFF3E2723), 0f, 180f, false, Offset(cx - mw, my - headH * 0.05f), Size(mw * 2f, headH * 0.15f), style = Stroke(2.5f))
-        }
-    }
-}
-
-private fun DrawScope.drawFacialHair(style: FacialHairStyle, color: Color, cx: Float, cy: Float, headW: Float, headH: Float) {
-    when (style) {
-        FacialHairStyle.NONE -> {}
-        FacialHairStyle.HANDLEBAR -> {
-            drawOval(color, Offset(cx - headW * 0.28f, cy + headH * 0.12f), Size(headW * 0.28f, headH * 0.09f))
-            drawOval(color, Offset(cx, cy + headH * 0.12f), Size(headW * 0.28f, headH * 0.09f))
-        }
-        FacialHairStyle.WIZARD_BEARD -> {
-            val p = Path().apply {
-                moveTo(cx - headW * 0.40f, cy + headH * 0.12f)
-                lineTo(cx + headW * 0.40f, cy + headH * 0.12f)
-                lineTo(cx, cy + headH * 0.92f)
-                close()
-            }
-            drawPath(p, color)
-        }
-        FacialHairStyle.GOATEE -> {
-            drawOval(color, Offset(cx - headW * 0.16f, cy + headH * 0.28f), Size(headW * 0.32f, headH * 0.22f))
-        }
-        FacialHairStyle.STUBBLE -> {
-            drawArc(color.copy(alpha = 0.28f), 10f, 160f, true, Offset(cx - headW * 0.42f, cy + headH * 0.08f), Size(headW * 0.84f, headH * 0.40f))
-        }
-    }
-}
-
-private fun DrawScope.drawFrontHair(style: HairStyle, color: Color, cx: Float, cy: Float, headW: Float, headH: Float) {
-    when (style) {
-        HairStyle.BALD -> {
-            // Glossy shine on bald head
-            drawOval(Color.White.copy(alpha = 0.45f), Offset(cx - headW * 0.22f, cy - headH * 0.42f), Size(headW * 0.20f, headH * 0.08f))
-        }
-        HairStyle.SPIKY -> {
-            val p = Path().apply {
-                moveTo(cx - headW * 0.46f, cy - headH * 0.25f)
-                lineTo(cx - headW * 0.32f, cy - headH * 0.65f)
-                lineTo(cx - headW * 0.10f, cy - headH * 0.48f)
-                lineTo(cx + headW * 0.05f, cy - headH * 0.72f)
-                lineTo(cx + headW * 0.22f, cy - headH * 0.48f)
-                lineTo(cx + headW * 0.44f, cy - headH * 0.60f)
-                lineTo(cx + headW * 0.46f, cy - headH * 0.25f)
-                close()
-            }
-            drawPath(p, color)
-        }
-        HairStyle.MOHAWK -> {
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(cx - headW * 0.13f, cy - headH * 0.78f),
-                size = Size(headW * 0.26f, headH * 0.45f),
-                cornerRadius = CornerRadius(14f, 14f)
-            )
-        }
-        HairStyle.POMPADOUR -> {
-            drawOval(
-                color = color,
-                topLeft = Offset(cx - headW * 0.42f, cy - headH * 0.66f),
-                size = Size(headW * 0.96f, headH * 0.42f)
-            )
-        }
-        HairStyle.BOB, HairStyle.LONG, HairStyle.PIGTAILS, HairStyle.MULLET -> {
-            drawArc(
-                color = color,
-                startAngle = 180f,
-                sweepAngle = 180f,
-                useCenter = true,
-                topLeft = Offset(cx - headW * 0.52f, cy - headH * 0.56f),
-                size = Size(headW * 1.04f, headH * 0.54f)
-            )
-        }
-        HairStyle.AFRO -> {}
-    }
-}
-
-private fun DrawScope.drawEyewear(style: EyewearStyle, cx: Float, ey: Float, headW: Float, headH: Float) {
-    val sep = headW * 0.21f
-    val lw = headW * 0.28f
-    val lh = headH * 0.16f
-    when (style) {
-        EyewearStyle.NONE -> {}
-        EyewearStyle.THUG_SHADES -> {
-            drawRect(Color(0xFF111111), Offset(cx - sep - lw * 0.55f, ey - lh * 0.5f), Size(lw * 1.1f, lh))
-            drawRect(Color(0xFF111111), Offset(cx + sep - lw * 0.55f, ey - lh * 0.5f), Size(lw * 1.1f, lh))
-            drawRect(Color(0xFF111111), Offset(cx - sep, ey - lh * 0.5f), Size(sep * 2f, lh * 0.35f))
-            drawLine(Color.White, Offset(cx - sep - lw * 0.2f, ey - lh * 0.2f), Offset(cx - sep + lw * 0.1f, ey + lh * 0.2f), 2.5f)
-            drawLine(Color.White, Offset(cx + sep - lw * 0.2f, ey - lh * 0.2f), Offset(cx + sep + lw * 0.1f, ey + lh * 0.2f), 2.5f)
-        }
-        EyewearStyle.ROUND_GLASSES -> {
-            val r = headW * 0.15f
-            drawCircle(Color(0xFF212121), r, Offset(cx - sep, ey), style = Stroke(3.5f))
-            drawCircle(Color(0xFF212121), r, Offset(cx + sep, ey), style = Stroke(3.5f))
-            drawLine(Color(0xFF212121), Offset(cx - sep + r, ey), Offset(cx + sep - r, ey), 3f)
-        }
-        EyewearStyle.HEART_SHADES -> {
-            val r = headW * 0.15f
-            drawCircle(Color(0xFFE91E63), r, Offset(cx - sep, ey))
-            drawCircle(Color(0xFFE91E63), r, Offset(cx + sep, ey))
-            drawLine(Color(0xFFE91E63), Offset(cx - sep, ey), Offset(cx + sep, ey), 3.5f)
-        }
-        EyewearStyle.MONOCLE -> {
-            val r = headW * 0.16f
-            drawCircle(Color(0xFFFFD54F), r, Offset(cx + sep, ey), style = Stroke(3.5f))
-            drawLine(Color(0xFFFFD54F), Offset(cx + sep + r, ey), Offset(cx + sep + r, ey + headH * 0.35f), 2.5f)
-        }
-        EyewearStyle.VR_HEADSET -> {
-            drawRoundRect(
-                color = Color(0xFF263238),
-                topLeft = Offset(cx - headW * 0.46f, ey - lh * 0.65f),
-                size = Size(headW * 0.92f, lh * 1.4f),
-                cornerRadius = CornerRadius(12f, 12f)
-            )
-            drawRoundRect(
-                color = Color(0xFF00E5FF).copy(alpha = 0.7f),
-                topLeft = Offset(cx - headW * 0.36f, ey - lh * 0.35f),
-                size = Size(headW * 0.72f, lh * 0.75f),
-                cornerRadius = CornerRadius(8f, 8f)
-            )
-        }
-        EyewearStyle.GLASSES_3D -> {
-            drawRect(Color.White, Offset(cx - headW * 0.42f, ey - lh * 0.55f), Size(headW * 0.84f, lh * 1.1f), style = Stroke(3f))
-            drawRect(Color(0xFFE53935).copy(alpha = 0.75f), Offset(cx - sep - lw * 0.45f, ey - lh * 0.45f), Size(lw * 0.9f, lh * 0.9f))
-            drawRect(Color(0xFF29B6F6).copy(alpha = 0.75f), Offset(cx + sep - lw * 0.45f, ey - lh * 0.45f), Size(lw * 0.9f, lh * 0.9f))
-        }
-    }
-}
-
-private fun DrawScope.drawHat(style: HatStyle, accent: Color, cx: Float, hy: Float, headW: Float, headH: Float) {
-    when (style) {
-        HatStyle.NONE -> {}
-        HatStyle.PROPELLER -> {
-            drawArc(Color(0xFF1E88E5), 180f, 180f, true, Offset(cx - headW * 0.48f, hy - headH * 0.25f), Size(headW * 0.96f, headH * 0.52f))
-            drawArc(Color(0xFFE53935), 240f, 60f, true, Offset(cx - headW * 0.48f, hy - headH * 0.25f), Size(headW * 0.96f, headH * 0.52f))
-            drawLine(Color(0xFFFFD54F), Offset(cx - headW * 0.28f, hy - headH * 0.28f), Offset(cx + headW * 0.28f, hy - headH * 0.28f), 5f, StrokeCap.Round)
-            drawCircle(Color(0xFFFFD54F), headW * 0.06f, Offset(cx, hy - headH * 0.28f))
-        }
-        HatStyle.CROWN -> {
-            val p = Path().apply {
-                moveTo(cx - headW * 0.36f, hy + 4f)
-                lineTo(cx - headW * 0.38f, hy - headH * 0.28f)
-                lineTo(cx - headW * 0.16f, hy - headH * 0.10f)
-                lineTo(cx, hy - headH * 0.36f)
-                lineTo(cx + headW * 0.16f, hy - headH * 0.10f)
-                lineTo(cx + headW * 0.38f, hy - headH * 0.28f)
-                lineTo(cx + headW * 0.36f, hy + 4f)
-                close()
-            }
-            drawPath(p, Color(0xFFFFD54F))
-            drawCircle(Color(0xFFE53935), headW * 0.05f, Offset(cx, hy - headH * 0.10f))
-        }
-        HatStyle.COWBOY -> {
-            drawOval(Color(0xFF795548), Offset(cx - headW * 0.72f, hy - headH * 0.06f), Size(headW * 1.44f, headH * 0.18f))
-            drawRoundRect(Color(0xFF5D4037), Offset(cx - headW * 0.38f, hy - headH * 0.36f), Size(headW * 0.76f, headH * 0.34f), CornerRadius(14f, 14f))
-        }
-        HatStyle.CAT_EARS -> {
-            val l = Path().apply {
-                moveTo(cx - headW * 0.42f, hy + 4f)
-                lineTo(cx - headW * 0.36f, hy - headH * 0.30f)
-                lineTo(cx - headW * 0.12f, hy - 2f)
-                close()
-            }
-            val r = Path().apply {
-                moveTo(cx + headW * 0.42f, hy + 4f)
-                lineTo(cx + headW * 0.36f, hy - headH * 0.30f)
-                lineTo(cx + headW * 0.12f, hy - 2f)
-                close()
-            }
-            drawPath(l, accent)
-            drawPath(r, accent)
-        }
-        HatStyle.VIKING -> {
-            drawArc(Color(0xFF78909C), 180f, 180f, true, Offset(cx - headW * 0.48f, hy - headH * 0.24f), Size(headW * 0.96f, headH * 0.50f))
-            drawArc(Color(0xFFFFF8E1), 110f, 120f, false, Offset(cx - headW * 0.76f, hy - headH * 0.38f), Size(headW * 0.44f, headH * 0.36f), style = Stroke(8f, cap = StrokeCap.Round))
-            drawArc(Color(0xFFFFF8E1), -50f, 120f, false, Offset(cx + headW * 0.32f, hy - headH * 0.38f), Size(headW * 0.44f, headH * 0.36f), style = Stroke(8f, cap = StrokeCap.Round))
-        }
-        HatStyle.CHEF -> {
-            drawCircle(Color.White, headW * 0.34f, Offset(cx - headW * 0.16f, hy - headH * 0.24f))
-            drawCircle(Color.White, headW * 0.34f, Offset(cx + headW * 0.16f, hy - headH * 0.24f))
-            drawRect(Color.White, Offset(cx - headW * 0.38f, hy - headH * 0.16f), Size(headW * 0.76f, headH * 0.22f))
-        }
-        HatStyle.CAP -> {
-            drawArc(accent, 180f, 180f, true, Offset(cx - headW * 0.48f, hy - headH * 0.24f), Size(headW * 0.96f, headH * 0.50f))
-            drawRoundRect(accent, Offset(cx + headW * 0.12f, hy - headH * 0.04f), Size(headW * 0.56f, headH * 0.12f), CornerRadius(8f, 8f))
-        }
-        HatStyle.TINFOIL -> {
-            val p = Path().apply {
-                moveTo(cx - headW * 0.44f, hy + 4f)
-                lineTo(cx, hy - headH * 0.48f)
-                lineTo(cx + headW * 0.44f, hy + 4f)
-                close()
-            }
-            drawPath(p, Color(0xFFB0BEC5))
+            drawArc(Color.White, 0f, 180f, true, Offset(cx - mw, my - headH * 0.05f), Size(mw * 2f, headH * 0.155f))
+            drawArc(Color(0xFF3E2723), 0f, 180f, false, Offset(cx - mw, my - headH * 0.05f), Size(mw * 2f, headH * 0.155f), style = Stroke(2.6f))
         }
     }
 }

@@ -173,7 +173,11 @@ fun ChatEmojiStickerTray(
         }
         if (searchQuery.isBlank()) base
         else {
-            val smart = SmartEmojiStickerEngine.suggest(searchQuery, maxEmojis = 0, maxStickers = 28).suggestedStickers
+            val smart = SmartEmojiStickerEngine.suggest(
+                searchQuery,
+                maxEmojis = 0,
+                maxStickers = AnimatedStickerId.entries.size
+            ).suggestedStickers
             if (smart.isNotEmpty()) smart else base
         }
     }
@@ -280,6 +284,7 @@ fun ChatEmojiStickerTray(
                 EmojiTwinCategory.entries.forEach { cat ->
                     val labelRes = when (cat) {
                         EmojiTwinCategory.ALL -> R.string.twin_cat_all
+                        EmojiTwinCategory.CLASSIC -> R.string.twin_cat_classic
                         EmojiTwinCategory.FACES -> R.string.twin_cat_faces
                         EmojiTwinCategory.LOVE -> R.string.twin_cat_love
                         EmojiTwinCategory.HANDS -> R.string.twin_cat_hands

@@ -46,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -304,11 +305,17 @@ fun MainTabsScreen(
     onRefreshBlePermissions: () -> Unit = {},
     onSaveTransportConfig: (ResilientTransportConfig) -> Unit = {},
     onAddManualMeshPeer: (String) -> Unit = {},
-    onSyncMeshNow: () -> Unit = {}
+    onSyncMeshNow: () -> Unit = {},
+    savedAccounts: List<com.example.nostr.SavedAccount> = emptyList(),
+    accountBusy: Boolean = false,
+    onSwitchAccount: (String) -> Unit = {},
+    onCreateOrImportAccount: (String?, String, String) -> Unit = { _, _, _ -> },
+    onRemoveSavedAccount: (String) -> Unit = {}
 ) {
     val tg = LocalTelegramColors.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var showRelaysInSettings by remember { mutableStateOf(false) }
+    var showTopBugSelfTest by remember { mutableStateOf(false) }
     var selectedFolderId by remember { mutableStateOf(chatFolders.firstOrNull { it.isVisible }?.id ?: ChatFolderDefaults.ID_ALL) }
     var showArchivedView by remember { mutableStateOf(false) }
     var searchActive by remember { mutableStateOf(false) }
@@ -342,6 +349,15 @@ fun MainTabsScreen(
 
     val totalUnread = remember(dialogs) {
         dialogs.filter { !it.isArchived && !it.isMuted }.sumOf { it.unreadCount }
+    }
+    val unreadDmCount = remember(dialogs) {
+        dialogs.filter { !it.isArchived && !it.isMuted && !it.isGroup && !it.isChannel }.sumOf { it.unreadCount }
+    }
+    val unreadGroupCount = remember(dialogs) {
+        dialogs.filter { !it.isArchived && !it.isMuted && it.isGroup && !it.isChannel }.sumOf { it.unreadCount }
+    }
+    val unreadChannelCount = remember(dialogs) {
+        dialogs.filter { !it.isArchived && !it.isMuted && it.isChannel }.sumOf { it.unreadCount }
     }
     val connectedRelays = remember(relayStatuses) {
         relayStatuses.count { it.state == RelayState.CONNECTED }
@@ -404,7 +420,8 @@ fun MainTabsScreen(
                     onOpenResolve = {
                         onClearResolveError()
                         showResolveDialog = true
-                    }
+                    },
+                    onOpenBugSelfTest = { showTopBugSelfTest = true }
                 )
             },
             floatingActionButton = {
@@ -729,6 +746,11 @@ fun MainTabsScreen(
                                     quarantinedMessages = quarantinedMessages,
                                     collectiveSnapshot = collectiveSnapshot,
                                     allProfiles = profilesByPubkey,
+                                    savedAccounts = savedAccounts,
+                                    accountBusy = accountBusy,
+                                    onSwitchAccount = onSwitchAccount,
+                                    onCreateOrImportAccount = onCreateOrImportAccount,
+                                    onRemoveSavedAccount = onRemoveSavedAccount,
                                     nsecBackedUp = nsecBackedUp,
                                     usernameAvailability = usernameAvailability,
                                     onCheckUsername = onCheckUsername,
@@ -821,6 +843,9 @@ fun MainTabsScreen(
                         items = navItems,
                         selectedIndex = selectedTab,
                         unreadChats = totalUnread,
+                        hasUnreadDm = unreadDmCount > 0,
+                        hasUnreadGroup = unreadGroupCount > 0,
+                        hasUnreadChannel = unreadChannelCount > 0,
                         onSelect = {
                             selectedTab = it
                             showRelaysInSettings = false
@@ -836,6 +861,35 @@ fun MainTabsScreen(
                 }
             }
         }
+    }
+
+    if (showTopBugSelfTest) {
+        val diagSnap = remember(
+            selfPubkey, appLanguage, darkTheme, dialogs.size, allProfiles.size,
+            contactPubkeys.size, bots.size, strictMariagramOnly, relayFailoverStatus,
+            meshServerStats, turnConfig, turnProbeStatus
+        ) {
+            com.example.diagnostics.SelfTestSnapshot(
+                selfPubkey = selfPubkey,
+                appLanguage = appLanguage,
+                darkTheme = darkTheme,
+                dialogsCount = dialogs.size,
+                profilesCount = allProfiles.size,
+                contactsCount = contactPubkeys.size,
+                botsCount = bots.size,
+                strictMariagramOnly = strictMariagramOnly,
+                relayFailoverStatus = relayFailoverStatus,
+                meshServerStats = meshServerStats,
+                turnConfig = turnConfig,
+                turnProbeStatus = turnProbeStatus
+            )
+        }
+        SelfTestSheet(
+            appLanguage = appLanguage,
+            snapshot = diagSnap,
+            onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+            onDismiss = { showTopBugSelfTest = false }
+        )
     }
 
     if (showNewMessageSheet) {
@@ -1051,7 +1105,8 @@ private fun TelegramMainTopBar(
     onSearchQueryChange: (String) -> Unit,
     onToggleSearch: () -> Unit,
     onOpenRelays: () -> Unit,
-    onOpenResolve: () -> Unit
+    onOpenResolve: () -> Unit,
+    onOpenBugSelfTest: () -> Unit = {}
 ) {
     val tg = LocalTelegramColors.current
     Surface(
@@ -1141,7 +1196,16 @@ private fun TelegramMainTopBar(
                         )
                     }
                     RelayStatusBadge(statuses = relayStatuses, onClick = onOpenRelays)
-                    Spacer(Modifier.width(4.dp))
+                    IconButton(
+                        onClick = onOpenBugSelfTest,
+                        modifier = Modifier.testTag("top_bug_selftest_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.BugReport,
+                            contentDescription = stringResource(R.string.selftest_bug_button_cd),
+                            tint = Color(0xFFD81B60)
+                        )
+                    }
                     IconButton(
                         onClick = {
                             if (selectedTab in listOf(0, 1, 2)) onToggleSearch() else onOpenResolve()
@@ -1166,6 +1230,9 @@ private fun TelegramFloatingBottomBar(
     items: List<Triple<String, ImageVector, ImageVector>>,
     selectedIndex: Int,
     unreadChats: Int,
+    hasUnreadDm: Boolean = false,
+    hasUnreadGroup: Boolean = false,
+    hasUnreadChannel: Boolean = false,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1252,7 +1319,12 @@ private fun TelegramFloatingBottomBar(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .background(badgeBrush, CircleShape)
+                                        .background(
+                                            if (hasUnreadDm) Color(0xFFE53935)
+                                            else if (hasUnreadChannel) Color(0xFFD81B60)
+                                            else Color(0xFF1E88E5),
+                                            CircleShape
+                                        )
                                         .border(1.dp, tg.glassNavBg, CircleShape)
                                 ) {
                                     Text(
@@ -1262,6 +1334,31 @@ private fun TelegramFloatingBottomBar(
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                     )
+                                }
+                            }
+                            if (index == 0 && (hasUnreadGroup || hasUnreadChannel) && unreadChats > 0) {
+                                Row(
+                                    modifier = Modifier.align(Alignment.BottomStart),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    if (hasUnreadGroup) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF1E88E5))
+                                                .border(0.75.dp, tg.glassNavBg, CircleShape)
+                                        )
+                                    }
+                                    if (hasUnreadChannel) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFD81B60))
+                                                .border(0.75.dp, tg.glassNavBg, CircleShape)
+                                        )
+                                    }
                                 }
                             }
                         }
