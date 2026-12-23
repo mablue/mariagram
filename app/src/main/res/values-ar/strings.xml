@@ -796,4 +796,42 @@
     <string name="accounts_import_key_optional">مفتاح nsec / hex موجود (اختياري)</string>
     <string name="accounts_create_confirm">إضافة حساب</string>
     <string name="selftest_bug_button_cd">تشغيل الفحص الشامل (ساندبوكس)</string>
+
+    <!-- دوجو الهالة وحلقات الأحزمة -->
+    <string name="aura_dojo_title">دوجو الهالة</string>
+    <string name="aura_dojo_subtitle">اكسب حلقات الأحزمة بنشاطك الحقيقي — مجاناً ١٠٠٪</string>
+    <string name="aura_settings_card_hint">المس لتجربة الأحزمة والمهام التعليمية ولوحة الصدارة</string>
+    <string name="aura_streak_label">سلسلة يومية</string>
+    <string name="aura_streak_days">سلسلة %1$d يوم</string>
+    <string name="aura_preview_needed_xp">معاينة · تحتاج +%1$d XP للفتح</string>
+    <string name="aura_next_goal_xp">الحزام التالي عند %1$d XP</string>
+    <string name="aura_max_rank_reached">تم فتح أعلى رتبة أسطورية!</string>
+    <string name="aura_stat_likes">الإعجابات</string>
+    <string name="aura_stat_quests">المهام</string>
+    <string name="aura_stat_age">الأقدمية</string>
+    <string name="aura_belt_ladder_title">سلّم الأحزمة (جرّبه على صورتك)</string>
+    <string name="aura_tab_quests">المهام</string>
+    <string name="aura_tab_score">التفصيل</string>
+    <string name="aura_tab_leaders">المتصدرون</string>
+    <string name="aura_filter_all">الكل</string>
+    <string name="aura_filter_active">النشطة</string>
+    <string name="aura_filter_done">المنجزة</string>
+    <string name="aura_breakdown_note">تقييم ضد الإزعاج: إرسال الرسائل بكثرة له عائد متناقص، بينما الإعجابات والقصص وتوثيق الملف والأقدمية تبني المصداقية الحقيقية.</string>
+    <string name="aura_cat_likes">إعجابات المجتمع</string>
+    <string name="aura_cat_messages">الرسائل (ضد الإزعاج)</string>
+    <string name="aura_cat_stories">القصص</string>
+    <string name="aura_cat_community">المجموعات والجهات والبوتات</string>
+    <string name="aura_cat_identity">الملف والصورة</string>
+    <string name="aura_cat_longevity">الأقدمية في الشبكة</string>
+    <string name="aura_cat_streak">السلسلة اليومية</string>
+    <string name="aura_cat_security">نسخة المفتاح</string>
+    <string name="aura_cat_quests">المهام المكتملة</string>
+    <string name="aura_leaderboard_empty">سيظهر هنا تلقائياً الأعضاء الذين تتفاعل معهم.</string>
+    <string name="aura_you_tag">أنت</string>
+    <string name="aura_rankup_title">حزام جديد مفتوح!</string>
+    <string name="aura_remaining_xp">%1$d XP إلى %2$s</string>
+    <string name="aura_back_to_my_belt">العودة إلى حزامي</string>
+    <string name="aura_stat_mastery">الإتقان</string>
+    <string name="aura_next_mission_badge">المهمة التالية · +%1$d XP</string>
+    <string name="aura_mastery_caption">%1$d٪ من إجمالي إتقان الشبكة</string>
 </resources>

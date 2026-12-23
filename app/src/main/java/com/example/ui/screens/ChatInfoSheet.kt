@@ -43,6 +43,11 @@ import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalConfiguration
+import com.example.aura.AuraBelt
+import com.example.aura.AuraBeltPill
+import com.example.aura.AuraStore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -241,6 +246,19 @@ fun ChatInfoSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (!isGroup && !isSavedMessages && seed.length == 64) {
+                        val auraSnapshots by AuraStore.snapshots.collectAsState()
+                        val peerAura = auraSnapshots[seed]
+                        val langCode = LocalConfiguration.current.locales.get(0)?.language ?: "en"
+                        if (peerAura != null && peerAura.belt != AuraBelt.NONE) {
+                            Spacer(Modifier.height(6.dp))
+                            AuraBeltPill(
+                                belt = peerAura.belt,
+                                totalXp = peerAura.totalXp,
+                                appLanguage = langCode
+                            )
+                        }
+                    }
                     if (peerHandle != null) {
                         Spacer(Modifier.height(4.dp))
                         Surface(

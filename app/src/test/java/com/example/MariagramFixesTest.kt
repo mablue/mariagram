@@ -2109,6 +2109,131 @@ class MariagramFixesTest {
             assertTrue("Expected real skeletal/facial motion for $sticker", hasInternalMotion)
         }
     }
+
+    @Test
+    fun auraEngineProgressionAndAntiSpam() {
+        // 1. Fresh inactive user starts completely invisible (NONE belt, 0 XP)
+        val fresh = com.example.aura.AuraEngine.compute(
+            pubkey = "a".repeat(64),
+            input = com.example.aura.AuraInput()
+        )
+        assertEquals(0, fresh.totalXp)
+        assertEquals(com.example.aura.AuraBelt.NONE, fresh.belt)
+        assertTrue(fresh.completedQuestIds.isEmpty())
+
+        // 2. Belt thresholds climb strictly from NONE to COSMIC_PRISM
+        val thresholds = com.example.aura.AuraBelt.entries.map { it.minXp }
+        for (i in 1 until thresholds.size) {
+            assertTrue("Belt threshold must strictly increase", thresholds[i] > thresholds[i - 1])
+        }
+        assertEquals(com.example.aura.AuraBelt.WHITE, com.example.aura.AuraBelt.forXp(40))
+        assertEquals(com.example.aura.AuraBelt.BLACK_DAN_1, com.example.aura.AuraBelt.forXp(1300))
+        assertEquals(com.example.aura.AuraBelt.BLACK_DAN_5, com.example.aura.AuraBelt.forXp(2750))
+        assertEquals(com.example.aura.AuraBelt.GOLDEN_GRANDMASTER, com.example.aura.AuraBelt.forXp(3800))
+        assertEquals(com.example.aura.AuraBelt.COSMIC_PRISM, com.example.aura.AuraBelt.forXp(5200))
+
+        // 2b. Verify top legendary rank (Cosmic Prism) is mathematically reachable with generous headroom
+        assertTrue(
+            "TOTAL_MAX_XP (${com.example.aura.AuraEngine.TOTAL_MAX_XP}) must exceed COSMIC_PRISM (${com.example.aura.AuraBelt.COSMIC_PRISM.minXp})",
+            com.example.aura.AuraEngine.TOTAL_MAX_XP > com.example.aura.AuraBelt.COSMIC_PRISM.minXp
+        )
+        val recommended = com.example.aura.AuraEngine.nextRecommendedQuest(emptySet())
+        assertEquals(com.example.aura.AuraQuest.COMPLETE_NAME_BIO, recommended)
+
+        // 3. Anti-spam: spamming 500 messages alone cannot even reach Red Belt or outscore a trusted active member
+        val spammer = com.example.aura.AuraEngine.compute(
+            pubkey = "b".repeat(64),
+            input = com.example.aura.AuraInput(messagesSent = 500)
+        )
+        assertTrue(
+            "Pure spammer (${spammer.belt}) must stay below Red Belt",
+            spammer.belt.ordinal < com.example.aura.AuraBelt.RED.ordinal
+        )
+        val trustedMember = com.example.aura.AuraEngine.compute(
+            pubkey = "c".repeat(64),
+            input = com.example.aura.AuraInput(
+                hasName = true,
+                hasBio = true,
+                hasUsername = true,
+                hasCustomAvatar = true,
+                messagesSent = 30,
+                profileLikesReceived = 15,
+                storyLikesReceived = 10,
+                storiesPosted = 5,
+                groupsJoined = 2,
+                contactsCount = 4,
+                accountAgeDays = 30,
+                streakDays = 7,
+                nsecBackedUp = true
+            )
+        )
+        assertTrue(
+            "Trusted active member (${trustedMember.totalXp}) must outscore spammer (${spammer.totalXp})",
+            trustedMember.totalXp > spammer.totalXp * 2
+        )
+        assertTrue(trustedMember.completedQuestIds.contains(com.example.aura.AuraQuest.BACKUP_NSEC.id))
+        assertTrue(trustedMember.completedQuestIds.contains(com.example.aura.AuraQuest.SOCIAL_STAR.id))
+        assertTrue(trustedMember.completedQuestIds.contains(com.example.aura.AuraQuest.CONVERSATION_PRO.id))
+        assertTrue(trustedMember.completedQuestIds.contains(com.example.aura.AuraQuest.KEEP_STREAK_7.id))
+    }
+
+    @Test
+    fun brandNewSignupStartsAtStrictZeroXp() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = MariagramDatabase.getInstance(context)
+        db.profileDao().deleteAll()
+        db.groupDao().deleteAll()
+        db.messageDao().deleteAll()
+        db.storyDao().deleteAll()
+        db.botAppDao().deleteAll()
+        db.kvDao().deleteAll()
+
+        val repo = NostrRepository(context)
+        val selfPub = "1".repeat(64)
+        val defaultAvatar = com.example.avatar.AvatarConfig.fromSeed(selfPub).toJsonString()
+        // Mirror exact defaults created during a fresh signup
+        db.profileDao().upsert(
+            com.example.data.ProfileEntity(
+                pubkey = selfPub,
+                avatarJson = defaultAvatar,
+                inboxRelaysJson = "[\"wss://relay.damus.io\"]",
+                isMariagramUser = true
+            )
+        )
+        repo.ensureStarterBots()
+        assertTrue(db.botAppDao().getAll().any { it.botId.startsWith("preset_") })
+
+        val selfField = NostrRepository::class.java.getDeclaredField("_selfPubkey")
+        selfField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        (selfField.get(repo) as kotlinx.coroutines.flow.MutableStateFlow<String?>).value = selfPub
+        val nsecField = NostrRepository::class.java.getDeclaredField("_nsecBackedUp")
+        nsecField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        (nsecField.get(repo) as kotlinx.coroutines.flow.MutableStateFlow<Boolean>).value = false
+
+        val now = com.example.nostr.NostrEvent.unixNow()
+        com.example.aura.AuraStore.init(context)
+        com.example.aura.AuraStore.recordAppActive(selfPub, now, context)
+        repo.refreshAuraSnapshots()
+
+        val snap = com.example.aura.AuraStore.snapshotFor(selfPub)
+        assertNotNull(snap)
+        assertEquals(0, snap!!.breakdown.communityXp)
+        assertEquals(0, snap.breakdown.identityXp)
+        assertEquals(0, snap.breakdown.streakXp)
+        assertEquals(0, snap.breakdown.securityXp)
+        assertEquals(0, snap.breakdown.questsXp)
+        assertEquals(0, snap.totalXp)
+        assertEquals(com.example.aura.AuraBelt.NONE, snap.belt)
+        assertTrue(snap.completedQuestIds.isEmpty())
+
+        // Returning the NEXT day activates streak = 2 (earned!)
+        com.example.aura.AuraStore.recordAppActive(selfPub, now + 86_400L, context)
+        assertEquals(2, com.example.aura.AuraStore.getStreakDays(selfPub))
+        com.example.aura.AuraStore.clearSession()
+    }
 }
+
 
 

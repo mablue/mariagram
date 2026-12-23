@@ -43,6 +43,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.MilitaryTech
+import androidx.compose.runtime.collectAsState
+import com.example.aura.AuraBelt
+import com.example.aura.AuraQuestAction
+import com.example.aura.AuraStore
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
@@ -316,6 +321,10 @@ fun MainTabsScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showRelaysInSettings by remember { mutableStateOf(false) }
     var showTopBugSelfTest by remember { mutableStateOf(false) }
+    var showAuraDojo by remember { mutableStateOf(false) }
+    var pendingAuraAction by remember { mutableStateOf<AuraQuestAction?>(null) }
+    val selfAuraSnapshot by AuraStore.selfSnapshot.collectAsState()
+    val pendingRankUp by AuraStore.pendingRankUp.collectAsState()
     var selectedFolderId by remember { mutableStateOf(chatFolders.firstOrNull { it.isVisible }?.id ?: ChatFolderDefaults.ID_ALL) }
     var showArchivedView by remember { mutableStateOf(false) }
     var searchActive by remember { mutableStateOf(false) }
@@ -421,7 +430,9 @@ fun MainTabsScreen(
                         onClearResolveError()
                         showResolveDialog = true
                     },
-                    onOpenBugSelfTest = { showTopBugSelfTest = true }
+                    onOpenBugSelfTest = { showTopBugSelfTest = true },
+                    auraBelt = selfAuraSnapshot?.belt ?: AuraBelt.NONE,
+                    onOpenAuraDojo = { showAuraDojo = true }
                 )
             },
             floatingActionButton = {
@@ -642,7 +653,12 @@ fun MainTabsScreen(
                                     onReportTarget = { key, type, name, pubOrId, reason, alsoHide ->
                                         onReportTarget(key, type, name, pubOrId, reason, alsoHide)
                                         scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_reported_fmt, name)) }
-                                    }
+                                    },
+                                    appLanguage = appLanguage,
+                                    onCreatePrivateGroup = { title, tags ->
+                                        onCreateGroup(title, emptyList(), false, null, null, tags, "", true) {}
+                                    },
+                                    onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                                 )
                                 2 -> ContactsTab(
                                     selfPubkey = selfPubkey,
@@ -830,7 +846,10 @@ fun MainTabsScreen(
                                         }
                                     },
                                     onLogout = onLogout,
-                                    onForgetEverythingAndVanish = onForgetEverythingAndVanish
+                                    onForgetEverythingAndVanish = onForgetEverythingAndVanish,
+                                    onOpenAuraDojo = { showAuraDojo = true },
+                                    pendingAuraAction = pendingAuraAction,
+                                    onConsumeAuraAction = { pendingAuraAction = null }
                                 )
                             }
                         }
@@ -889,6 +908,44 @@ fun MainTabsScreen(
             snapshot = diagSnap,
             onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
             onDismiss = { showTopBugSelfTest = false }
+        )
+    }
+
+    if (showAuraDojo) {
+        AuraDojoSheet(
+            selfPubkey = selfPubkey,
+            appLanguage = appLanguage,
+            onDismiss = { showAuraDojo = false },
+            onQuestAction = { action ->
+                when (action) {
+                    AuraQuestAction.OPEN_CHATS,
+                    AuraQuestAction.POST_STORY -> {
+                        showArchivedView = false
+                        selectedTab = 0
+                    }
+                    AuraQuestAction.OPEN_MAP -> selectedTab = 1
+                    AuraQuestAction.OPEN_CONTACTS -> selectedTab = 2
+                    AuraQuestAction.EDIT_PROFILE,
+                    AuraQuestAction.AVATAR_STUDIO,
+                    AuraQuestAction.BACKUP_NSEC,
+                    AuraQuestAction.CREATE_BOT -> {
+                        showRelaysInSettings = false
+                        selectedTab = 3
+                        pendingAuraAction = action
+                    }
+                }
+            }
+        )
+    }
+
+    pendingRankUp?.let { newBelt ->
+        AuraRankUpDialog(
+            newBelt = newBelt,
+            selfPubkey = selfPubkey,
+            avatarJson = selfProfile?.avatarJson,
+            appLanguage = appLanguage,
+            onDismiss = { AuraStore.consumeRankUp() },
+            onOpenDojo = { showAuraDojo = true }
         )
     }
 
@@ -1106,7 +1163,9 @@ private fun TelegramMainTopBar(
     onToggleSearch: () -> Unit,
     onOpenRelays: () -> Unit,
     onOpenResolve: () -> Unit,
-    onOpenBugSelfTest: () -> Unit = {}
+    onOpenBugSelfTest: () -> Unit = {},
+    auraBelt: AuraBelt = AuraBelt.NONE,
+    onOpenAuraDojo: () -> Unit = {}
 ) {
     val tg = LocalTelegramColors.current
     Surface(
@@ -1196,6 +1255,40 @@ private fun TelegramMainTopBar(
                         )
                     }
                     RelayStatusBadge(statuses = relayStatuses, onClick = onOpenRelays)
+                    IconButton(
+                        onClick = onOpenAuraDojo,
+                        modifier = Modifier.testTag("top_aura_dojo_button")
+                    ) {
+                        val beltTint = when (auraBelt) {
+                            AuraBelt.NONE -> tg.textSecondary
+                            AuraBelt.WHITE -> tg.accent
+                            AuraBelt.BLACK_DAN_1, AuraBelt.BLACK_DAN_3, AuraBelt.BLACK_DAN_5 -> Color(0xFFFFC107)
+                            AuraBelt.GOLDEN_GRANDMASTER -> Color(0xFFFFB300)
+                            AuraBelt.COSMIC_PRISM -> Color(0xFF9C7AFF)
+                            else -> Color(auraBelt.secondaryHex)
+                        }
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.MilitaryTech,
+                                contentDescription = stringResource(R.string.aura_dojo_title),
+                                tint = beltTint
+                            )
+                            if (auraBelt != AuraBelt.NONE) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(Color(auraBelt.primaryHex), Color(auraBelt.secondaryHex))
+                                            )
+                                        )
+                                        .border(1.dp, tg.topBarBg, CircleShape)
+                                )
+                            }
+                        }
+                    }
                     IconButton(
                         onClick = onOpenBugSelfTest,
                         modifier = Modifier.testTag("top_bug_selftest_button")

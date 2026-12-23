@@ -2,6 +2,10 @@ package com.example.data
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import com.example.aura.AuraEngine
+import com.example.aura.AuraInput
+import com.example.aura.AuraSnapshot
+import com.example.aura.AuraStore
 import com.example.avatar.AvatarConfig
 import com.example.avatar.AvatarPose
 import com.example.mesh.BleMeshTransport
@@ -962,6 +966,9 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                     subscribeAll(pubHex)
                     startRelayFailoverWatchdog()
                     startMeshSubsystems()
+                    AuraStore.init(context)
+                    AuraStore.recordAppActive(pubHex, NostrEvent.unixNow(), context)
+                    refreshAuraSnapshots()
                 }
             } else {
                 _savedAccounts.value = accountVaultStore.loadAll()
@@ -980,6 +987,11 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                         db.messageDao().purgeExpired(now)
                         dispatchDueScheduledMessages(now)
                     }
+                    if (tick % 12 == 0) {
+                        runCatching {
+                            refreshAuraSnapshots()
+                        }
+                    }
                     if (tick % 20 == 0) {
                         runCatching {
                             runPeriodicMeshMaintenance(now)
@@ -988,6 +1000,107 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 }
             }
         }
+    }
+
+    suspend fun refreshAuraSnapshots() = withContext(Dispatchers.IO) {
+        val selfPub = _selfPubkey.value ?: return@withContext
+        val now = NostrEvent.unixNow()
+        AuraStore.init(context)
+        AuraStore.recordAppActive(selfPub, now, context)
+
+        val profiles = db.profileDao().getAll()
+        val msgStats = db.messageDao().getAuraMessageStats().associateBy { it.pubkey }
+        val storyStats = db.storyDao().getAuraStoryStats().associateBy { it.pubkey }
+        val groups = db.groupDao().getAll()
+        val bots = db.botAppDao().getAll()
+
+        val contactsCount = profiles.count { it.isContact && it.pubkey != selfPub }
+        val joinedGroupsCount = groups.count { it.isJoined }
+        val ownedGroupsByPub = groups
+            .filter { !it.ownerPubkey.isNullOrBlank() }
+            .groupBy { it.ownerPubkey!! }
+        val groupLikesByOwner = ownedGroupsByPub.mapValues { (_, list) ->
+            list.sumOf { it.likeCount.coerceAtLeast(0) }
+        }
+        val userBots = bots.filter { !it.botId.startsWith("preset_") }
+        val selfBotsCount = userBots.size
+        val selfBotLikes = userBots.sumOf { it.likeCount.coerceAtLeast(0) }
+
+        val candidatePubkeys = linkedSetOf<String>()
+        candidatePubkeys.add(selfPub)
+        profiles.forEach { if (it.pubkey.length == 64) candidatePubkeys.add(it.pubkey) }
+        msgStats.keys.forEach { if (it.length == 64) candidatePubkeys.add(it) }
+        storyStats.keys.forEach { if (it.length == 64) candidatePubkeys.add(it) }
+
+        val profilesByPub = profiles.associateBy { it.pubkey }
+        val computed = HashMap<String, AuraSnapshot>(candidatePubkeys.size)
+
+        for (pub in candidatePubkeys) {
+            val isSelf = pub == selfPub
+            val prof = profilesByPub[pub]
+            val msgRow = msgStats[pub]
+            val storyRow = storyStats[pub]
+
+            val earliestCandidate = listOfNotNull(
+                msgRow?.firstSec?.takeIf { it > 0L },
+                storyRow?.firstSec?.takeIf { it > 0L },
+                prof?.updatedAt?.takeIf { it > 0L }
+            ).minOrNull() ?: now
+
+            val firstSeenSec = if (isSelf) {
+                AuraStore.getFirstSeenSec(pub, earliestCandidate)
+            } else {
+                earliestCandidate
+            }
+            val ageDays = (((now - firstSeenSec).coerceAtLeast(0L)) / 86_400L).toInt()
+            val ownedGroups = ownedGroupsByPub[pub]?.size ?: 0
+            val groupLikes = groupLikesByOwner[pub] ?: 0
+            val defaultSeedAvatar = AvatarConfig.fromSeed(pub).toJsonString()
+            val avatarStr = prof?.avatarJson
+            val hasCustomAvatar = if (isSelf) {
+                AuraStore.isAvatarCustomized(pub) || (!avatarStr.isNullOrBlank() && avatarStr != defaultSeedAvatar)
+            } else {
+                !avatarStr.isNullOrBlank() && avatarStr != defaultSeedAvatar
+            }
+            val hasMapPin = prof?.latitude != null && prof.longitude != null
+
+            val input = AuraInput(
+                hasName = !prof?.name.isNullOrBlank(),
+                hasBio = !prof?.about.isNullOrBlank(),
+                hasUsername = !prof?.username.isNullOrBlank(),
+                hasCustomAvatar = hasCustomAvatar,
+                hasNip05OrRelays = !prof?.nip05.isNullOrBlank(),
+                hasMapPin = hasMapPin,
+                messagesSent = msgRow?.cnt ?: 0,
+                profileLikesReceived = prof?.likeCount?.coerceAtLeast(0) ?: 0,
+                storyLikesReceived = storyRow?.totalLikes?.coerceAtLeast(0) ?: 0,
+                groupLikesReceived = groupLikes,
+                botLikesReceived = if (isSelf) selfBotLikes else 0,
+                storiesPosted = storyRow?.cnt ?: 0,
+                groupsJoined = if (isSelf) joinedGroupsCount else 0,
+                groupsOwned = ownedGroups,
+                contactsCount = if (isSelf) contactsCount else 0,
+                botsCreated = if (isSelf) selfBotsCount else 0,
+                accountAgeDays = ageDays,
+                streakDays = if (isSelf) AuraStore.getStreakDays(pub) else 0,
+                nsecBackedUp = if (isSelf) _nsecBackedUp.value else false
+            )
+
+            val display = prof?.name?.takeIf { it.isNotBlank() }
+                ?: prof?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
+                ?: (pub.take(6) + "…" + pub.takeLast(4))
+
+            computed[pub] = AuraEngine.compute(
+                pubkey = pub,
+                input = input,
+                displayName = display,
+                avatarJson = prof?.avatarJson,
+                imageUrl = prof?.picture,
+                includeSelfQuests = isSelf
+            )
+        }
+
+        AuraStore.updateAll(selfPub, computed)
     }
 
     suspend fun setDarkTheme(dark: Boolean) = withContext(Dispatchers.IO) {
@@ -1863,6 +1976,9 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         subscribeAll(pubHex)
         startRelayFailoverWatchdog()
         startMeshSubsystems()
+        AuraStore.init(context)
+        AuraStore.recordAppActive(pubHex, NostrEvent.unixNow(), context)
+        runCatching { refreshAuraSnapshots() }
         true
     }
 
@@ -1913,6 +2029,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         secretBytes?.fill(0)
         secretBytes = null
         keyStore.clear()
+        AuraStore.clearSession()
         val savedTheme = _darkTheme.value
         val savedLang = _appLanguage.value
         val savedFolders = _chatFolders.value
@@ -2039,6 +2156,8 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         _needsNsecBackupPrompt.value = false
         db.kvDao().put(KvEntity(KV_NSEC_BACKED_UP, "1"))
         db.kvDao().put(KvEntity(KV_PENDING_BACKUP_PROMPT, "0"))
+        _selfPubkey.value?.let { AuraStore.markNsecBackedUp(it) }
+        runCatching { refreshAuraSnapshots() }
     }
 
     suspend fun dismissNewAccountBackupPrompt() = withContext(Dispatchers.IO) {
@@ -2164,6 +2283,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             )
         )
         publishProfile(cleanName, cleanAbout, existing?.avatarJson, tagList, finalUsername)
+        runCatching { refreshAuraSnapshots() }
         Result.success(Unit)
     }
 
@@ -2177,6 +2297,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 updatedAt = NostrEvent.unixNow()
             )
         )
+        AuraStore.markAvatarCustomized(pub)
         publishProfile(
             existing?.name,
             existing?.about,
@@ -2184,6 +2305,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             parseTagsInput(existing?.tags),
             existing?.username
         )
+        runCatching { refreshAuraSnapshots() }
     }
 
     suspend fun broadcastLocation(lat: Double, lon: Double, label: String = "", tagsRaw: String = "") = withContext(Dispatchers.IO) {
@@ -2824,9 +2946,12 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         val relay = _groupRelay.value
         val groupId = Bech32.toHex(NostrCrypto.randomBytes(8))
         val target = listOf(relay)
-        val gh = if (lat != null && lon != null) Geohash.encode(lat, lon, precision = 5) else null
+        val effectiveIsPrivate = isPrivate
+        val effectiveLat = if (effectiveIsPrivate) null else lat
+        val effectiveLon = if (effectiveIsPrivate) null else lon
+        val gh = if (effectiveLat != null && effectiveLon != null) Geohash.encode(effectiveLat, effectiveLon, precision = 5) else null
         val tagList = parseTagsInput(tagsRaw)
-        val finalUsername: String? = if (isPrivate) {
+        val finalUsername: String? = if (effectiveIsPrivate) {
             null
         } else {
             val clean = normalizeUsername(usernameRaw)
@@ -2864,7 +2989,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             listOf("t", "mariagram-group"),
             listOf("client", MARIAGRAM_CLIENT)
         )
-        if (isPrivate) {
+        if (effectiveIsPrivate) {
             metaTags.add(listOf("private"))
         } else {
             metaTags.add(listOf("public"))
@@ -2886,7 +3011,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         ).sign(sec)
         if (metaEvent != null) relayPool.publish(metaEvent, target)
 
-        if (!isPrivate && (gh != null || tagList.isNotEmpty())) {
+        if (!effectiveIsPrivate && (gh != null || tagList.isNotEmpty())) {
             val announceTags = mutableListOf(
                 listOf("t", MARIAGRAM_NETWORK_TAG),
                 listOf("t", "mariagram-group"),
@@ -2919,20 +3044,20 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             groupId = groupId,
             name = title.trim(),
             username = finalUsername,
-            isPrivate = isPrivate,
+            isPrivate = effectiveIsPrivate,
             memberCount = members.size,
             isChannel = isChannel,
             isJoined = true,
             geohash = gh,
-            latitude = lat,
-            longitude = lon,
+            latitude = effectiveLat,
+            longitude = effectiveLon,
             ownerPubkey = selfPub,
             isBroadcastOnly = isChannel,
             tags = serializeTags(tagList),
             isMariagramGroup = true
         )
         db.groupDao().upsert(groupEntity)
-        if (!isPrivate) {
+        if (!effectiveIsPrivate) {
             publishGroupDirectoryCard(groupEntity)
         }
         db.groupDao().clearMembers(chatKey)
@@ -3386,6 +3511,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             createdAt = NostrEvent.unixNow()
         )
         db.botAppDao().upsert(bot)
+        runCatching { refreshAuraSnapshots() }
         bot
     }
 
@@ -3437,6 +3563,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         )
         db.botAppDao().upsert(bot)
         _actionNotice.value = "Created flow bot ${bot.name}"
+        runCatching { refreshAuraSnapshots() }
         bot
     }
 
@@ -3479,6 +3606,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         )
         db.botAppDao().upsert(copy)
         _actionNotice.value = "Cloned ${src.name} — edit its flow blocks to customize!"
+        runCatching { refreshAuraSnapshots() }
         copy
     }
 
@@ -3495,6 +3623,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     suspend fun deleteBotOrApp(botId: String) = withContext(Dispatchers.IO) {
         db.botAppDao().deleteById(botId)
         _actionNotice.value = "Bot / Mini-App deleted"
+        runCatching { refreshAuraSnapshots() }
     }
 
     suspend fun updateBotHighScore(botId: String, score: Int) = withContext(Dispatchers.IO) {

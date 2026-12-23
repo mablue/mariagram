@@ -796,4 +796,42 @@
     <string name="accounts_import_key_optional">کلید قبلی nsec یا hex (اختیاری)</string>
     <string name="accounts_create_confirm">افزودن حساب</string>
     <string name="selftest_bug_button_cd">اجرای تست کامل سوسک (سندباکس)</string>
+
+    <!-- دوژوی هاله و حلقه‌های کمربندی اعتبار -->
+    <string name="aura_dojo_title">دوژوی هاله</string>
+    <string name="aura_dojo_subtitle">با فعالیت واقعی کمربند بگیر — ۱۰۰٪ رایگان</string>
+    <string name="aura_settings_card_hint">برای امتحان کمربندها، مأموریت‌های آموزشی و رتبه‌بندی لمس کن</string>
+    <string name="aura_streak_label">استریک روزانه</string>
+    <string name="aura_streak_days">استریک %1$d روزه</string>
+    <string name="aura_preview_needed_xp">پیش‌نمایش · %1$d امتیاز تا آزاد شدن</string>
+    <string name="aura_next_goal_xp">کمربند بعدی در %1$d XP</string>
+    <string name="aura_max_rank_reached">بالاترین مقام افسانه‌ای باز شد!</string>
+    <string name="aura_stat_likes">لایک‌ها</string>
+    <string name="aura_stat_quests">مأموریت</string>
+    <string name="aura_stat_age">سابقه</string>
+    <string name="aura_belt_ladder_title">نردبان کمربندها (روی آواتارت امتحان کن)</string>
+    <string name="aura_tab_quests">مأموریت‌ها</string>
+    <string name="aura_tab_score">امتیازها</string>
+    <string name="aura_tab_leaders">برترین‌ها</string>
+    <string name="aura_filter_all">همه</string>
+    <string name="aura_filter_active">فعال</string>
+    <string name="aura_filter_done">انجام‌شده</string>
+    <string name="aura_breakdown_note">سیستم ضداسپم: پیام زیاد به‌تنهایی امتیاز زیادی نمی‌دهد؛ لایک واقعی، استوری، پروفایل کامل، سابقه حضور و استریک روزانه اعتبار واقعی می‌سازند.</string>
+    <string name="aura_cat_likes">لایک‌های جامعه</string>
+    <string name="aura_cat_messages">پیام‌ها (ضداسپم)</string>
+    <string name="aura_cat_stories">استوری‌ها</string>
+    <string name="aura_cat_community">گروه، مخاطب و ربات</string>
+    <string name="aura_cat_identity">پروفایل و آواتار</string>
+    <string name="aura_cat_longevity">سابقه در شبکه</string>
+    <string name="aura_cat_streak">استریک روزانه</string>
+    <string name="aura_cat_security">بکاپ کلید امن</string>
+    <string name="aura_cat_quests">مأموریت‌های انجام‌شده</string>
+    <string name="aura_leaderboard_empty">کاربرانی که در شبکه می‌بینی خودکار اینجا رتبه‌بندی می‌شوند.</string>
+    <string name="aura_you_tag">تو</string>
+    <string name="aura_rankup_title">کمربند جدید باز شد!</string>
+    <string name="aura_remaining_xp">%1$d امتیاز تا %2$s</string>
+    <string name="aura_back_to_my_belt">بازگشت به کمربند من</string>
+    <string name="aura_stat_mastery">تسلط</string>
+    <string name="aura_next_mission_badge">مأموریت بعدی · +%1$d XP</string>
+    <string name="aura_mastery_caption">%1$d٪ از کل اعتبار شبکه</string>
 </resources>

@@ -58,6 +58,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.runtime.collectAsState
+import com.example.aura.AuraAvatarRing
+import com.example.aura.AuraBelt
+import com.example.aura.AuraStore
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -175,7 +179,8 @@ fun NostrAvatar(
     isChannel: Boolean = false,
     avatarJson: String? = null,
     preferFullBody: Boolean = false,
-    allowExternalPhoto: Boolean = true
+    allowExternalPhoto: Boolean = true,
+    showAuraRing: Boolean = true
 ) {
     val palette = listOf(
         Color(0xFFFF885E) to Color(0xFFFF516A),
@@ -226,13 +231,24 @@ fun NostrAvatar(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(pair.first, pair.second))),
-        contentAlignment = Alignment.Center
+    val auraSnapshots by AuraStore.snapshots.collectAsState()
+    val auraBelt = if (showAuraRing && !isGroup && !isChannel && !isSavedMessages && seed.length == 64) {
+        auraSnapshots[seed]?.belt ?: AuraBelt.NONE
+    } else {
+        AuraBelt.NONE
+    }
+
+    AuraAvatarRing(
+        belt = auraBelt,
+        avatarSize = size
     ) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(pair.first, pair.second))),
+            contentAlignment = Alignment.Center
+        ) {
         when {
             isSavedMessages -> {
                 Icon(
@@ -280,6 +296,7 @@ fun NostrAvatar(
                     modifier = Modifier.matchParentSize()
                 )
             }
+        }
         }
     }
 }

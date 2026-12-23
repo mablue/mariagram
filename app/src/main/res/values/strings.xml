@@ -796,4 +796,42 @@
     <string name="accounts_import_key_optional">Existing nsec / hex (optional)</string>
     <string name="accounts_create_confirm">Add account</string>
     <string name="selftest_bug_button_cd">Run full sandbox self-test</string>
+
+    <!-- Aura Dojo & Merit Belt Rings -->
+    <string name="aura_dojo_title">Aura Dojo</string>
+    <string name="aura_dojo_subtitle">Earn belt rings through real activity — 100% free</string>
+    <string name="aura_settings_card_hint">Tap to preview belts, view interactive missions &amp; live leaderboard</string>
+    <string name="aura_streak_label">Daily streak</string>
+    <string name="aura_streak_days">%1$d day streak</string>
+    <string name="aura_preview_needed_xp">Preview · Need +%1$d XP to unlock</string>
+    <string name="aura_next_goal_xp">Next belt at %1$d XP</string>
+    <string name="aura_max_rank_reached">Legendary rank unlocked!</string>
+    <string name="aura_stat_likes">Likes</string>
+    <string name="aura_stat_quests">Missions</string>
+    <string name="aura_stat_age">Age</string>
+    <string name="aura_belt_ladder_title">Belt Ladder (tap to try on your avatar)</string>
+    <string name="aura_tab_quests">Missions</string>
+    <string name="aura_tab_score">Breakdown</string>
+    <string name="aura_tab_leaders">Leaders</string>
+    <string name="aura_filter_all">All</string>
+    <string name="aura_filter_active">Active</string>
+    <string name="aura_filter_done">Done</string>
+    <string name="aura_breakdown_note">Anti-spam scoring: messages have diminishing returns while real likes, stories, profile trust, longevity, and daily streaks build lasting credibility.</string>
+    <string name="aura_cat_likes">Community Likes</string>
+    <string name="aura_cat_messages">Messages (anti-spam curve)</string>
+    <string name="aura_cat_stories">Stories Shared</string>
+    <string name="aura_cat_community">Groups, Contacts &amp; Bots</string>
+    <string name="aura_cat_identity">Profile &amp; Avatar</string>
+    <string name="aura_cat_longevity">Network Longevity</string>
+    <string name="aura_cat_streak">Daily Streak</string>
+    <string name="aura_cat_security">Key Backup</string>
+    <string name="aura_cat_quests">Completed Missions</string>
+    <string name="aura_leaderboard_empty">Peers you interact with will appear here automatically.</string>
+    <string name="aura_you_tag">You</string>
+    <string name="aura_rankup_title">New Belt Unlocked!</string>
+    <string name="aura_remaining_xp">%1$d XP to %2$s</string>
+    <string name="aura_back_to_my_belt">Back to my belt</string>
+    <string name="aura_stat_mastery">Mastery</string>
+    <string name="aura_next_mission_badge">NEXT MISSION · +%1$d XP</string>
+    <string name="aura_mastery_caption">%1$d%% of total network mastery</string>
 </resources>

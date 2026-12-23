@@ -26,6 +26,9 @@ interface ProfileDao {
     @Query("SELECT * FROM profiles WHERE LOWER(username) = LOWER(:handle) AND pubkey != :excludePubkey ORDER BY updatedAt ASC LIMIT 1")
     suspend fun findConflictingUsername(handle: String, excludePubkey: String): ProfileEntity?
 
+    @Query("SELECT * FROM profiles")
+    suspend fun getAll(): List<ProfileEntity>
+
     @Query("SELECT pubkey FROM profiles")
     suspend fun getAllPubkeys(): List<String>
 
@@ -190,6 +193,9 @@ interface MessageDao {
     @Query("SELECT DISTINCT dialogKey FROM messages WHERE isOutgoing = 1")
     suspend fun getDialogsWithOutgoing(): List<String>
 
+    @Query("SELECT senderPubkey AS pubkey, COUNT(*) AS cnt, MIN(dateSec) AS firstSec FROM messages WHERE isSpamQuarantined = 0 GROUP BY senderPubkey")
+    suspend fun getAuraMessageStats(): List<AuraActivityRow>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(message: MessageEntity): Long
 
@@ -264,6 +270,9 @@ interface StoryDao {
 
     @Query("SELECT eventId FROM stories WHERE pubkey = :pubkey LIMIT 50")
     suspend fun getEventIdsByPubkey(pubkey: String): List<String>
+
+    @Query("SELECT pubkey AS pubkey, COUNT(*) AS cnt, COALESCE(SUM(likeCount), 0) AS totalLikes, MIN(createdAt) AS firstSec FROM stories GROUP BY pubkey")
+    suspend fun getAuraStoryStats(): List<AuraStoryStatsRow>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(story: StoryEntity)

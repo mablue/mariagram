@@ -43,6 +43,18 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.MilitaryTech
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import com.example.aura.AuraBelt
+import com.example.aura.AuraBeltPill
+import com.example.aura.AuraEngine
+import com.example.aura.AuraMiniBeltBar
+import com.example.aura.AuraQuest
+import com.example.aura.AuraQuestAction
+import com.example.aura.AuraStore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Hub
@@ -1360,7 +1372,10 @@ fun SettingsTab(
     onReportTarget: (String, String, String, String, String, Boolean) -> Unit = { _, _, _, _, _, _ -> },
     onSetPasscode: (String?) -> Unit,
     onLogout: () -> Unit,
-    onForgetEverythingAndVanish: () -> Unit
+    onForgetEverythingAndVanish: () -> Unit,
+    onOpenAuraDojo: () -> Unit = {},
+    pendingAuraAction: AuraQuestAction? = null,
+    onConsumeAuraAction: () -> Unit = {}
 ) {
     val tg = LocalTelegramColors.current
     val context = LocalContext.current
@@ -1392,6 +1407,29 @@ fun SettingsTab(
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmVanish by remember { mutableStateOf(false) }
+    val selfAuraSnapshot by AuraStore.selfSnapshot.collectAsState()
+
+    LaunchedEffect(pendingAuraAction) {
+        when (pendingAuraAction) {
+            AuraQuestAction.EDIT_PROFILE -> {
+                showEditProfile = true
+                onConsumeAuraAction()
+            }
+            AuraQuestAction.AVATAR_STUDIO -> {
+                showAvatarStudio = true
+                onConsumeAuraAction()
+            }
+            AuraQuestAction.BACKUP_NSEC -> {
+                showAegisVaultSheet = true
+                onConsumeAuraAction()
+            }
+            AuraQuestAction.CREATE_BOT -> {
+                showBotStudio = true
+                onConsumeAuraAction()
+            }
+            else -> Unit
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -1544,6 +1582,120 @@ fun SettingsTab(
                             Icon(Icons.Filled.Style, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.settings_customize_avatar))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        val curBelt = selfAuraSnapshot?.belt ?: AuraBelt.NONE
+                        val curXp = selfAuraSnapshot?.totalXp ?: 0
+                        val curStreak = selfAuraSnapshot?.streakDays ?: 0
+                        val curProgress = selfAuraSnapshot?.progressToNext ?: 0f
+                        val doneIds = selfAuraSnapshot?.completedQuestIds ?: emptySet()
+                        val doneQuests = doneIds.size
+                        val nextRec = remember(doneIds) { AuraEngine.nextRecommendedQuest(doneIds) }
+                        val barBrush = when (curBelt) {
+                            AuraBelt.COSMIC_PRISM -> Brush.horizontalGradient(
+                                listOf(Color(0xFF7C4DFF), Color(0xFF00E5FF), Color(0xFFFF66C4))
+                            )
+                            AuraBelt.GOLDEN_GRANDMASTER -> Brush.horizontalGradient(
+                                listOf(Color(0xFFFF8F00), Color(0xFFFFE57F), Color(0xFFFFC107))
+                            )
+                            AuraBelt.NONE -> Brush.horizontalGradient(
+                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                            )
+                            AuraBelt.BLACK_DAN_1, AuraBelt.BLACK_DAN_3, AuraBelt.BLACK_DAN_5 -> Brush.horizontalGradient(
+                                listOf(Color(0xFFFFB300), Color(0xFFFFE082))
+                            )
+                            else -> Brush.horizontalGradient(
+                                listOf(Color(curBelt.primaryHex), Color(curBelt.secondaryHex))
+                            )
+                        }
+                        Surface(
+                            onClick = onOpenAuraDojo,
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (curBelt == AuraBelt.NONE) {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            } else {
+                                Color(curBelt.secondaryHex).copy(alpha = 0.12f)
+                            },
+                            border = BorderStroke(
+                                1.1.dp,
+                                if (curBelt == AuraBelt.NONE) {
+                                    tg.divider
+                                } else {
+                                    Color(curBelt.primaryHex).copy(alpha = 0.78f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_aura_dojo_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    AuraBeltPill(
+                                        belt = curBelt,
+                                        totalXp = curXp,
+                                        appLanguage = appLanguage,
+                                        streakDays = curStreak
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "$doneQuests/${AuraQuest.entries.size}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = tg.textSecondary
+                                        )
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = tg.textSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    AuraMiniBeltBar(belt = curBelt, width = 38.dp, height = 8.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(tg.divider)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(curProgress.coerceIn(0f, 1f))
+                                                .height(7.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(barBrush)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (nextRec != null) {
+                                        "${nextRec.title(appLanguage)} (+${nextRec.xpReward} XP)"
+                                    } else {
+                                        stringResource(R.string.aura_settings_card_hint)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (nextRec != null) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (nextRec != null) MaterialTheme.colorScheme.primary else tg.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         Spacer(Modifier.height(12.dp))
                         Text(

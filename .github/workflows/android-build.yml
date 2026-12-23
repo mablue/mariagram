@@ -348,15 +348,106 @@ jobs:
         env:
           VERSION_NAME: ${{ needs.version.outputs.version_name }}
         run: |
+          set -euo pipefail
           npm version --no-git-tag-version "$VERSION_NAME" --allow-same-version
           npm install
           npx electron-builder --linux AppImage deb
-          npx electron-builder --linux rpm || {
-            echo "::group::Verbose RPM diagnostics"
-            DEBUG=electron-builder npx electron-builder --linux rpm || true
-            echo "::endgroup::"
-            exit 1
-          }
+          # Compatibility wrapper for RPM 4.20+ (translates legacy fpm --define "buildroot <dir>" to --buildroot <dir>)
+          WRAP_DIR="${RUNNER_TEMP}/rpmbuild-wrap"
+          mkdir -p "$WRAP_DIR"
+          cat > "$WRAP_DIR/rpmbuild" <<'WRAP'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          WRAP_SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+          CLEAN_PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$WRAP_SELF_DIR" | paste -sd:)"
+          ARGS=()
+          while [[ $# -gt 0 ]]; do
+            if [[ "$1" == "--define" && $# -ge 2 && "$2" =~ ^buildroot[[:space:]]+(.+)$ ]]; then
+              ARGS+=("--buildroot" "${BASH_REMATCH[1]}")
+              shift 2
+            elif [[ "$1" == "--define" && $# -ge 2 && "$2" =~ ^buildroot=(.+)$ ]]; then
+              ARGS+=("--buildroot" "${BASH_REMATCH[1]}")
+              shift 2
+            else
+              ARGS+=("$1")
+              shift
+            fi
+          done
+          exec env PATH="$CLEAN_PATH" rpmbuild "${ARGS[@]}"
+          WRAP
+          chmod +x "$WRAP_DIR/rpmbuild"
+          if ! PATH="$WRAP_DIR:$PATH" npx electron-builder --linux rpm; then
+            echo "::warning::electron-builder rpm target failed; packaging RPM directly from dist/linux-unpacked via native rpmbuild."
+            RPM_TOP="${RUNNER_TEMP}/mariagram-rpm"
+            STAGE_DIR="${RUNNER_TEMP}/mariagram-rpm-stage"
+            RPM_VER="${VERSION_NAME//-/.}"
+            rm -rf "$RPM_TOP" "$STAGE_DIR"
+            mkdir -p "$RPM_TOP/SPECS" "$RPM_TOP/RPMS/x86_64" "$RPM_TOP/SRPMS" "$RPM_TOP/BUILD" \
+              "$STAGE_DIR/opt/Mariagram" "$STAGE_DIR/usr/bin" "$STAGE_DIR/usr/share/applications"
+            cp -a dist/linux-unpacked/. "$STAGE_DIR/opt/Mariagram/"
+            ln -sf /opt/Mariagram/mariagram-desktop "$STAGE_DIR/usr/bin/mariagram-desktop"
+            cat > "$STAGE_DIR/usr/share/applications/mariagram-desktop.desktop" <<'DESK'
+          [Desktop Entry]
+          Name=Mariagram
+          Exec=/opt/Mariagram/mariagram-desktop %U
+          Terminal=false
+          Type=Application
+          Icon=mariagram-desktop
+          StartupWMClass=Mariagram
+          Comment=Encrypted Nostr Messenger & WebRTC Conference
+          Categories=Network;
+          DESK
+            ICON_SRC=$(find ../../app/src/main/res -name "ic_launcher*.png" 2>/dev/null | sort | tail -n 1 || true)
+            ICON_ENTRY=""
+            if [ -n "$ICON_SRC" ]; then
+              mkdir -p "$STAGE_DIR/usr/share/icons/hicolor/256x256/apps"
+              cp -f "$ICON_SRC" "$STAGE_DIR/usr/share/icons/hicolor/256x256/apps/mariagram-desktop.png"
+              ICON_ENTRY="/usr/share/icons/hicolor/256x256/apps/mariagram-desktop.png"
+            fi
+            cat > "$RPM_TOP/SPECS/mariagram-desktop.spec" <<SPEC
+          Name: mariagram-desktop
+          Version: ${RPM_VER}
+          Release: 1
+          Summary: Encrypted Nostr Messenger & WebRTC Conference
+          License: Proprietary
+          URL: https://mariagram.app
+          AutoReqProv: no
+          %define _build_id_links none
+          %define __os_install_post %{nil}
+          %define _rpmfilename %%{ARCH}/%%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm
+
+          %description
+          Cross-platform encrypted Nostr messaging and WebRTC audio/video conference companion.
+
+          %prep
+
+          %build
+
+          %install
+          rm -rf "%{buildroot}"
+          mkdir -p "%{buildroot}"
+          cp -a "%{_stagedir}/." "%{buildroot}/"
+          if [ -f "%{buildroot}/opt/Mariagram/chrome-sandbox" ]; then
+            chmod 4755 "%{buildroot}/opt/Mariagram/chrome-sandbox"
+          fi
+
+          %files
+          %defattr(-,root,root,-)
+          /opt/Mariagram
+          /usr/bin/mariagram-desktop
+          /usr/share/applications/mariagram-desktop.desktop
+          SPEC
+            if [ -n "$ICON_ENTRY" ]; then
+              echo "$ICON_ENTRY" >> "$RPM_TOP/SPECS/mariagram-desktop.spec"
+            fi
+            rpmbuild -bb --target x86_64 \
+              --define "_topdir $RPM_TOP" \
+              --define "_stagedir $STAGE_DIR" \
+              "$RPM_TOP/SPECS/mariagram-desktop.spec"
+            mkdir -p dist
+            rm -f dist/*.rpm
+            cp -f "$RPM_TOP"/RPMS/x86_64/*.rpm dist/
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: mariagram-v${{ needs.version.outputs.version_name }}-code${{ needs.version.outputs.version_code }}-linux
@@ -424,8 +515,12 @@ jobs:
         run: |
           npm version --no-git-tag-version "$VERSION_NAME" --allow-same-version
           npm install
-          npx cap add ios || true
-          npx cap sync ios
+          if [ ! -d ios/App/App.xcworkspace ]; then
+            npx cap add ios
+            npx cap copy ios
+          else
+            npx cap sync ios
+          fi
           PLIST="ios/App/App/Info.plist"
           /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Mariagram uses the camera for video calls and conferences.'" "$PLIST" || true
           /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Mariagram uses the microphone for audio and video calls.'" "$PLIST" || true
@@ -435,13 +530,23 @@ jobs:
             -scheme App \
             -configuration Release \
             -sdk iphoneos \
+            -destination "generic/platform=iOS" \
             -derivedDataPath build \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             clean build
+          APP_PATH="build/Build/Products/Release-iphoneos/App.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "::error::Expected iOS app bundle not found at $APP_PATH"
+            ls -la build/Build/Products/ 2>/dev/null || true
+            exit 1
+          fi
           mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/App.app Payload/
+          cp -r "$APP_PATH" Payload/
           zip -r "Mariagram-v${VERSION_NAME}-unsigned.ipa" Payload
       - uses: actions/upload-artifact@v4
         with:

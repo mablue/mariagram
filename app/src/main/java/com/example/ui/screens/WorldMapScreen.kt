@@ -169,7 +169,10 @@ fun WorldMapScreen(
     mapEvents: List<com.example.data.MapEventPin> = emptyList(),
     onCreateMapEvent: (String, String, com.example.data.MapEventCategory, Double, Double, Int) -> Unit = { _, _, _, _, _, _ -> },
     onToggleMapEventRsvp: (String) -> Unit = {},
-    onReportTarget: (String, String, String, String, String, Boolean) -> Unit
+    onReportTarget: (String, String, String, String, String, Boolean) -> Unit,
+    appLanguage: String = "en",
+    onCreatePrivateGroup: (String, String) -> Unit = { _, _ -> },
+    onNotify: (String) -> Unit = {}
 ) {
     val tg = LocalTelegramColors.current
     val context = LocalContext.current

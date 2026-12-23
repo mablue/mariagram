@@ -248,3 +248,16 @@ data class DialogSummaryRow(
     val lastMediaId: String?,
     val unreadCount: Int
 )
+
+data class AuraActivityRow(
+    val pubkey: String,
+    val cnt: Int,
+    val firstSec: Long
+)
+
+data class AuraStoryStatsRow(
+    val pubkey: String,
+    val cnt: Int,
+    val totalLikes: Int,
+    val firstSec: Long
+)
