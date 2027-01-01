@@ -36,7 +36,7 @@ enum class AuraBelt(
         subtitleAr = "لا حلقة بعد — ابدأ أول مهمة"
     ),
     WHITE(
-        minXp = 40,
+        minXp = 10,
         danPips = 0,
         primaryHex = 0xFFF7F9FC,
         secondaryHex = 0xFFBAC8DA,
@@ -50,7 +50,7 @@ enum class AuraBelt(
         subtitleAr = "أول خطوة في الشبكة"
     ),
     YELLOW(
-        minXp = 130,
+        minXp = 400,
         danPips = 0,
         primaryHex = 0xFFFFE566,
         secondaryHex = 0xFFF29F05,
@@ -64,7 +64,7 @@ enum class AuraBelt(
         subtitleAr = "شرارة الحضور النشط"
     ),
     GREEN(
-        minXp = 280,
+        minXp = 1000,
         danPips = 0,
         primaryHex = 0xFF56E39F,
         secondaryHex = 0xFF129460,
@@ -78,7 +78,7 @@ enum class AuraBelt(
         subtitleAr = "نمو وبناء الثقة"
     ),
     BLUE(
-        minXp = 520,
+        minXp = 1900,
         danPips = 0,
         primaryHex = 0xFF58B9FF,
         secondaryHex = 0xFF1558CE,
@@ -92,7 +92,7 @@ enum class AuraBelt(
         subtitleAr = "صوت موثوق متنامٍ"
     ),
     RED(
-        minXp = 850,
+        minXp = 3100,
         danPips = 0,
         primaryHex = 0xFFFF5E6C,
         secondaryHex = 0xFFA91532,
@@ -106,7 +106,7 @@ enum class AuraBelt(
         subtitleAr = "مخضرم نشط في الشبكة"
     ),
     BLACK_DAN_1(
-        minXp = 1300,
+        minXp = 4600,
         danPips = 1,
         primaryHex = 0xFF2D313D,
         secondaryHex = 0xFF0A0C10,
@@ -120,7 +120,7 @@ enum class AuraBelt(
         subtitleAr = "ركيزة معترف بها"
     ),
     BLACK_DAN_3(
-        minXp = 1950,
+        minXp = 6500,
         danPips = 3,
         primaryHex = 0xFF252934,
         secondaryHex = 0xFF080A0D,
@@ -134,7 +134,7 @@ enum class AuraBelt(
         subtitleAr = "أستاذ المساهمة والثقة"
     ),
     BLACK_DAN_5(
-        minXp = 2750,
+        minXp = 8800,
         danPips = 5,
         primaryHex = 0xFF1A1D26,
         secondaryHex = 0xFF050608,
@@ -148,7 +148,7 @@ enum class AuraBelt(
         subtitleAr = "حارس نخبة الشبكة"
     ),
     GOLDEN_GRANDMASTER(
-        minXp = 3800,
+        minXp = 11500,
         danPips = 5,
         primaryHex = 0xFFFFE57F,
         secondaryHex = 0xFFD98200,
@@ -162,7 +162,7 @@ enum class AuraBelt(
         subtitleAr = "هالة الذهب السائل المضيئة"
     ),
     COSMIC_PRISM(
-        minXp = 5200,
+        minXp = 15000,
         danPips = 5,
         primaryHex = 0xFF8C6BFF,
         secondaryHex = 0xFF00E5FF,
@@ -249,7 +249,7 @@ enum class AuraQuest(
 ) {
     COMPLETE_NAME_BIO(
         id = "complete_name_bio",
-        xpReward = 40,
+        xpReward = 20,
         action = AuraQuestAction.EDIT_PROFILE,
         titleEn = "Introduce Yourself",
         titleFa = "معرفی خودت",
@@ -263,7 +263,7 @@ enum class AuraQuest(
     ),
     CUSTOM_AVATAR(
         id = "custom_avatar",
-        xpReward = 50,
+        xpReward = 25,
         action = AuraQuestAction.AVATAR_STUDIO,
         titleEn = "Sculpt Your Avatar",
         titleFa = "ساخت آواتار اختصاصی",
@@ -277,7 +277,7 @@ enum class AuraQuest(
     ),
     CLAIM_HANDLE(
         id = "claim_handle",
-        xpReward = 45,
+        xpReward = 20,
         action = AuraQuestAction.EDIT_PROFILE,
         titleEn = "Claim a @username",
         titleFa = "ثبت نام کاربری @",
@@ -291,7 +291,7 @@ enum class AuraQuest(
     ),
     FIRST_MESSAGE(
         id = "first_message",
-        xpReward = 35,
+        xpReward = 15,
         action = AuraQuestAction.OPEN_CHATS,
         titleEn = "Spark a Conversation",
         titleFa = "شروع اولین گفتگو",
@@ -305,7 +305,7 @@ enum class AuraQuest(
     ),
     FIRST_STORY(
         id = "first_story",
-        xpReward = 75,
+        xpReward = 30,
         action = AuraQuestAction.POST_STORY,
         titleEn = "Share a Live Story",
         titleFa = "انتشار اولین استوری",
@@ -319,7 +319,7 @@ enum class AuraQuest(
     ),
     ADD_CONTACT(
         id = "add_contact",
-        xpReward = 50,
+        xpReward = 20,
         action = AuraQuestAction.OPEN_CONTACTS,
         titleEn = "Build Your Circle",
         titleFa = "افزودن مخاطب معتمد",
@@ -333,7 +333,7 @@ enum class AuraQuest(
     ),
     JOIN_OR_CREATE_GROUP(
         id = "join_or_create_group",
-        xpReward = 65,
+        xpReward = 30,
         action = AuraQuestAction.OPEN_CHATS,
         titleEn = "Enter a Community",
         titleFa = "ورود یا ساخت گروه",
@@ -347,7 +347,7 @@ enum class AuraQuest(
     ),
     BACKUP_NSEC(
         id = "backup_nsec",
-        xpReward = 100,
+        xpReward = 40,
         action = AuraQuestAction.BACKUP_NSEC,
         titleEn = "Protect Your Keys",
         titleFa = "پشتیبان‌گیری از کلید",
@@ -361,7 +361,7 @@ enum class AuraQuest(
     ),
     PIN_WORLD_MAP(
         id = "pin_world_map",
-        xpReward = 60,
+        xpReward = 30,
         action = AuraQuestAction.OPEN_MAP,
         titleEn = "Drop a Map Pin",
         titleFa = "ثبت مکان روی نقشه",
@@ -375,7 +375,7 @@ enum class AuraQuest(
     ),
     CREATE_BOT(
         id = "create_bot",
-        xpReward = 120,
+        xpReward = 110,
         action = AuraQuestAction.CREATE_BOT,
         titleEn = "Launch a Bot or Game",
         titleFa = "ساخت ربات یا مینی‌اپ",
@@ -389,7 +389,7 @@ enum class AuraQuest(
     ),
     KEEP_STREAK_3(
         id = "keep_streak_3",
-        xpReward = 80,
+        xpReward = 90,
         action = AuraQuestAction.OPEN_CHATS,
         titleEn = "3-Day Activity Streak",
         titleFa = "استریک ۳ روزه حضور",
@@ -403,7 +403,7 @@ enum class AuraQuest(
     ),
     CONVERSATION_PRO(
         id = "conversation_pro",
-        xpReward = 60,
+        xpReward = 50,
         action = AuraQuestAction.OPEN_CHATS,
         titleEn = "Active Conversationalist",
         titleFa = "هم‌صحبت فعال",
@@ -417,7 +417,7 @@ enum class AuraQuest(
     ),
     KEEP_STREAK_7(
         id = "keep_streak_7",
-        xpReward = 120,
+        xpReward = 220,
         action = AuraQuestAction.OPEN_CHATS,
         titleEn = "7-Day Iron Discipline",
         titleFa = "استریک ۷ روزه فولادین",
@@ -431,7 +431,7 @@ enum class AuraQuest(
     ),
     SOCIAL_STAR(
         id = "social_star",
-        xpReward = 110,
+        xpReward = 140,
         action = AuraQuestAction.POST_STORY,
         titleEn = "Earn 5 Community Likes",
         titleFa = "دریافت ۵ لایک از کاربران",
@@ -547,14 +547,14 @@ data class AuraSnapshot(
 }
 
 object AuraEngine {
-    const val MAX_IDENTITY_XP = 240
-    const val MAX_LIKES_XP = 1500
-    const val MAX_MESSAGES_XP = 650
-    const val MAX_STORIES_XP = 650
-    const val MAX_COMMUNITY_XP = 800
-    const val MAX_LONGEVITY_XP = 900
-    const val MAX_STREAK_XP = 650
-    const val MAX_SECURITY_XP = 120
+    const val MAX_IDENTITY_XP = 140
+    const val MAX_LIKES_XP = 5000
+    const val MAX_MESSAGES_XP = 2400
+    const val MAX_STORIES_XP = 2400
+    const val MAX_COMMUNITY_XP = 2200
+    const val MAX_LONGEVITY_XP = 3600
+    const val MAX_STREAK_XP = 2400
+    const val MAX_SECURITY_XP = 50
     val MAX_QUESTS_XP: Int get() = AuraQuest.entries.sumOf { it.xpReward }
     val TOTAL_MAX_XP: Int
         get() = MAX_IDENTITY_XP +
@@ -596,40 +596,40 @@ object AuraEngine {
         includeSelfQuests: Boolean = true
     ): AuraSnapshot {
         val identityXp = (
-            (if (input.hasName) 30 else 0) +
-                (if (input.hasBio) 30 else 0) +
-                (if (input.hasUsername) 45 else 0) +
-                (if (input.hasCustomAvatar) 60 else 0) +
-                (if (input.hasNip05OrRelays) 35 else 0) +
-                (if (input.hasMapPin) 40 else 0)
+            (if (input.hasName) 15 else 0) +
+                (if (input.hasBio) 15 else 0) +
+                (if (input.hasUsername) 25 else 0) +
+                (if (input.hasCustomAvatar) 30 else 0) +
+                (if (input.hasNip05OrRelays) 20 else 0) +
+                (if (input.hasMapPin) 35 else 0)
             ).coerceAtMost(MAX_IDENTITY_XP)
 
         val likesXp = (
-            input.profileLikesReceived.coerceAtLeast(0) * 18 +
-                input.storyLikesReceived.coerceAtLeast(0) * 14 +
-                input.botLikesReceived.coerceAtLeast(0) * 16 +
-                input.groupLikesReceived.coerceAtLeast(0) * 12
+            input.profileLikesReceived.coerceAtLeast(0) * 25 +
+                input.storyLikesReceived.coerceAtLeast(0) * 18 +
+                input.botLikesReceived.coerceAtLeast(0) * 22 +
+                input.groupLikesReceived.coerceAtLeast(0) * 16
             ).coerceAtMost(MAX_LIKES_XP)
 
         // Diminishing square-root curve resists message spamming.
         val messagesXp = min(
             MAX_MESSAGES_XP,
-            (sqrt(input.messagesSent.coerceAtLeast(0).toDouble()) * 30.0).toInt()
+            (sqrt(input.messagesSent.coerceAtLeast(0).toDouble()) * 35.0).toInt()
         )
         val storiesXp = min(
             MAX_STORIES_XP,
-            (sqrt(input.storiesPosted.coerceAtLeast(0).toDouble()) * 95.0).toInt()
+            (sqrt(input.storiesPosted.coerceAtLeast(0).toDouble()) * 60.0).toInt()
         )
 
         val communityXp = (
-            input.groupsJoined.coerceAtLeast(0) * 40 +
-                input.groupsOwned.coerceAtLeast(0) * 100 +
-                input.contactsCount.coerceAtLeast(0) * 25 +
-                input.botsCreated.coerceAtLeast(0) * 140
+            input.groupsJoined.coerceAtLeast(0) * 25 +
+                input.groupsOwned.coerceAtLeast(0) * 120 +
+                input.contactsCount.coerceAtLeast(0) * 15 +
+                input.botsCreated.coerceAtLeast(0) * 120
             ).coerceAtMost(MAX_COMMUNITY_XP)
 
-        val longevityXp = (input.accountAgeDays.coerceAtLeast(0) * 10).coerceAtMost(MAX_LONGEVITY_XP)
-        val streakXp = (input.streakDays.coerceAtLeast(0) * 28).coerceAtMost(MAX_STREAK_XP)
+        val longevityXp = (input.accountAgeDays.coerceAtLeast(0) * 12).coerceAtMost(MAX_LONGEVITY_XP)
+        val streakXp = (input.streakDays.coerceAtLeast(0) * 25).coerceAtMost(MAX_STREAK_XP)
         val securityXp = if (input.nsecBackedUp) MAX_SECURITY_XP else 0
 
         val completedIds = if (includeSelfQuests) {

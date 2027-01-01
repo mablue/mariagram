@@ -143,6 +143,21 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
 
+            override fun onRenegotiationOffer(sdp: String, isVideo: Boolean) {
+                val cur = _activeCall.value
+                if (cur.callId.isBlank() || cur.peerPubkey.isBlank()) return
+                if (cur.phase == com.example.call.CallPhase.IDLE || cur.phase == com.example.call.CallPhase.ENDED) return
+                val sig = com.example.call.CallSignal(
+                    callId = cur.callId,
+                    type = com.example.call.CallSignalType.OFFER,
+                    sdp = sdp,
+                    isVideo = isVideo || cur.isVideoCall || cur.isCameraOn,
+                    isCameraOn = cur.isCameraOn,
+                    roomId = cur.roomId.ifBlank { null }
+                )
+                viewModelScope.launch { broadcastToCallPeers(cur, sig) }
+            }
+
             override fun onLocalSpeakingChanged(speaking: Boolean) {
                 val cur = _activeCall.value
                 if (cur.phase != com.example.call.CallPhase.ACTIVE) return
@@ -185,6 +200,11 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repo.turnConfig.collect { cfg ->
                 callEngine.updateTurnConfig(cfg)
+            }
+        }
+        viewModelScope.launch {
+            _activeDialogKey.collect { key ->
+                repo.setActiveDialogKey(key)
             }
         }
     }
@@ -1316,7 +1336,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                 buildPeerParticipant(peerPubkey)
             )
         )
-        if (!callEngine.startPeerConnection(enableVideo = false)) {
+        if (!callEngine.startPeerConnection(enableVideo = false, clearPendingCandidates = true)) {
             _activeCall.value = _activeCall.value.copy(
                 phase = com.example.call.CallPhase.ENDED,
                 statusText = "Media setup failed",
@@ -1381,7 +1401,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
             statusText = if (primaryPeer.isNotBlank()) "Inviting…" else "Conference active",
             participants = participants
         )
-        if (!callEngine.startPeerConnection(enableVideo = false)) {
+        if (!callEngine.startPeerConnection(enableVideo = false, clearPendingCandidates = true)) {
             _activeCall.value = _activeCall.value.copy(
                 phase = com.example.call.CallPhase.ENDED,
                 statusText = "Conference setup failed",
@@ -1453,6 +1473,10 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         val cur = _activeCall.value
         val offerSdp = pendingIncomingOfferSdp
         if (cur.phase != com.example.call.CallPhase.INCOMING_RINGING) return
+        com.example.notify.MariagramNotificationManager.cancelNotification(
+            getApplication(),
+            com.example.notify.MariagramNotificationManager.CALL_NOTIFICATION_ID
+        )
         if (offerSdp.isNullOrBlank()) {
             // Pure conference invite without SDP offer: join room state & announce CONF_JOIN
             val now = System.currentTimeMillis() / 1000L
@@ -1473,7 +1497,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         _activeCall.value = cur.copy(phase = com.example.call.CallPhase.CONNECTING, statusText = "Connecting…")
-        if (!callEngine.startPeerConnection(enableVideo = false)) {
+        if (!callEngine.startPeerConnection(enableVideo = false, clearPendingCandidates = false)) {
             _activeCall.value = cur.copy(
                 phase = com.example.call.CallPhase.ENDED,
                 statusText = "Media setup failed",
@@ -1654,7 +1678,7 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
         val sig = com.example.call.CallSignal.fromJsonString(rawJson) ?: return
         val now = System.currentTimeMillis() / 1000L
         if ((sig.type == com.example.call.CallSignalType.INVITE || sig.type == com.example.call.CallSignalType.CONF_INVITE)
-            && sig.sentAtSec > 0L && (now - sig.sentAtSec) > 60L
+            && sig.sentAtSec > 0L && (now - sig.sentAtSec) > 90L
         ) {
             return
         }
@@ -1678,10 +1702,16 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                         add(buildPeerParticipant(it))
                     }
                 }
+                val callerLabel = peer?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(peerPub)
+                val callBody = when {
+                    isConf -> "Incoming group call…"
+                    sig.isVideo -> "Incoming video call…"
+                    else -> "Incoming voice call…"
+                }
                 _activeCall.value = com.example.call.ActiveCallState(
                     callId = sig.callId,
                     peerPubkey = peerPub,
-                    peerName = peer?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(peerPub),
+                    peerName = callerLabel,
                     peerAvatarUrl = peer?.picture,
                     peerAvatarJson = peer?.avatarJson,
                     isOutgoing = false,
@@ -1694,8 +1724,17 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                     layoutMode = if (isConf) com.example.call.ConferenceLayoutMode.GRID else com.example.call.ConferenceLayoutMode.SPOTLIGHT,
                     phase = com.example.call.CallPhase.INCOMING_RINGING,
                     startedAtSec = now,
-                    statusText = if (sig.isVideo) "Incoming video call…" else "Incoming voice call…",
+                    statusText = callBody,
                     participants = participants
+                )
+                com.example.notify.MariagramNotificationManager.postNotification(
+                    context = getApplication(),
+                    category = com.example.notify.NotifyCategory.CONFERENCE_CALL,
+                    title = callerLabel,
+                    body = callBody,
+                    notificationId = com.example.notify.MariagramNotificationManager.CALL_NOTIFICATION_ID,
+                    dialogKey = NostrRepository.dmDialogKey(peerPub),
+                    isOngoingCall = true
                 )
             }
             com.example.call.CallSignalType.ANSWER -> {
@@ -1712,6 +1751,30 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
                             errorText = err
                         )
                     }
+                }
+            }
+            com.example.call.CallSignalType.OFFER -> {
+                if (cur.callId == sig.callId && !sig.sdp.isNullOrBlank()) {
+                    _activeCall.value = cur.copy(
+                        isVideoCall = cur.isVideoCall || sig.isVideo,
+                        statusText = if (cur.phase == com.example.call.CallPhase.ACTIVE) cur.statusText else "Reconnecting…"
+                    )
+                    callEngine.handleRemoteOfferAndCreateAnswer(
+                        remoteSdp = sig.sdp,
+                        receiveVideo = true,
+                        onAnswerReady = { answerSdp ->
+                            val reply = com.example.call.CallSignal(
+                                callId = cur.callId,
+                                type = com.example.call.CallSignalType.ANSWER,
+                                sdp = answerSdp,
+                                isVideo = cur.isVideoCall || sig.isVideo,
+                                isCameraOn = cur.isCameraOn,
+                                roomId = cur.roomId.ifBlank { null }
+                            )
+                            viewModelScope.launch { repo.sendCallSignal(peerPub, reply.toJsonString()) }
+                        },
+                        onError = { _ -> }
+                    )
                 }
             }
             com.example.call.CallSignalType.ICE -> {
@@ -1771,6 +1834,10 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
             com.example.call.CallSignalType.BUSY,
             com.example.call.CallSignalType.HANGUP -> {
                 if (cur.callId == sig.callId) {
+                    com.example.notify.MariagramNotificationManager.cancelNotification(
+                        getApplication(),
+                        com.example.notify.MariagramNotificationManager.CALL_NOTIFICATION_ID
+                    )
                     callEngine.endCall()
                     pendingIncomingOfferSdp = null
                     _activeCall.value = cur.copy(
@@ -1787,6 +1854,10 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun resetCall() {
+        com.example.notify.MariagramNotificationManager.cancelNotification(
+            getApplication(),
+            com.example.notify.MariagramNotificationManager.CALL_NOTIFICATION_ID
+        )
         callEngine.endCall()
         pendingIncomingOfferSdp = null
         _activeCall.value = com.example.call.ActiveCallState()
@@ -1795,6 +1866,14 @@ class MariagramViewModel(application: Application) : AndroidViewModel(applicatio
     override fun onCleared() {
         callEngine.releaseAll()
         super.onCleared()
+    }
+
+    fun onAppResumed() {
+        repo.onAppResumed()
+    }
+
+    fun onAppPaused() {
+        repo.onAppPaused()
     }
 
     fun exportNsec(): String? = repo.exportNsec()

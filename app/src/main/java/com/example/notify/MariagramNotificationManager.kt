@@ -153,9 +153,16 @@ data class BadgeSummary(
 object MariagramNotificationManager {
     private const val PREFS_NAME = "mariagram_notify_prefs"
     private const val KEY_PREFS = "prefs_json"
+    private const val KEY_ASKED_PERM = "asked_post_notifications"
+
+    const val EXTRA_DIALOG_KEY = "mariagram_open_dialog_key"
+    const val CALL_NOTIFICATION_ID = 4001
 
     fun channelId(category: NotifyCategory, config: CategoryNotifyConfig): String =
         "mg_${category.channelSuffix}_${config.sound.name.lowercase()}_${config.vibration.name.lowercase()}"
+
+    fun dialogNotificationId(dialogKey: String): Int =
+        3000 + ((dialogKey.hashCode() and 0x0FFF_FFFF) % 100_000)
 
     fun loadPreferences(context: Context): NotificationPreferences {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -170,12 +177,44 @@ object MariagramNotificationManager {
             .apply()
     }
 
+    fun hasAskedNotificationPermission(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ASKED_PERM, false)
+
+    fun markAskedNotificationPermission(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ASKED_PERM, true)
+            .apply()
+    }
+
     fun hasNotificationPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
         return ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * Pure gating policy deciding whether an incoming message/reaction should alert the user.
+     * Prevents notifying for outgoing, quarantined, muted, stale history, or currently open chats.
+     */
+    fun shouldNotifyIncomingEvent(
+        isOutgoing: Boolean,
+        isQuarantined: Boolean,
+        isMuted: Boolean,
+        isForeground: Boolean,
+        activeDialogKey: String?,
+        dialogKey: String,
+        eventTimestampSec: Long,
+        nowSec: Long,
+        maxAgeSec: Long = 6L * 3600L
+    ): Boolean {
+        if (isOutgoing || isQuarantined || isMuted) return false
+        if (isForeground && activeDialogKey == dialogKey) return false
+        if (eventTimestampSec > 0L && (nowSec - eventTimestampSec) > maxAgeSec) return false
+        return true
     }
 
     private fun resolveSoundUri(sound: SoundPreset) = when (sound) {
@@ -192,7 +231,7 @@ object MariagramNotificationManager {
             val importance = when {
                 config.sound == SoundPreset.SILENT && config.vibration == VibrationPreset.OFF -> NotificationManager.IMPORTANCE_LOW
                 category == NotifyCategory.CONFERENCE_CALL -> NotificationManager.IMPORTANCE_HIGH
-                else -> NotificationManager.IMPORTANCE_DEFAULT
+                else -> NotificationManager.IMPORTANCE_HIGH
             }
             val label = when (category) {
                 NotifyCategory.PRIVATE_DM -> context.getString(R.string.notify_cat_dm)
@@ -212,7 +251,11 @@ object MariagramNotificationManager {
                 } else {
                     enableVibration(false)
                 }
-                val uri = resolveSoundUri(config.sound)
+                val uri = if (category == NotifyCategory.CONFERENCE_CALL && config.sound == SoundPreset.DEFAULT) {
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                } else {
+                    resolveSoundUri(config.sound)
+                }
                 if (uri != null) {
                     val attrs = AudioAttributes.Builder()
                         .setUsage(
@@ -230,6 +273,12 @@ object MariagramNotificationManager {
         return cid
     }
 
+    fun cancelNotification(context: Context, notificationId: Int) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(notificationId)
+        }
+    }
+
     /** Posts a real local notification respecting mute rules, sound, vibration, and badge color. */
     fun postNotification(
         context: Context,
@@ -237,7 +286,9 @@ object MariagramNotificationManager {
         title: String,
         body: String,
         notificationId: Int = category.ordinal + 2001,
-        ignoreMuteForTest: Boolean = false
+        ignoreMuteForTest: Boolean = false,
+        dialogKey: String? = null,
+        isOngoingCall: Boolean = false
     ): Boolean {
         val prefs = loadPreferences(context)
         val cfg = prefs.forCategory(category)
@@ -247,6 +298,9 @@ object MariagramNotificationManager {
         val cid = ensureChannel(context, category, cfg)
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (!dialogKey.isNullOrBlank()) {
+                putExtra(EXTRA_DIALOG_KEY, dialogKey)
+            }
         }
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getActivity(context, notificationId, openIntent, piFlags)
@@ -255,16 +309,30 @@ object MariagramNotificationManager {
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setColor(cfg.badgeColor.argb.toInt())
-            .setAutoCancel(true)
+            .setAutoCancel(!isOngoingCall)
+            .setOngoing(isOngoingCall)
             .setContentIntent(pendingIntent)
+            .setCategory(
+                when (category) {
+                    NotifyCategory.CONFERENCE_CALL -> NotificationCompat.CATEGORY_CALL
+                    NotifyCategory.PRIVATE_DM, NotifyCategory.GROUP_CHAT -> NotificationCompat.CATEGORY_MESSAGE
+                    else -> NotificationCompat.CATEGORY_SOCIAL
+                }
+            )
             .setPriority(
-                if (category == NotifyCategory.CONFERENCE_CALL) NotificationCompat.PRIORITY_HIGH
-                else NotificationCompat.PRIORITY_DEFAULT
+                if (category == NotifyCategory.CONFERENCE_CALL) NotificationCompat.PRIORITY_MAX
+                else NotificationCompat.PRIORITY_HIGH
             )
 
         cfg.vibration.pattern?.let { builder.setVibrate(it) }
-        resolveSoundUri(cfg.sound)?.let { builder.setSound(it) } ?: builder.setSilent(true)
+        val soundUri = if (category == NotifyCategory.CONFERENCE_CALL && cfg.sound == SoundPreset.DEFAULT) {
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        } else {
+            resolveSoundUri(cfg.sound)
+        }
+        soundUri?.let { builder.setSound(it) } ?: builder.setSilent(true)
 
         return runCatching {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())

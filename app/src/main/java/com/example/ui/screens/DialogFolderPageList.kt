@@ -273,7 +273,12 @@ internal fun DialogFolderPageList(
                         ) {
                             Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.folder_edit_rules))
+                            Text(
+                                text = stringResource(R.string.folder_edit_rules),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     } else {
                         FlowRow(
@@ -286,19 +291,19 @@ internal fun DialogFolderPageList(
                                 shape = RoundedCornerShape(999.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White)
                             ) {
-                                Text(stringResource(R.string.new_chat), maxLines = 1)
+                                Text(stringResource(R.string.new_chat), maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(
                                 onClick = onOpenSavedMessages,
                                 shape = RoundedCornerShape(999.dp)
                             ) {
-                                Text(stringResource(R.string.btn_saved_short), maxLines = 1)
+                                Text(stringResource(R.string.btn_saved_short), maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(
                                 onClick = onCreateGroup,
                                 shape = RoundedCornerShape(999.dp)
                             ) {
-                                Text(stringResource(R.string.btn_group_short), maxLines = 1)
+                                Text(stringResource(R.string.btn_group_short), maxLines = 1, softWrap = false)
                             }
                         }
                         OutlinedButton(
@@ -307,7 +312,12 @@ internal fun DialogFolderPageList(
                         ) {
                             Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.btn_browse_public_groups))
+                            Text(
+                                text = stringResource(R.string.btn_browse_public_groups),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

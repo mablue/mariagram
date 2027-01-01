@@ -72,21 +72,20 @@ object IceServerProvider {
     val DEFAULT_STUN_URLS = listOf(
         "stun:stun.l.google.com:19302",
         "stun:stun1.l.google.com:19302",
+        "stun:stun2.l.google.com:19302",
         "stun:stun.cloudflare.com:3478",
         "stun:global.stun.twilio.com:3478",
+        "stun:stun.relay.metered.ca:80",
+        "stun:stun.nextcloud.com:443",
+        "stun:stun.sipgate.net:3478",
+        "stun:stun.voip.blackberry.com:3478",
         "stun:openrelay.metered.ca:80"
     )
 
     val BUILT_IN_PUBLIC_TURN_SPECS = listOf(
+        // Prioritize TLS/TCP on port 443 first so restrictive firewalls/DPI cannot drop UDP-only signaling.
         IceServerSpec(
-            url = "turn:openrelay.metered.ca:80",
-            username = OPEN_RELAY_USER,
-            credential = OPEN_RELAY_CRED,
-            isTurn = true,
-            source = "builtin"
-        ),
-        IceServerSpec(
-            url = "turn:openrelay.metered.ca:443",
+            url = "turns:openrelay.metered.ca:443?transport=tcp",
             username = OPEN_RELAY_USER,
             credential = OPEN_RELAY_CRED,
             isTurn = true,
@@ -100,7 +99,28 @@ object IceServerProvider {
             source = "builtin"
         ),
         IceServerSpec(
-            url = "turns:openrelay.metered.ca:443?transport=tcp",
+            url = "turn:openrelay.metered.ca:80?transport=tcp",
+            username = OPEN_RELAY_USER,
+            credential = OPEN_RELAY_CRED,
+            isTurn = true,
+            source = "builtin"
+        ),
+        IceServerSpec(
+            url = "turn:openrelay.metered.ca:443",
+            username = OPEN_RELAY_USER,
+            credential = OPEN_RELAY_CRED,
+            isTurn = true,
+            source = "builtin"
+        ),
+        IceServerSpec(
+            url = "turn:openrelay.metered.ca:80",
+            username = OPEN_RELAY_USER,
+            credential = OPEN_RELAY_CRED,
+            isTurn = true,
+            source = "builtin"
+        ),
+        IceServerSpec(
+            url = "turns:openrelay.metered.ca:443",
             username = OPEN_RELAY_USER,
             credential = OPEN_RELAY_CRED,
             isTurn = true,

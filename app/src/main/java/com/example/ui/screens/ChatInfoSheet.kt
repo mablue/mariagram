@@ -18,9 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -189,17 +187,22 @@ fun ChatInfoSheet(
         else listOf("Media (${imageMedia.size})", "Files (${fileMedia.size})")
     }
 
+    val mediaTabIndex = if (isGroup) 1 else 0
+    val filesTabIndex = if (isGroup) 2 else 1
+    val imageRows = remember(imageMedia) { imageMedia.chunked(3) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = tg.groupedBg
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .heightIn(max = 650.dp)
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(bottom = 28.dp)
         ) {
             // Header Profile Block
+            item(key = "info_header") {
             Surface(color = tg.windowBg, modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier
@@ -352,10 +355,14 @@ fun ChatInfoSheet(
                     }
                 }
             }
+            }
 
-            Spacer(Modifier.height(8.dp))
+            item(key = "info_spacer_controls") {
+                Spacer(Modifier.height(8.dp))
+            }
 
             // Security, Governance, & Self-Destruct Controls
+            item(key = "info_controls") {
             Surface(color = tg.cardBg, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
                     if (peerHandle != null) {
@@ -437,11 +444,20 @@ fun ChatInfoSheet(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = TgBlue, contentColor = Color.White),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("chat_info_manage_roles_button")
                         ) {
                             Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Manage Roles, Permissions & Anti-Spam", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "Manage Roles, Permissions & Anti-Spam",
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     } else if (!isSavedMessages && peerPubkey != null) {
                         HorizontalDivider(color = tg.divider, modifier = Modifier.padding(vertical = 8.dp))
@@ -493,7 +509,7 @@ fun ChatInfoSheet(
                             FilterChip(
                                 selected = autoDeleteSec == sec,
                                 onClick = { onSetAutoDelete(sec) },
-                                label = { Text(label) }
+                                label = { Text(label, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
@@ -503,11 +519,19 @@ fun ChatInfoSheet(
                         onClick = { confirmNuke = true },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = TgRoseError),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("chat_info_nuke_button")
                     ) {
                         Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Self-Destruct / Nuke Chat History")
+                        Text(
+                            text = "Self-Destruct / Nuke Chat History",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     if (!isSavedMessages) {
                         Spacer(Modifier.height(6.dp))
@@ -532,16 +556,22 @@ fun ChatInfoSheet(
                             },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = TgRoseError),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("chat_info_report_button")
                         ) {
                             Icon(Icons.Filled.Flag, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                when {
+                                text = when {
                                     group?.isChannel == true -> "Report Channel"
                                     isGroup -> "Report Group"
                                     else -> "Report User"
-                                }
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (isGroup && group != null) {
@@ -553,11 +583,19 @@ fun ChatInfoSheet(
                                 },
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = TgRoseError),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("chat_info_leave_group_button")
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (group.isChannel) "Leave Channel" else "Leave Group")
+                                Text(
+                                    text = if (group.isChannel) "Leave Channel" else "Leave Group",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             if (group.ownerPubkey == selfPubkey) {
                                 Spacer(Modifier.height(6.dp))
@@ -568,23 +606,34 @@ fun ChatInfoSheet(
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = TgRoseError, contentColor = Color.White),
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_info_delete_group_button")
                                 ) {
                                     Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(if (group.isChannel) "Delete Channel" else "Delete Group")
+                                    Text(
+                                        text = if (group.isChannel) "Delete Channel" else "Delete Group",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
+            }
 
-            Spacer(Modifier.height(8.dp))
+            item(key = "info_spacer_tabs") {
+                Spacer(Modifier.height(8.dp))
+            }
 
             // Shared Media / Files / Members Tabs
-            Surface(color = tg.cardBg, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
-                Column {
+            item(key = "info_tabs_header") {
+                Surface(color = tg.cardBg, modifier = Modifier.fillMaxWidth()) {
                     TabRow(
                         selectedTabIndex = selectedTab.coerceAtMost(tabs.lastIndex),
                         containerColor = tg.cardBg,
@@ -597,77 +646,91 @@ fun ChatInfoSheet(
                                 text = {
                                     Text(
                                         text = label,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                         fontWeight = if (selectedTab == index) FontWeight.SemiBold else FontWeight.Normal
                                     )
                                 }
                             )
                         }
                     }
+                }
+            }
 
-                    val mediaTabIndex = if (isGroup) 1 else 0
-                    val filesTabIndex = if (isGroup) 2 else 1
-
-                    when {
-                        isGroup && selectedTab == 0 -> {
-                            LazyColumn(
-                                modifier = Modifier.heightIn(max = 200.dp),
-                                contentPadding = PaddingValues(vertical = 6.dp)
+            when {
+                isGroup && selectedTab == 0 -> {
+                    items(groupMembers, key = { "member_$it" }) { pub ->
+                        val prof = allProfiles[pub]
+                        val memberEntity = groupMemberEntities.firstOrNull { it.pubkey == pub }
+                        val memberName = prof?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(pub)
+                        val role = memberEntity?.role ?: if (group?.ownerPubkey == pub) GroupRoles.OWNER else GroupRoles.MEMBER
+                        Surface(color = tg.cardBg, modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                items(groupMembers, key = { it }) { pub ->
-                                    val prof = allProfiles[pub]
-                                    val memberEntity = groupMemberEntities.firstOrNull { it.pubkey == pub }
-                                    val memberName = prof?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(pub)
-                                    val role = memberEntity?.role ?: if (group?.ownerPubkey == pub) GroupRoles.OWNER else GroupRoles.MEMBER
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        NostrAvatar(
-                                            title = memberName,
-                                            imageUrl = prof?.picture,
-                                            isGroup = false,
-                                            seed = pub,
-                                            avatarJson = prof?.avatarJson,
-                                            size = 38.dp
+                                NostrAvatar(
+                                    title = memberName,
+                                    imageUrl = prof?.picture,
+                                    isGroup = false,
+                                    seed = pub,
+                                    avatarJson = prof?.avatarJson,
+                                    size = 38.dp
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = memberName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = tg.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text(memberName, style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
-                                                RoleBadge(role = role)
-                                            }
-                                            val sub = buildString {
-                                                val titleBadge = memberEntity?.customTitle.orEmpty()
-                                                if (titleBadge.isNotBlank()) append("$titleBadge • ")
-                                                append(prof?.nip05 ?: Bech32.shortNpub(pub))
-                                            }
-                                            Text(
-                                                sub,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = tg.textSecondary
-                                            )
-                                        }
+                                        RoleBadge(role = role)
                                     }
+                                    val sub = buildString {
+                                        val titleBadge = memberEntity?.customTitle.orEmpty()
+                                        if (titleBadge.isNotBlank()) append("$titleBadge • ")
+                                        append(prof?.nip05 ?: Bech32.shortNpub(pub))
+                                    }
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tg.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
-                        selectedTab == mediaTabIndex -> {
-                            if (imageMedia.isEmpty()) {
+                    }
+                }
+                selectedTab == mediaTabIndex -> {
+                    if (imageMedia.isEmpty()) {
+                        item(key = "media_empty") {
+                            Surface(color = tg.cardBg, modifier = Modifier.fillMaxWidth()) {
                                 EmptyTabHint("No shared photos yet")
-                            } else {
-                                LazyVerticalGrid(
-                                    columns = GridCells.Fixed(3),
-                                    modifier = Modifier.heightIn(max = 220.dp),
-                                    contentPadding = PaddingValues(6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                            }
+                        }
+                    } else {
+                        items(imageRows, key = { row -> "media_row_${row.first().mediaId}" }) { row ->
+                            Surface(color = tg.cardBg, modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    items(imageMedia, key = { it.mediaId }) { media ->
+                                    row.forEach { media ->
                                         val file = media.localPath?.let { File(it) }?.takeIf { it.exists() }
                                         Box(
                                             modifier = Modifier
+                                                .weight(1f)
                                                 .height(86.dp)
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .background(tg.composerFieldBg),
@@ -683,32 +746,50 @@ fun ChatInfoSheet(
                                             }
                                         }
                                     }
+                                    repeat(3 - row.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
-                        selectedTab == filesTabIndex -> {
-                            if (fileMedia.isEmpty()) {
+                    }
+                }
+                selectedTab == filesTabIndex -> {
+                    if (fileMedia.isEmpty()) {
+                        item(key = "files_empty") {
+                            Surface(color = tg.cardBg, modifier = Modifier.fillMaxWidth()) {
                                 EmptyTabHint("No shared files yet")
-                            } else {
-                                LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
-                                    items(fileMedia, key = { it.mediaId }) { media ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.InsertDriveFile,
-                                                contentDescription = null,
-                                                tint = tg.accent
-                                            )
-                                            Spacer(Modifier.width(12.dp))
-                                            Column {
-                                                Text(media.name ?: "File", style = MaterialTheme.typography.titleMedium, color = tg.textPrimary)
-                                                Text("${media.size} bytes", style = MaterialTheme.typography.labelSmall, color = tg.textSecondary)
-                                            }
-                                        }
+                            }
+                        }
+                    } else {
+                        items(fileMedia, key = { "file_${it.mediaId}" }) { media ->
+                            Surface(color = tg.cardBg, modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.InsertDriveFile,
+                                        contentDescription = null,
+                                        tint = tg.accent
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = media.name ?: "File",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = tg.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${media.size} bytes",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tg.textSecondary,
+                                            maxLines = 1
+                                        )
                                     }
                                 }
                             }
@@ -775,7 +856,15 @@ private fun InfoQuickTile(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(icon, contentDescription = label, tint = tg.accent, modifier = Modifier.size(20.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, color = tg.accent, fontWeight = FontWeight.Medium)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = tg.accent,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

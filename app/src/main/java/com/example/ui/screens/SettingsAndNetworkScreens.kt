@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
@@ -1744,7 +1745,13 @@ fun SettingsTab(
                             ) {
                                 Icon(Icons.Filled.AlternateEmail, contentDescription = null, modifier = Modifier.size(16.dp), tint = tg.accent)
                                 Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.settings_claim_username), color = tg.accent)
+                                Text(
+                                    text = stringResource(R.string.settings_claim_username),
+                                    color = tg.accent,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
 
@@ -2319,8 +2326,24 @@ fun SettingsTab(
                         onValueChange = { tags = it },
                         label = { Text(stringResource(R.string.settings_tags_label)) },
                         placeholder = { Text(LocaleHelper.ltrIsolate("#nostr, #bitcoin, #dev")) },
+                        trailingIcon = {
+                            if (tags.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { tags = "" },
+                                    modifier = Modifier.testTag("clear_profile_tags_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = stringResource(R.string.action_close),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_profile_tags_input")
                     )
                 }
             },
@@ -2334,7 +2357,11 @@ fun SettingsTab(
                     },
                     modifier = Modifier.testTag("edit_profile_save_button")
                 ) {
-                    Text(stringResource(R.string.action_save))
+                    Text(
+                        text = stringResource(R.string.action_save),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             },
             dismissButton = {
@@ -2342,7 +2369,11 @@ fun SettingsTab(
                     onClearUsernameCheck()
                     showEditProfile = false
                 }) {
-                    Text(stringResource(R.string.action_cancel))
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         )

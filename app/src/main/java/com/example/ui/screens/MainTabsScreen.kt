@@ -2048,7 +2048,10 @@ private fun ChatsTab(
                                     if (blockedSpamDialogs.isNotEmpty()) R.string.requests_purge_spam else R.string.requests_clear_all
                                 ),
                                 color = TgRoseError,
-                                fontSize = 12.sp
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

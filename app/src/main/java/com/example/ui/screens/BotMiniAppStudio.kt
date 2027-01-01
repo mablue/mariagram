@@ -305,12 +305,26 @@ fun BotMiniAppStudioDialog(
                                     selectedTab = 0
                                     editingBot = null
                                 },
-                                text = { Text("Bots & Arcade (${bots.size})") }
+                                text = {
+                                    Text(
+                                        text = "Bots & Arcade (${bots.size})",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             )
                             Tab(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
-                                text = { Text(if (editingBot != null) "Edit App" else "Create New") }
+                                text = {
+                                    Text(
+                                        text = if (editingBot != null) "Edit App" else "Create New",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             )
                         }
                     }

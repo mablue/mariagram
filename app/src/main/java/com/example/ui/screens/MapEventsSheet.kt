@@ -232,7 +232,12 @@ fun LiveMapEventsSheet(
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(androidx.compose.ui.res.stringResource(com.example.R.string.map_events_new))
+                    Text(
+                        text = androidx.compose.ui.res.stringResource(com.example.R.string.map_events_new),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
                 }
             }
             Spacer(Modifier.height(10.dp))

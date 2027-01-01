@@ -1,13 +1,18 @@
 package com.example
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -51,16 +56,47 @@ import com.example.ui.theme.MariagramTheme
 import com.example.ui.theme.rememberLocalizedContextAndConfig
 
 class MainActivity : ComponentActivity() {
+    private var appViewModel: MariagramViewModel? = null
+    private var pendingNotificationDialogKey: String? = null
+
     override fun attachBaseContext(newBase: Context) {
         val savedLang = LocaleHelper.getSavedLanguage(newBase)
         super.attachBaseContext(LocaleHelper.wrapContext(newBase, savedLang))
     }
 
+    override fun onResume() {
+        super.onResume()
+        appViewModel?.onAppResumed()
+    }
+
+    override fun onPause() {
+        appViewModel?.onAppPaused()
+        super.onPause()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val key = intent.getStringExtra(com.example.notify.MariagramNotificationManager.EXTRA_DIALOG_KEY)
+        if (!key.isNullOrBlank()) {
+            val vm = appViewModel
+            if (vm != null && vm.selfPubkey.value != null) {
+                vm.openDialog(key)
+            } else {
+                pendingNotificationDialogKey = key
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingNotificationDialogKey = intent?.getStringExtra(
+            com.example.notify.MariagramNotificationManager.EXTRA_DIALOG_KEY
+        )
         enableEdgeToEdge()
         setContent {
             val vm: MariagramViewModel = viewModel()
+            appViewModel = vm
             val initialized by vm.initialized.collectAsStateWithLifecycle()
             val selfPubkey by vm.selfPubkey.collectAsStateWithLifecycle()
             val activeDialogKey by vm.activeDialogKey.collectAsStateWithLifecycle()
@@ -78,6 +114,25 @@ class MainActivity : ComponentActivity() {
 
             val shouldSecureScreen = activeDialogKey != null &&
                 (activeDialogState?.isSecretChat == true || activeDialogState?.screenshotProtected == true)
+
+            val notifPermLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { _ -> }
+
+            LaunchedEffect(selfPubkey, initialized) {
+                if (!initialized || selfPubkey == null) return@LaunchedEffect
+                pendingNotificationDialogKey?.takeIf { it.isNotBlank() }?.let { targetKey ->
+                    pendingNotificationDialogKey = null
+                    vm.openDialog(targetKey)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !com.example.notify.MariagramNotificationManager.hasNotificationPermission(this@MainActivity) &&
+                    !com.example.notify.MariagramNotificationManager.hasAskedNotificationPermission(this@MainActivity)
+                ) {
+                    com.example.notify.MariagramNotificationManager.markAskedNotificationPermission(this@MainActivity)
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
 
             LaunchedEffect(shouldSecureScreen) {
                 if (shouldSecureScreen) {

@@ -419,8 +419,18 @@ private fun StoryViewerDialog(
                         }
                     }
                     if (isSelf) {
-                        TextButton(onClick = onAddAnother) {
-                            Text(androidx.compose.ui.res.stringResource(com.example.R.string.story_new_btn), color = Color.White)
+                        TextButton(
+                            onClick = onAddAnother,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(com.example.R.string.story_new_btn),
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                     IconButton(onClick = onDismiss) {
@@ -467,36 +477,60 @@ private fun StoryViewerDialog(
                         ) {
                             TextButton(
                                 onClick = { onLikeStory(st.eventId) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Text(
                                     text = if (st.isLikedByMe) "❤️ ${st.likeCount}" else "🤍 ${st.likeCount}",
                                     color = if (st.isLikedByMe) Color(0xFFFF6B8B) else Color.White,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                             if (isSelf) {
                                 TextButton(
                                     onClick = { editingStory = st },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("✏️ ${androidx.compose.ui.res.stringResource(com.example.R.string.action_edit)}", color = Color.White)
+                                    Text(
+                                        text = "✏️ ${androidx.compose.ui.res.stringResource(com.example.R.string.action_edit)}",
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 TextButton(
                                     onClick = {
                                         onDeleteStory(st.eventId)
                                         if (stories.size <= 1) onDismiss() else index = 0
                                     },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("🗑️ ${androidx.compose.ui.res.stringResource(com.example.R.string.action_delete)}", color = Color(0xFFFF8A80))
+                                    Text(
+                                        text = "🗑️ ${androidx.compose.ui.res.stringResource(com.example.R.string.action_delete)}",
+                                        color = Color(0xFFFF8A80),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             } else {
                                 TextButton(
                                     onClick = { onReportStory(st) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("🚩 ${androidx.compose.ui.res.stringResource(com.example.R.string.action_report)}", color = Color(0xFFFF8A80))
+                                    Text(
+                                        text = "🚩 ${androidx.compose.ui.res.stringResource(com.example.R.string.action_report)}",
+                                        color = Color(0xFFFF8A80),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }

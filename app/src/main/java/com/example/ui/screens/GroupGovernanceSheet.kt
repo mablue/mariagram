@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Lock
@@ -241,19 +242,35 @@ fun GroupGovernanceSheet(
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Rules & Anti-Spam", fontWeight = if (selectedTab == 0) FontWeight.SemiBold else FontWeight.Normal) }
+                    text = {
+                        Text(
+                            "Rules & Anti-Spam",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = if (selectedTab == 0) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Members & Roles (${sortedMembers.size})", fontWeight = if (selectedTab == 1) FontWeight.SemiBold else FontWeight.Normal) }
+                    text = {
+                        Text(
+                            "Members & Roles (${sortedMembers.size})",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = if (selectedTab == 1) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
                 )
             }
 
             if (selectedTab == 0) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(16.dp),
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
@@ -282,7 +299,7 @@ fun GroupGovernanceSheet(
                                         enabled = canChangeInfo,
                                         onClick = { if (canChangeInfo) isPrivate = false },
                                         leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                        label = { Text("Public") },
+                                        label = { Text("Public", maxLines = 1, softWrap = false) },
                                         modifier = Modifier.testTag("group_public_chip")
                                     )
                                     FilterChip(
@@ -296,7 +313,7 @@ fun GroupGovernanceSheet(
                                             }
                                         },
                                         leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                        label = { Text("Private") },
+                                        label = { Text("Private", maxLines = 1, softWrap = false) },
                                         modifier = Modifier.testTag("group_private_chip")
                                     )
                                 }
@@ -348,8 +365,24 @@ fun GroupGovernanceSheet(
                                         enabled = canChangeInfo,
                                         label = { Text("Discovery #tags") },
                                         placeholder = { Text("#nostr, #community, #tech") },
+                                        trailingIcon = {
+                                            if (canChangeInfo && tags.isNotEmpty()) {
+                                                IconButton(
+                                                    onClick = { tags = "" },
+                                                    modifier = Modifier.testTag("clear_group_tags_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Close,
+                                                        contentDescription = "Clear tags",
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        },
                                         singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("group_tags_input")
                                     )
                                 } else {
                                     Text(
@@ -431,7 +464,7 @@ fun GroupGovernanceSheet(
                                             selected = slowModeSec == sec,
                                             onClick = { if (canChangeInfo) slowModeSec = sec },
                                             enabled = canChangeInfo,
-                                            label = { Text(label) }
+                                            label = { Text(label, maxLines = 1, softWrap = false) }
                                         )
                                     }
                                 }
@@ -475,10 +508,16 @@ fun GroupGovernanceSheet(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(50.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("save_group_permissions_button")
                             ) {
-                                Text("Save & Publish Rules to Relay", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Save & Publish Rules to Relay",
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -493,7 +532,12 @@ fun GroupGovernanceSheet(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (group.isChannel) stringResource(R.string.leave_channel) else stringResource(R.string.leave_group))
+                                Text(
+                                    text = if (group.isChannel) stringResource(R.string.leave_channel) else stringResource(R.string.leave_group),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             if (isOwner) {
                                 Button(
@@ -504,7 +548,12 @@ fun GroupGovernanceSheet(
                                 ) {
                                     Icon(Icons.Filled.DeleteForever, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
-                                    Text(if (group.isChannel) stringResource(R.string.delete_channel) else stringResource(R.string.delete_group))
+                                    Text(
+                                        text = if (group.isChannel) stringResource(R.string.delete_channel) else stringResource(R.string.delete_group),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -512,8 +561,8 @@ fun GroupGovernanceSheet(
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = 8.dp)
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)
                 ) {
                     if (canInvite) {
                         item(key = "invite_member_row") {
@@ -529,7 +578,13 @@ fun GroupGovernanceSheet(
                             ) {
                                 Icon(Icons.Filled.PersonAdd, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.invite_member), fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = stringResource(R.string.invite_member),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

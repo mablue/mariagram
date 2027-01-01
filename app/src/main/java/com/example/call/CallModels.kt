@@ -36,7 +36,8 @@ enum class CallSignalType {
     HAND_RAISE,
     CONF_INVITE,
     CONF_JOIN,
-    CONF_LEAVE;
+    CONF_LEAVE,
+    OFFER;
 
     companion object {
         fun fromName(raw: String?): CallSignalType? =

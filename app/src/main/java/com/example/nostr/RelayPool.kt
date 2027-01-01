@@ -150,12 +150,41 @@ class RelayPool(
             val targets = if (targetRelays.isEmpty()) {
                 (defaultRelays + ephemeralMeshRelays).toList()
             } else {
-                targetRelays.mapNotNull { normalizeRelayUrl(it) }
+                targetRelays.mapNotNull { normalizeRelayUrl(it) }.distinct()
             }
             targets.forEach { url ->
-                ensureRelayLocked(url).send(payload)
+                ensureRelayLocked(url).send(payload, eventId = event.id)
             }
         }
+    }
+
+    /**
+     * Immediately wakes up disconnected relays and recycles sockets stuck in CONNECTING
+     * beyond [staleConnectingMs] (common on DPI/NAT-dropped connections).
+     */
+    fun reconnectDisconnected(resetBackoff: Boolean = true, staleConnectingMs: Long = 15_000L): Int {
+        val targets: List<RelayConnection>
+        synchronized(this) {
+            (defaultRelays + ephemeralMeshRelays).forEach { ensureRelayLocked(it) }
+            targets = relays.values.toList()
+        }
+        val now = System.currentTimeMillis()
+        var woken = 0
+        targets.forEach { conn ->
+            if (conn.wakeIfNeeded(now, resetBackoff, staleConnectingMs)) {
+                woken++
+            }
+        }
+        emitStatuses()
+        return woken
+    }
+
+    /**
+     * Re-sends active REQ subscriptions on every currently connected relay socket.
+     * Useful right after network recovery or returning from background.
+     */
+    fun refreshSubscriptions() {
+        relays.values.forEach { it.resendSubscriptionsIfConnected() }
     }
 
     fun shutdown() {
@@ -230,11 +259,21 @@ class RelayPool(
 
         private var socket: WebSocket? = null
         private var connectJob: Job? = null
+        @Volatile
         private var stopped = false
+        @Volatile
         private var failures = 0
+        @Volatile
         private var connectStartMs = 0L
+        @Volatile
         private var pendingAuthEventId: String? = null
+        @Volatile
+        private var isAuthenticated = false
         private val outbox = Collections.synchronizedList(mutableListOf<String>())
+        private val recentOutgoing = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+                size > 64
+        }
         private val localSubs = ConcurrentHashMap<String, String>()
 
         fun start() {
@@ -244,13 +283,49 @@ class RelayPool(
 
         fun stop() {
             stopped = true
+            isAuthenticated = false
             connectJob?.cancel()
             socket?.close(1000, "closed")
             socket = null
             state = RelayState.DISCONNECTED
         }
 
-        fun send(message: String) {
+        fun wakeIfNeeded(nowMs: Long, resetBackoff: Boolean, staleConnectingMs: Long): Boolean {
+            if (stopped) return false
+            val st = state
+            val stalledConnecting = st == RelayState.CONNECTING &&
+                connectStartMs > 0L &&
+                (nowMs - connectStartMs) >= staleConnectingMs
+            if (st == RelayState.CONNECTED) {
+                return false
+            }
+            if (st == RelayState.CONNECTING && !stalledConnecting) {
+                return false
+            }
+            if (resetBackoff) failures = 0
+            connectJob?.cancel()
+            if (stalledConnecting) {
+                val old = socket
+                socket = null
+                runCatching { old?.cancel() }
+            }
+            connect()
+            return true
+        }
+
+        fun resendSubscriptionsIfConnected() {
+            val ws = socket
+            if (state == RelayState.CONNECTED && ws != null) {
+                flushSubscriptions(ws)
+            }
+        }
+
+        fun send(message: String, eventId: String? = null) {
+            if (!eventId.isNullOrBlank()) {
+                synchronized(recentOutgoing) {
+                    recentOutgoing[eventId] = message
+                }
+            }
             val ws = socket
             if (state == RelayState.CONNECTED && ws != null) {
                 if (!ws.send(message)) {
@@ -258,11 +333,17 @@ class RelayPool(
                 }
             } else {
                 queueOutbox(message)
+                if (state == RelayState.DISCONNECTED && !stopped) {
+                    failures = failures.coerceAtMost(2)
+                    connectJob?.cancel()
+                    connect()
+                }
             }
         }
 
         private fun queueOutbox(message: String) {
             synchronized(outbox) {
+                if (outbox.contains(message)) return
                 if (outbox.size >= 512) outbox.removeAt(0)
                 outbox.add(message)
             }
@@ -339,14 +420,15 @@ class RelayPool(
         private fun onDisconnected() {
             if (stopped) return
             socket = null
+            isAuthenticated = false
             state = RelayState.DISCONNECTED
             emitStatuses()
             listener.onRelayConnectionResult(url, connected = false, latencyMs = null)
-            failures = (failures + 1).coerceAtMost(6)
-            val delaySec = 1L shl failures
+            failures = (failures + 1).coerceAtMost(5)
+            val delayMs = computeReconnectDelayMs(failures)
             connectJob?.cancel()
             connectJob = scope.launch {
-                delay(delaySec * 1000L)
+                delay(delayMs)
                 connect()
             }
         }
@@ -390,8 +472,23 @@ class RelayPool(
                         val reason = json.optString(3, "")
                         if (eventId == pendingAuthEventId) {
                             pendingAuthEventId = null
-                            if (accepted) flushSubscriptions(ws)
+                            if (accepted) {
+                                isAuthenticated = true
+                                flushSubscriptions(ws)
+                                flushOutbox(ws)
+                            }
                         } else {
+                            if (accepted) {
+                                synchronized(recentOutgoing) { recentOutgoing.remove(eventId) }
+                            } else if (reason.startsWith("auth-required:", ignoreCase = true)) {
+                                val retryPayload = synchronized(recentOutgoing) { recentOutgoing[eventId] }
+                                if (retryPayload != null) {
+                                    queueOutbox(retryPayload)
+                                    if (isAuthenticated) {
+                                        flushOutbox(ws)
+                                    }
+                                }
+                            }
                             listener.onOk(eventId, accepted, reason, url)
                         }
                     }
@@ -450,10 +547,22 @@ class RelayPool(
             return b0 == 127 || b0 == 10 || (b0 == 192 && b1 == 168) || (b0 == 172 && b1 in 16..31)
         }
 
+        const val MAX_BACKOFF_SECONDS = 12L
+
+        /**
+         * Fast, capped exponential backoff suitable for flaky/filtered mobile links.
+         * Avoids sleeping 32-64s at 0 connected relays.
+         */
+        fun computeReconnectDelayMs(failures: Int, jitterMs: Long = (Math.random() * 1200.0).toLong()): Long {
+            val capped = failures.coerceIn(1, 5)
+            val baseSec = (1L shl capped).coerceAtMost(MAX_BACKOFF_SECONDS)
+            return baseSec * 1000L + jitterMs.coerceAtLeast(0L)
+        }
+
         fun createDefaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.SECONDS)
-            .pingInterval(25, TimeUnit.SECONDS)
+            .pingInterval(15, TimeUnit.SECONDS)
             .build()
     }
 }

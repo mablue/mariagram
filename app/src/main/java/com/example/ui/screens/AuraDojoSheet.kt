@@ -618,7 +618,10 @@ fun AuraDojoSheet(
                                 Text(
                                     text = nextQuest.cta(appLanguage),
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -680,7 +683,9 @@ fun AuraDojoSheet(
                                         text = belt.shortLabel(appLanguage),
                                         fontSize = 11.sp,
                                         fontWeight = if (isSelected || isUnlocked) FontWeight.Bold else FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -793,7 +798,14 @@ fun AuraDojoSheet(
                                 FilterChip(
                                     selected = questFilter == idx,
                                     onClick = { questFilter = idx },
-                                    label = { Text(stringResource(resId), fontSize = 12.sp) }
+                                    label = {
+                                        Text(
+                                            text = stringResource(resId),
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 )
                             }
                         }
@@ -1297,7 +1309,10 @@ private fun AuraQuestCard(
                             text = quest.cta(appLanguage),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = tint
+                            color = tint,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.width(4.dp))
                         Icon(
@@ -1475,12 +1490,21 @@ fun AuraRankUpDialog(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
-                Text(stringResource(R.string.aura_dojo_title))
+                Text(
+                    text = stringResource(R.string.aura_dojo_title),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_ok))
+                Text(
+                    text = stringResource(R.string.action_ok),
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     )

@@ -2126,11 +2126,36 @@ class MariagramFixesTest {
         for (i in 1 until thresholds.size) {
             assertTrue("Belt threshold must strictly increase", thresholds[i] > thresholds[i - 1])
         }
-        assertEquals(com.example.aura.AuraBelt.WHITE, com.example.aura.AuraBelt.forXp(40))
-        assertEquals(com.example.aura.AuraBelt.BLACK_DAN_1, com.example.aura.AuraBelt.forXp(1300))
-        assertEquals(com.example.aura.AuraBelt.BLACK_DAN_5, com.example.aura.AuraBelt.forXp(2750))
-        assertEquals(com.example.aura.AuraBelt.GOLDEN_GRANDMASTER, com.example.aura.AuraBelt.forXp(3800))
-        assertEquals(com.example.aura.AuraBelt.COSMIC_PRISM, com.example.aura.AuraBelt.forXp(5200))
+        assertEquals(com.example.aura.AuraBelt.WHITE, com.example.aura.AuraBelt.forXp(10))
+        assertEquals(com.example.aura.AuraBelt.WHITE, com.example.aura.AuraBelt.forXp(399))
+        assertEquals(com.example.aura.AuraBelt.YELLOW, com.example.aura.AuraBelt.forXp(400))
+        assertEquals(com.example.aura.AuraBelt.GREEN, com.example.aura.AuraBelt.forXp(1000))
+        assertEquals(com.example.aura.AuraBelt.BLUE, com.example.aura.AuraBelt.forXp(1900))
+        assertEquals(com.example.aura.AuraBelt.RED, com.example.aura.AuraBelt.forXp(3100))
+        assertEquals(com.example.aura.AuraBelt.BLACK_DAN_1, com.example.aura.AuraBelt.forXp(4600))
+        assertEquals(com.example.aura.AuraBelt.BLACK_DAN_5, com.example.aura.AuraBelt.forXp(8800))
+        assertEquals(com.example.aura.AuraBelt.GOLDEN_GRANDMASTER, com.example.aura.AuraBelt.forXp(11500))
+        assertEquals(com.example.aura.AuraBelt.COSMIC_PRISM, com.example.aura.AuraBelt.forXp(15000))
+
+        // 2a. Day-1 onboarding user completing name, bio, handle, avatar, backup, 1st message, contact & group stays in WHITE belt
+        val dayOneUser = com.example.aura.AuraEngine.compute(
+            pubkey = "d".repeat(64),
+            input = com.example.aura.AuraInput(
+                hasName = true,
+                hasBio = true,
+                hasUsername = true,
+                hasCustomAvatar = true,
+                nsecBackedUp = true,
+                messagesSent = 1,
+                contactsCount = 1,
+                groupsJoined = 1
+            )
+        )
+        assertEquals(
+            "Day-1 onboarding (${dayOneUser.totalXp} XP) must remain in White Belt so users see and linger in it",
+            com.example.aura.AuraBelt.WHITE,
+            dayOneUser.belt
+        )
 
         // 2b. Verify top legendary rank (Cosmic Prism) is mathematically reachable with generous headroom
         assertTrue(
@@ -2232,6 +2257,337 @@ class MariagramFixesTest {
         com.example.aura.AuraStore.recordAppActive(selfPub, now + 86_400L, context)
         assertEquals(2, com.example.aura.AuraStore.getStreakDays(selfPub))
         com.example.aura.AuraStore.clearSession()
+    }
+
+    @Test
+    fun clearingProfileAndGroupTagsRemovesStoredTags() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = MariagramDatabase.getInstance(context)
+        db.profileDao().deleteAll()
+        db.groupDao().deleteAll()
+
+        val repo = NostrRepository(context)
+        val selfPub = "a".repeat(64)
+        val selfField = NostrRepository::class.java.getDeclaredField("_selfPubkey")
+        selfField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        (selfField.get(repo) as kotlinx.coroutines.flow.MutableStateFlow<String?>).value = selfPub
+
+        // 1) Profile has tags -> Kind 0 with explicit empty mariagram_tags clears them
+        db.profileDao().upsert(
+            com.example.data.ProfileEntity(
+                pubkey = selfPub,
+                name = "Ali",
+                tags = "nostr,bitcoin",
+                updatedAt = 100L,
+                isMariagramUser = true
+            )
+        )
+        val clearedContent = """{"name":"Ali","about":"bio","mariagram_tags":[],"mariagram_network":true}"""
+        val clearedProfileEvt = NostrEvent(
+            id = "prof_clear_tags",
+            pubkey = selfPub,
+            createdAt = 200L,
+            kind = 0,
+            tags = MariagramEnvelope.attachPublicProof(
+                tags = listOf(listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG)),
+                pubkey = selfPub,
+                kind = 0,
+                createdAt = 200L,
+                scopeKey = "",
+                content = clearedContent
+            ),
+            content = clearedContent,
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("self", clearedProfileEvt)
+        assertEquals("", db.profileDao().getByPubkey(selfPub)?.tags)
+
+        // 2) Group updateGroupMetadata with empty tagsRaw clears existing tags
+        val relay = "wss://groups.0xchat.com"
+        val groupId = "clear_tags_grp"
+        val chatKey = NostrRepository.groupChatKey(relay, groupId)
+        db.groupDao().upsert(
+            GroupEntity(
+                chatKey = chatKey,
+                relay = relay,
+                groupId = groupId,
+                name = "Test Group",
+                ownerPubkey = selfPub,
+                isJoined = true,
+                tags = "tech,nostr",
+                isMariagramGroup = true
+            )
+        )
+        repo.updateGroupSettings(
+            chatKey = chatKey,
+            name = "Test Group",
+            about = "Updated",
+            isBroadcastOnly = false,
+            slowModeSec = 0,
+            canSendMedia = true,
+            canSendLinks = true,
+            canAddMembers = true,
+            antiSpamEnabled = true,
+            blockedWords = "",
+            tagsRaw = ""
+        )
+        assertEquals("", db.groupDao().getByKey(chatKey)?.tags)
+
+        // 3) Incoming Kind 39000 with explicit empty mariagram_tags clears stored group tags
+        db.groupDao().upsert(db.groupDao().getByKey(chatKey)!!.copy(tags = "oldtag,secondtag"))
+        val clearedGroupEvt = NostrEvent(
+            id = "grp_clear_tags_39000",
+            pubkey = selfPub,
+            createdAt = 300L,
+            kind = 39000,
+            tags = MariagramEnvelope.attachPublicProof(
+                tags = listOf(
+                    listOf("d", groupId),
+                    listOf("name", "Test Group"),
+                    listOf("mariagram_tags", "[]"),
+                    listOf("t", NostrRepository.MARIAGRAM_NETWORK_TAG)
+                ),
+                pubkey = selfPub,
+                kind = 39000,
+                createdAt = 300L,
+                scopeKey = groupId,
+                content = ""
+            ),
+            content = "",
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("groups:$relay", clearedGroupEvt)
+        assertEquals("", db.groupDao().getByKey(chatKey)?.tags)
+
+        // 4) Incoming directory card Kind 30078 with explicit empty tags array clears stored group tags
+        db.groupDao().upsert(db.groupDao().getByKey(chatKey)!!.copy(tags = "dirtag"))
+        val dirContent = """{"name":"Test Group","about":"Updated","relay":"$relay","groupId":"$groupId","tags":[]}"""
+        val clearedDirEvt = NostrEvent(
+            id = "grp_clear_tags_dir",
+            pubkey = selfPub,
+            createdAt = 400L,
+            kind = NostrRepository.DIRECTORY_KIND,
+            tags = MariagramEnvelope.attachPublicProof(
+                tags = listOf(
+                    listOf("d", "mariagram:dir:$groupId"),
+                    listOf("t", NostrRepository.DIRECTORY_TAG)
+                ),
+                pubkey = selfPub,
+                kind = NostrRepository.DIRECTORY_KIND,
+                createdAt = 400L,
+                scopeKey = "mariagram:dir:$groupId",
+                content = dirContent
+            ),
+            content = dirContent,
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("directory:global", clearedDirEvt)
+        assertEquals("", db.groupDao().getByKey(chatKey)?.tags)
+    }
+
+    @Test
+    fun relayBackoffCapGroupFallbackAndCallIceSpecsAreValid() {
+        // Capped backoff never reaches 32s-64s dead zones on flaky links
+        for (attempt in 1..10) {
+            val delayMs = com.example.nostr.RelayPool.computeReconnectDelayMs(attempt, jitterMs = 0L)
+            assertTrue("Backoff exceeded cap at attempt $attempt: $delayMs", delayMs in 2000L..12_000L)
+        }
+        assertEquals(12_000L, com.example.nostr.RelayPool.computeReconnectDelayMs(8, jitterMs = 0L))
+
+        // Group target relays include the primary group relay first plus deduplicated fallbacks
+        val targets = NostrRepository.resolveGroupTargetRelays(
+            groupRelay = "wss://groups.0xchat.com/",
+            activeRelays = listOf("wss://nos.lol", "wss://groups.0xchat.com", "wss://relay.damus.io")
+        )
+        assertEquals(
+            listOf("wss://groups.0xchat.com", "wss://nos.lol", "wss://relay.damus.io"),
+            targets
+        )
+
+        // ICE specs prioritize TLS/TCP port 443 TURN relays and every URL passes validation
+        val specs = com.example.call.IceServerProvider.buildIceServerSpecs(com.example.call.TurnConfig())
+        assertTrue(specs.isNotEmpty())
+        assertTrue(specs.first().isTurn)
+        assertTrue(specs.first().url.startsWith("turns:") && specs.first().url.contains(":443"))
+        assertTrue(specs.all { com.example.call.IceServerProvider.sanitizeIceServerUrl(it.url) != null })
+        assertTrue(specs.count { it.isTurn } >= 5)
+        assertTrue(specs.count { !it.isTurn } >= 8)
+
+        // CallSignal supports OFFER round-trip for mid-call renegotiation & ICE restarts
+        val offerSig = com.example.call.CallSignal(
+            callId = "call_42",
+            type = com.example.call.CallSignalType.OFFER,
+            sdp = "v=0\r\no=- 123 2 IN IP4 127.0.0.1",
+            isVideo = true
+        )
+        val parsed = com.example.call.CallSignal.fromJsonString(offerSig.toJsonString())
+        assertNotNull(parsed)
+        assertEquals(com.example.call.CallSignalType.OFFER, parsed!!.type)
+        assertEquals("call_42", parsed.callId)
+        assertEquals(true, parsed.isVideo)
+        assertEquals("v=0\r\no=- 123 2 IN IP4 127.0.0.1", parsed.sdp)
+    }
+
+    @Test
+    fun notificationGatingAndDeterministicIds() {
+        val now = 1_750_000_000L
+        val dmKey = "dm:alice"
+        val otherKey = "dm:bob"
+
+        assertFalse(
+            com.example.notify.MariagramNotificationManager.shouldNotifyIncomingEvent(
+                isOutgoing = true, isQuarantined = false, isMuted = false,
+                isForeground = false, activeDialogKey = null, dialogKey = dmKey,
+                eventTimestampSec = now, nowSec = now
+            )
+        )
+        assertFalse(
+            com.example.notify.MariagramNotificationManager.shouldNotifyIncomingEvent(
+                isOutgoing = false, isQuarantined = true, isMuted = false,
+                isForeground = false, activeDialogKey = null, dialogKey = dmKey,
+                eventTimestampSec = now, nowSec = now
+            )
+        )
+        assertFalse(
+            com.example.notify.MariagramNotificationManager.shouldNotifyIncomingEvent(
+                isOutgoing = false, isQuarantined = false, isMuted = true,
+                isForeground = false, activeDialogKey = null, dialogKey = dmKey,
+                eventTimestampSec = now, nowSec = now
+            )
+        )
+        assertFalse(
+            com.example.notify.MariagramNotificationManager.shouldNotifyIncomingEvent(
+                isOutgoing = false, isQuarantined = false, isMuted = false,
+                isForeground = true, activeDialogKey = dmKey, dialogKey = dmKey,
+                eventTimestampSec = now, nowSec = now
+            )
+        )
+        assertFalse(
+            com.example.notify.MariagramNotificationManager.shouldNotifyIncomingEvent(
+                isOutgoing = false, isQuarantined = false, isMuted = false,
+                isForeground = false, activeDialogKey = null, dialogKey = dmKey,
+                eventTimestampSec = now - (6L * 3600L) - 1L, nowSec = now
+            )
+        )
+
+        assertTrue(
+            com.example.notify.MariagramNotificationManager.shouldNotifyIncomingEvent(
+                isOutgoing = false, isQuarantined = false, isMuted = false,
+                isForeground = false, activeDialogKey = dmKey, dialogKey = dmKey,
+                eventTimestampSec = now - 60L, nowSec = now
+            )
+        )
+        assertTrue(
+            com.example.notify.MariagramNotificationManager.shouldNotifyIncomingEvent(
+                isOutgoing = false, isQuarantined = false, isMuted = false,
+                isForeground = true, activeDialogKey = otherKey, dialogKey = dmKey,
+                eventTimestampSec = now, nowSec = now
+            )
+        )
+
+        val id1 = com.example.notify.MariagramNotificationManager.dialogNotificationId(dmKey)
+        val id2 = com.example.notify.MariagramNotificationManager.dialogNotificationId(dmKey)
+        val rxnId = com.example.notify.MariagramNotificationManager.dialogNotificationId("rxn:$dmKey")
+        assertEquals(id1, id2)
+        assertTrue(id1 >= 3000)
+        assertTrue(rxnId >= 3000)
+        assertTrue(id1 != rxnId)
+    }
+
+    @Test
+    fun reactionMutationDeduplicatesAndRemovesAndSyncsGroupEdits() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = MariagramDatabase.getInstance(context)
+        db.profileDao().deleteAll()
+        db.groupDao().deleteAll()
+        db.messageDao().deleteAll()
+        db.kvDao().put(com.example.data.KvEntity("rxn_ledger_v1", "{}"))
+
+        val repo = NostrRepository(context)
+        val selfPub = "c".repeat(64)
+        val selfField = NostrRepository::class.java.getDeclaredField("_selfPubkey")
+        selfField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        (selfField.get(repo) as kotlinx.coroutines.flow.MutableStateFlow<String?>).value = selfPub
+
+        val targetId = "msg_rxn_target_1"
+        val relay = "wss://groups.0xchat.com"
+        val groupId = "rxn_sync_grp"
+        val chatKey = NostrRepository.groupChatKey(relay, groupId)
+        val alice = "a".repeat(64)
+        val bob = "b".repeat(64)
+
+        db.groupDao().upsert(
+            GroupEntity(
+                chatKey = chatKey,
+                relay = relay,
+                groupId = groupId,
+                name = "Sync Group",
+                ownerPubkey = selfPub,
+                isJoined = true,
+                isMariagramGroup = true
+            )
+        )
+        db.messageDao().insertIgnore(
+            MessageEntity(
+                eventId = targetId,
+                dialogKey = chatKey,
+                senderPubkey = alice,
+                isOutgoing = false,
+                dateSec = 1_750_000_000L,
+                text = "Original text"
+            )
+        )
+
+        // First add mutates and sets count to 1
+        assertTrue(repo.applyReactionMutation(targetId, alice, "❤️", add = true))
+        assertEquals(1, org.json.JSONObject(db.messageDao().getByEventId(targetId)!!.reactionsJson!!).getInt("❤️"))
+
+        // Replaying the exact same (target, sender, emoji) is a no-op
+        assertFalse(repo.applyReactionMutation(targetId, alice, "❤️", add = true))
+        assertEquals(1, org.json.JSONObject(db.messageDao().getByEventId(targetId)!!.reactionsJson!!).getInt("❤️"))
+
+        // Distinct sender raises count to 2
+        assertTrue(repo.applyReactionMutation(targetId, bob, "❤️", add = true))
+        assertEquals(2, org.json.JSONObject(db.messageDao().getByEventId(targetId)!!.reactionsJson!!).getInt("❤️"))
+
+        // Removing alice drops count to 1; removing again is a no-op
+        assertTrue(repo.applyReactionMutation(targetId, alice, "❤️", add = false))
+        assertFalse(repo.applyReactionMutation(targetId, alice, "❤️", add = false))
+        assertEquals(1, org.json.JSONObject(db.messageDao().getByEventId(targetId)!!.reactionsJson!!).getInt("❤️"))
+
+        // Removing last sender clears reactionsJson to null
+        assertTrue(repo.applyReactionMutation(targetId, bob, "❤️", add = false))
+        assertNull(db.messageDao().getByEventId(targetId)!!.reactionsJson)
+
+        // Re-adding after full removal works cleanly
+        assertTrue(repo.applyReactionMutation(targetId, alice, "🔥", add = true))
+        assertEquals(1, org.json.JSONObject(db.messageDao().getByEventId(targetId)!!.reactionsJson!!).getInt("🔥"))
+
+        // Group edit event updates the original message instead of inserting a duplicate
+        val editEvt = NostrEvent(
+            id = "grp_edit_evt_1",
+            pubkey = alice,
+            createdAt = 1_750_000_010L,
+            kind = 9,
+            tags = MariagramEnvelope.attachPublicProof(
+                tags = listOf(
+                    listOf("h", groupId),
+                    listOf("e", targetId, relay, "edit")
+                ),
+                pubkey = alice,
+                kind = 9,
+                createdAt = 1_750_000_010L,
+                scopeKey = groupId,
+                content = "Edited text"
+            ),
+            content = "Edited text",
+            sig = "0".repeat(128)
+        )
+        repo.processIncomingEvent("groups:$relay", editEvt)
+        assertEquals("Edited text", db.messageDao().getByEventId(targetId)?.text)
+        assertNull(db.messageDao().getByEventId("grp_edit_evt_1"))
     }
 }
 

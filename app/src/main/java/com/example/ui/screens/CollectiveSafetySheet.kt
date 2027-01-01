@@ -189,7 +189,7 @@ fun CollectiveSafetySheet(
 
             when (selectedTab) {
                 0 -> {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                         if (filterDialogKey != null) {
                             Row(
                                 modifier = Modifier
@@ -200,12 +200,12 @@ fun CollectiveSafetySheet(
                                 FilterChip(
                                     selected = onlyCurrentChat,
                                     onClick = { onlyCurrentChat = true },
-                                    label = { Text(stringResource(R.string.filter_this_chat)) }
+                                    label = { Text(stringResource(R.string.filter_this_chat), maxLines = 1, softWrap = false) }
                                 )
                                 FilterChip(
                                     selected = !onlyCurrentChat,
                                     onClick = { onlyCurrentChat = false },
-                                    label = { Text(stringResource(R.string.filter_all_chats)) }
+                                    label = { Text(stringResource(R.string.filter_all_chats), maxLines = 1, softWrap = false) }
                                 )
                             }
                         }
@@ -224,6 +224,7 @@ fun CollectiveSafetySheet(
                             }
                         } else {
                             LazyColumn(
+                                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                                 contentPadding = PaddingValues(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {

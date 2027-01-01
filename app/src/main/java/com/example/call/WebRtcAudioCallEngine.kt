@@ -41,6 +41,7 @@ interface WebRtcCallCallbacks {
     fun onRemoteVideoStateChanged(available: Boolean) {}
     fun onLocalSpeakingChanged(speaking: Boolean) {}
     fun onRemoteSpeakingChanged(speaking: Boolean) {}
+    fun onRenegotiationOffer(sdp: String, isVideo: Boolean) {}
 }
 
 /**
@@ -82,6 +83,12 @@ class WebRtcAudioCallEngine(
     private var isFrontCameraActive = true
     private var videoCaptureStarted = false
     private var statsExecutor: ScheduledExecutorService? = null
+    private var iceRestartAttempts = 0
+    private var lastIceRestartMs = 0L
+    private var isRestartingIce = false
+    private val maxIceRestartAttempts = 2
+    private var renegotiationInFlight = false
+    private var videoEnabledForCall = false
 
     @Volatile private var turnConfig: TurnConfig = TurnConfig()
 
@@ -174,12 +181,17 @@ class WebRtcAudioCallEngine(
 
     fun startPeerConnection(
         enableVideo: Boolean = false,
-        useFrontCamera: Boolean = true
+        useFrontCamera: Boolean = true,
+        clearPendingCandidates: Boolean = false
     ): Boolean {
         return runCatching {
-            closeSessionOnly()
+            closeSessionOnly(clearPendingCandidates = clearPendingCandidates)
             ensureFactory()
             acquireCallAudioFocus(preferSpeaker = enableVideo)
+            videoEnabledForCall = enableVideo
+            iceRestartAttempts = 0
+            lastIceRestartMs = 0L
+            isRestartingIce = false
             val f = factory ?: return false
 
             val activeTurnConfig = turnConfig
@@ -205,21 +217,55 @@ class WebRtcAudioCallEngine(
                     when (state) {
                         PeerConnection.IceConnectionState.CONNECTED,
                         PeerConnection.IceConnectionState.COMPLETED -> {
+                            iceRestartAttempts = 0
+                            isRestartingIce = false
                             callbacks.onConnectionStateChanged(connected = true, failed = false, detail = "Connected")
                             startStatsPolling()
                         }
                         PeerConnection.IceConnectionState.FAILED -> {
-                            stopStatsPolling()
-                            callbacks.onConnectionQualityUpdated(ConnectionQuality.RECONNECTING, null, "")
-                            callbacks.onConnectionStateChanged(
-                                connected = false,
-                                failed = true,
-                                detail = "Connection failed. Check network or TURN relay settings."
-                            )
+                            if (attemptIceRestart()) {
+                                callbacks.onConnectionQualityUpdated(ConnectionQuality.RECONNECTING, null, "")
+                                callbacks.onConnectionStateChanged(
+                                    connected = false,
+                                    failed = false,
+                                    detail = "Reconnecting via relay…"
+                                )
+                            } else {
+                                stopStatsPolling()
+                                callbacks.onConnectionQualityUpdated(ConnectionQuality.RECONNECTING, null, "")
+                                callbacks.onConnectionStateChanged(
+                                    connected = false,
+                                    failed = true,
+                                    detail = "Connection failed. Check network or TURN relay settings."
+                                )
+                            }
                         }
                         PeerConnection.IceConnectionState.DISCONNECTED -> {
                             callbacks.onConnectionQualityUpdated(ConnectionQuality.RECONNECTING, null, "")
                             callbacks.onConnectionStateChanged(connected = false, failed = false, detail = "Reconnecting…")
+                        }
+                        else -> Unit
+                    }
+                }
+
+                override fun onConnectionChange(newState: PeerConnection.PeerConnectionState?) {
+                    when (newState) {
+                        PeerConnection.PeerConnectionState.CONNECTED -> {
+                            iceRestartAttempts = 0
+                            isRestartingIce = false
+                            callbacks.onConnectionStateChanged(connected = true, failed = false, detail = "Connected")
+                            startStatsPolling()
+                        }
+                        PeerConnection.PeerConnectionState.FAILED -> {
+                            if (!attemptIceRestart()) {
+                                stopStatsPolling()
+                                callbacks.onConnectionQualityUpdated(ConnectionQuality.RECONNECTING, null, "")
+                                callbacks.onConnectionStateChanged(
+                                    connected = false,
+                                    failed = true,
+                                    detail = "Connection failed. Check network or TURN relay settings."
+                                )
+                            }
                         }
                         else -> Unit
                     }
@@ -249,7 +295,15 @@ class WebRtcAudioCallEngine(
                 }
 
                 override fun onDataChannel(dc: DataChannel?) {}
-                override fun onRenegotiationNeeded() {}
+                override fun onRenegotiationNeeded() {
+                    val pcNow = peerConnection ?: return
+                    if (!remoteDescriptionSet || renegotiationInFlight) return
+                    if (pcNow.signalingState() != PeerConnection.SignalingState.STABLE) return
+                    renegotiationInFlight = true
+                    createRenegotiationOffer(iceRestart = false) {
+                        renegotiationInFlight = false
+                    }
+                }
                 override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
                     val track = receiver?.track()
                     if (track is VideoTrack) {
@@ -277,7 +331,9 @@ class WebRtcAudioCallEngine(
             peerConnection = pc
             isFrontCameraActive = useFrontCamera
             remoteDescriptionSet = false
-            pendingRemoteCandidates.clear()
+            if (clearPendingCandidates) {
+                pendingRemoteCandidates.clear()
+            }
 
             if (enableVideo) {
                 startLocalVideoInternal(pc, f, useFrontCamera)
@@ -450,16 +506,62 @@ class WebRtcAudioCallEngine(
     fun addRemoteIceCandidate(candidate: IceCandidate) {
         val pc = peerConnection
         if (pc != null && remoteDescriptionSet) {
-            pc.addIceCandidate(candidate)
+            runCatching { pc.addIceCandidate(candidate) }
         } else {
-            pendingRemoteCandidates.add(candidate)
+            if (pendingRemoteCandidates.size < 128) {
+                pendingRemoteCandidates.add(candidate)
+            }
         }
     }
 
     private fun flushPendingRemoteCandidates() {
         val pc = peerConnection ?: return
-        pendingRemoteCandidates.forEach { pc.addIceCandidate(it) }
+        val copy = pendingRemoteCandidates.toList()
         pendingRemoteCandidates.clear()
+        copy.forEach { runCatching { pc.addIceCandidate(it) } }
+    }
+
+    fun attemptIceRestart(): Boolean {
+        val pc = peerConnection ?: return false
+        if (!remoteDescriptionSet) return false
+        val now = System.currentTimeMillis()
+        if (isRestartingIce || iceRestartAttempts >= maxIceRestartAttempts) return false
+        if (now - lastIceRestartMs < 3500L) return false
+        isRestartingIce = true
+        lastIceRestartMs = now
+        iceRestartAttempts++
+        runCatching { pc.restartIce() }
+        createRenegotiationOffer(iceRestart = true) {
+            isRestartingIce = false
+        }
+        return true
+    }
+
+    private fun createRenegotiationOffer(iceRestart: Boolean, onDone: () -> Unit) {
+        val pc = peerConnection ?: run {
+            onDone()
+            return
+        }
+        val constraints = MediaConstraints().apply {
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
+            if (iceRestart) {
+                mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
+            }
+        }
+        pc.createOffer(object : SimpleSdpObserver() {
+            override fun onCreateSuccess(p0: SessionDescription?) {
+                val sdp = p0 ?: run { onDone(); return }
+                pc.setLocalDescription(object : SimpleSdpObserver() {
+                    override fun onSetSuccess() {
+                        callbacks.onRenegotiationOffer(sdp.description, videoEnabledForCall || _localVideoTrack.value != null)
+                        onDone()
+                    }
+                    override fun onSetFailure(p0: String?) { onDone() }
+                }, sdp)
+            }
+            override fun onCreateFailure(p0: String?) { onDone() }
+        }, constraints)
     }
 
     fun setMuted(muted: Boolean) {
@@ -544,7 +646,7 @@ class WebRtcAudioCallEngine(
         statsExecutor = null
     }
 
-    private fun closeSessionOnly() {
+    private fun closeSessionOnly(clearPendingCandidates: Boolean = true) {
         stopStatsPolling()
         _localVideoTrack.value = null
         _remoteVideoTrack.value = null
@@ -566,12 +668,16 @@ class WebRtcAudioCallEngine(
         localAudioTrack = null
         runCatching { audioSource?.dispose() }
         audioSource = null
-        pendingRemoteCandidates.clear()
+        if (clearPendingCandidates) {
+            pendingRemoteCandidates.clear()
+        }
         remoteDescriptionSet = false
+        renegotiationInFlight = false
+        isRestartingIce = false
     }
 
     fun endCall() {
-        closeSessionOnly()
+        closeSessionOnly(clearPendingCandidates = true)
         releaseCallAudioFocus()
     }
 

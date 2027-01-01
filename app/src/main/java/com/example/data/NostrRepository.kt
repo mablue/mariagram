@@ -2,6 +2,10 @@ package com.example.data
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import com.example.aura.AuraEngine
 import com.example.aura.AuraInput
 import com.example.aura.AuraSnapshot
@@ -304,6 +308,12 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             return MariagramEnvelope.verifyPublicProof(event) == EnvelopeVerification.VERIFIED
         }
 
+        internal fun resolveGroupTargetRelays(groupRelay: String, activeRelays: List<String>): List<String> {
+            return (listOf(groupRelay) + activeRelays)
+                .mapNotNull { RelayPool.normalizeRelayUrl(it) }
+                .distinct()
+        }
+
         fun parseTagsInput(raw: String?): List<String> {
             if (raw.isNullOrBlank()) return emptyList()
             return raw.split(',', ' ', '\n', ';')
@@ -461,6 +471,16 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
     @Volatile private var lastRelayDiscoverySec: Long = 0L
     @Volatile private var lastRelayHealSec: Long = 0L
     @Volatile private var relayHealRunning: Boolean = false
+    @Volatile private var networkCallbackRegistered: Boolean = false
+    @Volatile private var lastKnownConnectedRelays: Int = 0
+    @Volatile private var isAppInForeground: Boolean = true
+    @Volatile private var activeDialogKey: String? = null
+    @Volatile private var reactionLedgerLoaded: Boolean = false
+    private val reactionLedger = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>>()
+    private val appliedLikeEventIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private var connectivityCallback: ConnectivityManager.NetworkCallback? = null
+    private val pendingGroupEventRelays = ConcurrentHashMap<String, String>()
+    private val acceptedGroupEvents = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var relayWatchdogJob: kotlinx.coroutines.Job? = null
 
     private val _nsecBackedUp = MutableStateFlow(true)
@@ -964,6 +984,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                         )
                     )
                     subscribeAll(pubHex)
+                    registerNetworkCallback()
                     startRelayFailoverWatchdog()
                     startMeshSubsystems()
                     AuraStore.init(context)
@@ -1179,30 +1200,109 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
     }
 
+    private fun registerNetworkCallback() {
+        if (networkCallbackRegistered) return
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                onNetworkOrForegroundAvailable(reason = "network-available")
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                if (hasInternet) {
+                    val connected = relayPool.relayStatuses.value.count { it.state == RelayState.CONNECTED }
+                    if (connected == 0) {
+                        onNetworkOrForegroundAvailable(reason = "network-restored")
+                    }
+                }
+            }
+        }
+        runCatching {
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(req, cb)
+            connectivityCallback = cb
+            networkCallbackRegistered = true
+        }
+    }
+
+    /** Called when the activity returns to the foreground so sleeping relays wake and DMs sync immediately. */
+    fun onAppResumed() {
+        isAppInForeground = true
+        if (_selfPubkey.value == null) return
+        onNetworkOrForegroundAvailable(reason = "app-resume")
+    }
+
+    fun onAppPaused() {
+        isAppInForeground = false
+    }
+
+    fun setActiveDialogKey(key: String?) {
+        activeDialogKey = key
+    }
+
+    private fun onNetworkOrForegroundAvailable(reason: String) {
+        scope.launch {
+            val pub = _selfPubkey.value ?: return@launch
+            val connectedBefore = relayPool.relayStatuses.value.count { it.state == RelayState.CONNECTED }
+            val woken = relayPool.reconnectDisconnected(resetBackoff = true, staleConnectingMs = 10_000L)
+            if (connectedBefore > 0) {
+                relayPool.refreshSubscriptions()
+            }
+            if (connectedBefore == 0 && !relayHealRunning && autoRelayFailoverEnabled) {
+                emitRelayFailoverStatus("Reconnecting ($reason)…")
+                healAndDiscoverRelays(forceDirectoryRefresh = false)
+            } else if (woken > 0) {
+                emitRelayFailoverStatus("Woke $woken relays ($reason)")
+            }
+            // Ensure DM/group/reaction subscriptions exist even if a relay just came back
+            if (reason == "app-resume") {
+                subscribeGroups()
+                subscribeReactions(pub)
+                if (pub.isNotBlank() && connectedBefore > 0) {
+                    relayPool.refreshSubscriptions()
+                }
+            }
+        }
+    }
+
     fun startRelayFailoverWatchdog() {
         if (relayWatchdogJob?.isActive == true) return
         relayWatchdogJob = scope.launch {
             // Brief grace period for initial connections before probing backups
-            delay(6_000L)
+            delay(4_000L)
             while (true) {
+                var nextDelayMs = 35_000L
                 if (autoRelayFailoverEnabled && _selfPubkey.value != null) {
                     val now = NostrEvent.unixNow()
                     val connected = relayPool.relayStatuses.value.count { it.state == RelayState.CONNECTED }
                     val needsDiscovery = (now - lastRelayDiscoverySec) >= com.example.nostr.RelayFailoverEngine.DISCOVERY_INTERVAL_SEC ||
                         discoveredRelayCandidates.size < 10
-                    if (connected < com.example.nostr.RelayFailoverEngine.MIN_HEALTHY_RELAYS || needsDiscovery) {
+                    if (connected == 0) {
+                        relayPool.reconnectDisconnected(resetBackoff = true, staleConnectingMs = 12_000L)
                         healAndDiscoverRelays(forceDirectoryRefresh = needsDiscovery)
+                        nextDelayMs = 10_000L
+                    } else if (connected < com.example.nostr.RelayFailoverEngine.MIN_HEALTHY_RELAYS || needsDiscovery) {
+                        relayPool.reconnectDisconnected(resetBackoff = true, staleConnectingMs = 15_000L)
+                        healAndDiscoverRelays(forceDirectoryRefresh = needsDiscovery)
+                        nextDelayMs = 18_000L
                     } else {
+                        // Still gently recycle any single stuck/disconnected relay without waiting for a tap.
+                        relayPool.reconnectDisconnected(resetBackoff = false, staleConnectingMs = 20_000L)
                         emitRelayFailoverStatus("Healthy ($connected connected)")
+                        nextDelayMs = 35_000L
                     }
                 }
-                delay(45_000L)
+                delay(nextDelayMs)
             }
         }
     }
 
     fun triggerRelayHealNow(forceDirectoryRefresh: Boolean = true) {
         scope.launch {
+            relayPool.reconnectDisconnected(resetBackoff = true, staleConnectingMs = 10_000L)
             healAndDiscoverRelays(forceDirectoryRefresh = forceDirectoryRefresh)
         }
     }
@@ -1278,6 +1378,9 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 val summary = "Healed: +${plan.promotedRelays.size} live, -${plan.evictedRelays.size} dead (${discoveredRelayCandidates.size} backups)"
                 emitRelayFailoverStatus(summary)
             } else {
+                if (connectedNow.size < active.size) {
+                    relayPool.reconnectDisconnected(resetBackoff = true, staleConnectingMs = 12_000L)
+                }
                 val summary = "Verified ${verifiedLive.size}/${toProbe.size} live backups • ${connectedNow.size}/${active.size} active connected"
                 emitRelayFailoverStatus(summary)
             }
@@ -1364,8 +1467,11 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             content = "[Call]",
             createdAt = now
         )
-        val wrap = Nip59.wrap(sec, rumor, peerPubkey, padToUniformBucket = false, powBits = 2) ?: return@withContext false
+        val wrap = Nip59.wrap(sec, rumor, peerPubkey, padToUniformBucket = false, powBits = 0) ?: return@withContext false
         val targets = (recipientRelays(peerPubkey) + _relays.value).distinct()
+        if (relayPool.relayStatuses.value.none { it.state == RelayState.CONNECTED }) {
+            relayPool.reconnectDisconnected(resetBackoff = true, staleConnectingMs = 8_000L)
+        }
         relayPool.publish(wrap, targets)
         true
     }
@@ -2541,7 +2647,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         } else {
             existing.username
         }
-        val parsedTags = if (tagsRaw.isNotBlank()) parseTagsInput(tagsRaw) else parseTagsInput(existing.tags)
+        val parsedTags = parseTagsInput(tagsRaw)
         val updated = existing.copy(
             name = name.trim().take(128).ifEmpty { existing.name },
             username = finalUsername,
@@ -2587,6 +2693,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         tags.add(listOf("t", MARIAGRAM_NETWORK_TAG))
         tags.add(listOf("t", "mariagram-group"))
         tags.add(listOf("client", MARIAGRAM_CLIENT))
+        tags.add(listOf("mariagram_tags", JSONArray(parsedTags).toString()))
         parsedTags.forEach { t -> tags.add(listOf("t", t)) }
         if (isBroadcastOnly) tags.add(listOf("closed"))
         val signedTags = selfPub?.let {
@@ -2598,7 +2705,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             tags = signedTags,
             content = ""
         ).sign(sec)
-        if (ev != null) relayPool.publish(ev, listOf(existing.relay))
+        if (ev != null) relayPool.publish(ev, resolveGroupTargetRelays(existing.relay, _relays.value))
         publishGroupDirectoryCard(updated)
         _actionNotice.value = if (finalPrivate) {
             "Saved as Private (removed from public directory & username cleared)"
@@ -3168,9 +3275,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         val nextLiked = !story.isLikedByMe
         val nextCount = (story.likeCount + if (nextLiked) 1 else -1).coerceAtLeast(0)
         db.storyDao().setLikeState(eventId, nextCount, nextLiked)
-        if (nextLiked) {
-            publishLikeReaction(targetId = eventId, targetPubkey = story.pubkey, extraTag = null)
-        }
+        publishLikeReaction(targetId = eventId, targetPubkey = story.pubkey, extraTag = null, isRemove = !nextLiked)
     }
 
     suspend fun toggleProfileLike(pubkey: String) = withContext(Dispatchers.IO) {
@@ -3179,9 +3284,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         val nextLiked = !profile.isLikedByMe
         val nextCount = (profile.likeCount + if (nextLiked) 1 else -1).coerceAtLeast(0)
         db.profileDao().setLikeState(pubkey, nextCount, nextLiked)
-        if (nextLiked) {
-            publishLikeReaction(targetId = null, targetPubkey = pubkey, extraTag = null)
-        }
+        publishLikeReaction(targetId = null, targetPubkey = pubkey, extraTag = null, isRemove = !nextLiked)
     }
 
     suspend fun toggleGroupLike(chatKey: String) = withContext(Dispatchers.IO) {
@@ -3189,26 +3292,30 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         val nextLiked = !group.isLikedByMe
         val nextCount = (group.likeCount + if (nextLiked) 1 else -1).coerceAtLeast(0)
         db.groupDao().setLikeState(chatKey, nextCount, nextLiked)
-        if (nextLiked) {
-            val sec = secretBytes ?: return@withContext
-            val selfPub = _selfPubkey.value ?: return@withContext
-            val now = NostrEvent.unixNow()
-            val tags = MariagramEnvelope.attachPublicProof(
-                listOf(listOf("h", group.groupId), listOf("a", "39000:${group.groupId}")),
-                selfPub,
-                7,
-                now,
-                group.groupId,
-                "❤️"
-            )
-            val ev = NostrEvent(
-                kind = 7,
-                createdAt = now,
-                tags = tags,
-                content = "❤️"
-            ).sign(sec)
-            if (ev != null) relayPool.publish(ev, listOf(group.relay))
-        }
+        val sec = secretBytes ?: return@withContext
+        val selfPub = _selfPubkey.value ?: return@withContext
+        val now = NostrEvent.unixNow()
+        val op = if (nextLiked) "add" else "remove"
+        val content = if (nextLiked) "❤️" else ""
+        val tags = MariagramEnvelope.attachPublicProof(
+            listOf(
+                listOf("h", group.groupId),
+                listOf("a", "39000:${group.groupId}"),
+                listOf("mariagram_op", op)
+            ),
+            selfPub,
+            7,
+            now,
+            group.groupId,
+            content
+        )
+        val ev = NostrEvent(
+            kind = 7,
+            createdAt = now,
+            tags = tags,
+            content = content
+        ).sign(sec)
+        if (ev != null) relayPool.publish(ev, resolveGroupTargetRelays(group.relay, _relays.value))
     }
 
     suspend fun clearOwnMapPin() = withContext(Dispatchers.IO) {
@@ -3218,20 +3325,28 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         _actionNotice.value = "Map check-in removed"
     }
 
-    private fun publishLikeReaction(targetId: String?, targetPubkey: String?, extraTag: List<String>?) {
+    private fun publishLikeReaction(
+        targetId: String?,
+        targetPubkey: String?,
+        extraTag: List<String>?,
+        isRemove: Boolean = false
+    ) {
         val sec = secretBytes ?: return
         val selfPub = _selfPubkey.value ?: return
         val now = NostrEvent.unixNow()
+        val op = if (isRemove) "remove" else "add"
+        val content = if (isRemove) "" else "+"
         val tags = mutableListOf<List<String>>()
         if (!targetId.isNullOrBlank()) tags.add(listOf("e", targetId))
         if (!targetPubkey.isNullOrBlank()) tags.add(listOf("p", targetPubkey))
+        tags.add(listOf("mariagram_op", op))
         if (extraTag != null) tags.add(extraTag)
-        val signedTags = MariagramEnvelope.attachPublicProof(tags, selfPub, 7, now, "", "+")
+        val signedTags = MariagramEnvelope.attachPublicProof(tags, selfPub, 7, now, "", content)
         val ev = NostrEvent(
             kind = 7,
             createdAt = now,
             tags = signedTags,
-            content = "+"
+            content = content
         ).sign(sec) ?: return
         relayPool.publish(ev)
     }
@@ -3377,7 +3492,11 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             )
             val pad = _transportConfig.value.coverPaddingEnabled
             val peerWrap = Nip59.wrap(sec, rumor, peerPub, padToUniformBucket = pad, powBits = 4) ?: return false
-            relayPool.publish(peerWrap, recipientRelays(peerPub))
+            val dmTargets = (recipientRelays(peerPub) + _relays.value).distinct()
+            if (relayPool.relayStatuses.value.none { it.state == RelayState.CONNECTED }) {
+                relayPool.reconnectDisconnected(resetBackoff = true, staleConnectingMs = 10_000L)
+            }
+            relayPool.publish(peerWrap, dmTargets)
             storeOutgoingBlindCapsule(peerWrap, recipientPubkey = peerPub)
             if (peerPub != selfPub) {
                 val selfWrap = Nip59.wrap(sec, rumor, selfPub, padToUniformBucket = pad, powBits = 4)
@@ -3419,7 +3538,13 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 tags = signedGroupTags,
                 content = text
             ).sign(sec) ?: return false
-            relayPool.publish(event, listOf(group.relay))
+            if (relayPool.relayStatuses.value.none { it.state == RelayState.CONNECTED }) {
+                relayPool.reconnectDisconnected(resetBackoff = true, staleConnectingMs = 10_000L)
+            }
+            val groupTargets = resolveGroupTargetRelays(group.relay, _relays.value)
+            pendingGroupEventRelays[event.id] = group.relay
+            if (pendingGroupEventRelays.size > 200) pendingGroupEventRelays.clear()
+            relayPool.publish(event, groupTargets)
             eventId = event.id
         }
 
@@ -3919,54 +4044,78 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                     tags = signedTags,
                     content = clean
                 ).sign(sec)
-                if (ev != null) relayPool.publish(ev, listOf(group.relay))
+                if (ev != null) relayPool.publish(ev, resolveGroupTargetRelays(group.relay, _relays.value))
+            }
+        } else if (sec != null && selfPub != null) {
+            val peerPub = extractDmPubkey(msg.dialogKey)
+            if (peerPub != null && peerPub.matches(Regex("[0-9a-f]{64}"))) {
+                val payload = JSONObject()
+                    .put("eventId", eventId)
+                    .put("text", clean)
+                    .toString()
+                sendDmControlSignal(peerPub, "EDIT", payload, "[Edit]")
             }
         }
     }
 
     suspend fun toggleReaction(dialogKey: String, eventId: String, emoji: String) = withContext(Dispatchers.IO) {
         val msg = db.messageDao().getByEventId(eventId) ?: return@withContext
-        val obj = try {
-            if (msg.reactionsJson.isNullOrBlank()) JSONObject() else JSONObject(msg.reactionsJson)
-        } catch (_: Exception) {
-            JSONObject()
-        }
-        val current = obj.optInt(emoji, 0)
-        if (current > 0) {
-            obj.remove(emoji)
-        } else {
-            obj.put(emoji, 1)
-            val sec = secretBytes
-            val selfPub = _selfPubkey.value
-            if (sec != null && selfPub != null) {
-                if (isGroupDialog(dialogKey)) {
-                    val chatKey = extractGroupChatKey(dialogKey)
-                    val group = chatKey?.let { db.groupDao().getByKey(it) }
-                    if (group != null) {
-                        val now = NostrEvent.unixNow()
-                        val signedTags = MariagramEnvelope.attachPublicProof(
-                            listOf(listOf("e", eventId), listOf("p", msg.senderPubkey), listOf("h", group.groupId)),
-                            selfPub,
-                            7,
-                            now,
-                            group.groupId,
-                            emoji
-                        )
-                        val reactEv = NostrEvent(
-                            kind = 7,
-                            createdAt = now,
-                            tags = signedTags,
-                            content = emoji
-                        ).sign(sec)
-                        if (reactEv != null) relayPool.publish(reactEv, listOf(group.relay))
+        val selfPub = _selfPubkey.value ?: return@withContext
+        ensureReactionLedgerLoaded()
+        val normalizedEmoji = normalizeReactionEmoji(emoji)
+        val existingSet = reactionLedger[eventId]?.get(normalizedEmoji)
+        val legacyPresent = if (existingSet == null) {
+            runCatching {
+                val obj = if (msg.reactionsJson.isNullOrBlank()) JSONObject() else JSONObject(msg.reactionsJson)
+                obj.optInt(normalizedEmoji, 0) > 0
+            }.getOrDefault(false)
+        } else false
+        val isRemoving = (existingSet?.contains(selfPub) == true) || (existingSet == null && legacyPresent)
+        applyReactionMutation(eventId, selfPub, normalizedEmoji, add = !isRemoving)
+
+        val sec = secretBytes ?: return@withContext
+        if (isGroupDialog(dialogKey)) {
+            val chatKey = extractGroupChatKey(dialogKey)
+            val group = chatKey?.let { db.groupDao().getByKey(it) }
+            if (group != null) {
+                val now = NostrEvent.unixNow()
+                val op = if (isRemoving) "remove" else "add"
+                val content = if (isRemoving) "" else normalizedEmoji
+                val signedTags = MariagramEnvelope.attachPublicProof(
+                    listOf(
+                        listOf("e", eventId),
+                        listOf("p", msg.senderPubkey),
+                        listOf("h", group.groupId),
+                        listOf("mariagram_op", op)
+                    ),
+                    selfPub,
+                    7,
+                    now,
+                    group.groupId,
+                    content
+                )
+                val reactEv = NostrEvent(
+                    kind = 7,
+                    createdAt = now,
+                    tags = signedTags,
+                    content = content
+                ).sign(sec)
+                if (reactEv != null) {
+                    if (relayPool.relayStatuses.value.none { it.state == RelayState.CONNECTED }) {
+                        relayPool.reconnectDisconnected(resetBackoff = true, staleConnectingMs = 10_000L)
                     }
-                } else {
-                    publishLikeReaction(targetId = eventId, targetPubkey = msg.senderPubkey, extraTag = null)
+                    relayPool.publish(reactEv, resolveGroupTargetRelays(group.relay, _relays.value))
                 }
             }
+        } else {
+            val peerPub = extractDmPubkey(dialogKey) ?: return@withContext
+            val payload = JSONObject()
+                .put("eventId", eventId)
+                .put("emoji", normalizedEmoji)
+                .put("action", if (isRemoving) "remove" else "add")
+                .toString()
+            sendDmControlSignal(peerPub, "REACTION", payload, normalizedEmoji.ifBlank { "[Reaction]" })
         }
-        val updated = if (obj.length() == 0) null else obj.toString()
-        db.messageDao().updateReactions(eventId, updated)
     }
 
     suspend fun forwardMessage(targetDialogKey: String, message: MessageEntity): Boolean = withContext(Dispatchers.IO) {
@@ -3999,9 +4148,14 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                         tags = signedTags,
                         content = "Deleted message"
                     ).sign(sec)
-                    if (delEv != null) relayPool.publish(delEv, listOf(group.relay))
+                    if (delEv != null) relayPool.publish(delEv, resolveGroupTargetRelays(group.relay, _relays.value))
                 }
             } else {
+                val peerPub = extractDmPubkey(msg.dialogKey)
+                if (peerPub != null && peerPub.matches(Regex("[0-9a-f]{64}"))) {
+                    val payload = JSONObject().put("eventId", eventId).toString()
+                    sendDmControlSignal(peerPub, "DELETE", payload, "[Delete]")
+                }
                 val signedTags = MariagramEnvelope.attachPublicProof(
                     listOf(listOf("e", eventId)),
                     selfPub,
@@ -4158,7 +4312,12 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 tags = signedGroupTags,
                 content = content
             ).sign(sec) ?: return@withContext false
-            relayPool.publish(event, listOf(group.relay))
+            if (relayPool.relayStatuses.value.none { it.state == RelayState.CONNECTED }) {
+                relayPool.reconnectDisconnected(resetBackoff = true, staleConnectingMs = 10_000L)
+            }
+            val groupTargets = resolveGroupTargetRelays(group.relay, _relays.value)
+            pendingGroupEventRelays[event.id] = group.relay
+            relayPool.publish(event, groupTargets)
             eventId = event.id
         }
 
@@ -4238,8 +4397,11 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             event.kind == 1985 -> applyCollectiveAudit(event)
             event.kind == 1 && subscriptionId == "stories" -> applyStory(event)
             event.kind == 1 -> applyGeoNote(event)
-            event.kind == 9 && subscriptionId.startsWith("groups:") ->
-                applyGroupMessage(subscriptionId.removePrefix("groups:"), event)
+            event.kind == 9 && (subscriptionId.startsWith("groups:") || subscriptionId.startsWith("groups-mirror:")) ->
+                applyGroupMessage(
+                    relay = subscriptionId.removePrefix("groups-mirror:").removePrefix("groups:"),
+                    event = event
+                )
             (event.kind == 39000 || event.kind == 39002) && subscriptionId.startsWith("groups:") ->
                 applyGroupState(subscriptionId.removePrefix("groups:"), event, defaultJoined = true)
             event.kind == 39000 && subscriptionId.startsWith("directory:") ->
@@ -4380,6 +4542,61 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 }
                 return@launch
             }
+            if (msgType == "REACTION") {
+                if (!extraJson.isNullOrBlank()) {
+                    runCatching {
+                        val obj = JSONObject(extraJson)
+                        val targetId = obj.optString("eventId", "")
+                        val emoji = normalizeReactionEmoji(obj.optString("emoji", "❤️"))
+                        val add = obj.optString("action", "add") != "remove"
+                        if (targetId.isNotBlank()) {
+                            val changed = applyReactionMutation(targetId, rumor.pubkey, emoji, add)
+                            if (changed && add && !isOutgoing && !isQuarantined) {
+                                val targetMsg = db.messageDao().getByEventId(targetId)
+                                postIncomingReactionNotification(
+                                    dialogKey = dKey,
+                                    isMuted = st?.isMuted == true,
+                                    senderPubkey = rumor.pubkey,
+                                    emoji = emoji,
+                                    previewText = targetMsg?.text.orEmpty(),
+                                    eventTimestampSec = date
+                                )
+                            }
+                        }
+                    }
+                }
+                return@launch
+            }
+            if (msgType == "EDIT") {
+                if (!extraJson.isNullOrBlank()) {
+                    runCatching {
+                        val obj = JSONObject(extraJson)
+                        val targetId = obj.optString("eventId", "")
+                        val newText = obj.optString("text", "").trim()
+                        if (targetId.isNotBlank() && newText.isNotEmpty()) {
+                            val existing = db.messageDao().getByEventId(targetId)
+                            if (existing != null && existing.senderPubkey == rumor.pubkey) {
+                                db.messageDao().updateText(targetId, newText)
+                            }
+                        }
+                    }
+                }
+                return@launch
+            }
+            if (msgType == "DELETE") {
+                if (!extraJson.isNullOrBlank()) {
+                    runCatching {
+                        val targetId = JSONObject(extraJson).optString("eventId", "")
+                        if (targetId.isNotBlank()) {
+                            val existing = db.messageDao().getByEventId(targetId)
+                            if (existing != null && existing.senderPubkey == rumor.pubkey) {
+                                db.messageDao().deleteByEventId(targetId)
+                            }
+                        }
+                    }
+                }
+                return@launch
+            }
 
             val replyId = rumor.firstTag("e")
             val replyMsg = replyId?.let { db.messageDao().getByEventId(it) }
@@ -4415,6 +4632,24 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             db.kvDao().put(KvEntity("dm_since", NostrEvent.unixNow().toString()))
             if (inserted > 0L) {
                 requestProfiles(listOf(dialogPubkey))
+                if (!isOutgoing && !isQuarantined) {
+                    val senderLabel = existingProf?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(dialogPubkey)
+                    val notifyBody = when {
+                        msgType == "VOICE" -> "Voice message"
+                        msgType == "MEDIA" -> text.ifBlank { "Photo / attachment" }
+                        msgType == "POLL" -> text.ifBlank { "New poll" }
+                        msgType == "LOCATION" -> "Shared a location"
+                        else -> text.ifBlank { "New message" }
+                    }
+                    postIncomingChatNotification(
+                        category = com.example.notify.NotifyCategory.PRIVATE_DM,
+                        dialogKey = dKey,
+                        isMuted = st?.isMuted == true,
+                        title = senderLabel,
+                        body = notifyBody.take(160),
+                        eventTimestampSec = date
+                    )
+                }
             }
         }
     }
@@ -4424,14 +4659,47 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             lookupEoseCounts[subscriptionId]?.incrementAndGet()
         }
     }
-    override fun onOk(eventId: String, accepted: Boolean, message: String, relay: String) {}
+    override fun onOk(eventId: String, accepted: Boolean, message: String, relay: String) {
+        val groupRelay = pendingGroupEventRelays[eventId]
+        if (groupRelay != null) {
+            if (accepted) {
+                acceptedGroupEvents.add(eventId)
+                if (acceptedGroupEvents.size > 400) acceptedGroupEvents.clear()
+                pendingGroupEventRelays.remove(eventId)
+            } else if (
+                !message.startsWith("auth-required:", ignoreCase = true) &&
+                !message.startsWith("duplicate:", ignoreCase = true) &&
+                eventId !in acceptedGroupEvents &&
+                RelayPool.normalizeRelayUrl(relay) == RelayPool.normalizeRelayUrl(groupRelay)
+            ) {
+                val connectedFallback = relayPool.relayStatuses.value.any {
+                    it.state == RelayState.CONNECTED &&
+                        RelayPool.normalizeRelayUrl(it.url) != RelayPool.normalizeRelayUrl(groupRelay)
+                }
+                if (!connectedFallback) {
+                    val cleanMsg = message.ifBlank { "rejected by relay" }.take(96)
+                    _actionNotice.value = "Group relay rejected message: $cleanMsg"
+                }
+            }
+        }
+    }
     override fun onNotice(relay: String, message: String) {}
     override fun onRelayConnectionResult(relay: String, connected: Boolean, latencyMs: Long?) {
         recordRelayOutcome(relay, connected, latencyMs, source = "active")
+        val connectedCount = relayPool.relayStatuses.value.count { it.state == RelayState.CONNECTED }
+        val prevConnected = lastKnownConnectedRelays
+        lastKnownConnectedRelays = connectedCount
+        if (connected && prevConnected == 0 && connectedCount > 0 && _selfPubkey.value != null) {
+            relayPool.refreshSubscriptions()
+            val pub = _selfPubkey.value
+            scope.launch {
+                subscribeGroups()
+                if (pub != null) subscribeReactions(pub)
+            }
+        }
         emitRelayFailoverStatus()
         if (!connected && autoRelayFailoverEnabled && !relayHealRunning) {
             val rec = relayHealthMap[RelayPool.normalizeRelayUrl(relay)]
-            val connectedCount = relayPool.relayStatuses.value.count { it.state == RelayState.CONNECTED }
             if (connectedCount < com.example.nostr.RelayFailoverEngine.MIN_HEALTHY_RELAYS && (rec?.consecutiveFailures ?: 0) >= 2) {
                 triggerRelayHealNow(forceDirectoryRefresh = false)
             }
@@ -4620,6 +4888,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         subscribePublicDirectory()
 
         requestProfiles(db.profileDao().getAllPubkeys())
+        subscribeReactions(selfPub)
         subscribeGroups()
     }
 
@@ -4833,7 +5102,7 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             geohash = gh,
             latitude = pt?.lat ?: existing?.latitude,
             longitude = pt?.lon ?: existing?.longitude,
-            tags = if (tagList.isNotEmpty()) serializeTags(tagList) else existing?.tags.orEmpty(),
+            tags = if (obj.has("tags")) serializeTags(tagList) else if (tagList.isNotEmpty()) serializeTags(tagList) else existing?.tags.orEmpty(),
             isMariagramGroup = true
         )
         db.groupDao().upsert(entity)
@@ -4857,9 +5126,30 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
     }
 
+    private suspend fun subscribeReactions(selfPub: String) {
+        val contacts = db.profileDao().getContacts().map { it.pubkey }
+        val authors = JSONArray().apply {
+            put(selfPub)
+            contacts.take(40).forEach { put(it) }
+        }
+        val toSelfFilter = JSONObject()
+            .put("kinds", JSONArray().put(7))
+            .put("#p", JSONArray().put(selfPub))
+            .put("limit", 200)
+        val authorSyncFilter = JSONObject()
+            .put("kinds", JSONArray().put(7).put(5))
+            .put("authors", authors)
+            .put("limit", 200)
+        relayPool.subscribe(
+            id = "reactions",
+            filtersJsonArray = JSONArray().put(toSelfFilter).put(authorSyncFilter).toString()
+        )
+    }
+
     private suspend fun subscribeGroups() {
         val groups = db.groupDao().getJoined()
         val byRelay = groups.groupBy { it.relay }
+        val activeFallback = _relays.value.filter { it.isNotBlank() }.distinct()
         byRelay.forEach { (relay, relayGroups) ->
             val ids = JSONArray()
             relayGroups.forEach { ids.put(it.groupId) }
@@ -4867,14 +5157,30 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 .put("kinds", JSONArray().put(9))
                 .put("#h", ids)
                 .put("limit", 200)
+            val rxnAndDelFilter = JSONObject()
+                .put("kinds", JSONArray().put(7).put(5).put(9005))
+                .put("#h", ids)
+                .put("limit", 200)
             val metaFilter = JSONObject()
                 .put("kinds", JSONArray().put(39000).put(39002))
                 .put("#d", ids)
             relayPool.subscribe(
                 id = "groups:$relay",
-                filtersJsonArray = JSONArray().put(messagesFilter).put(metaFilter).toString(),
+                filtersJsonArray = JSONArray().put(messagesFilter).put(rxnAndDelFilter).put(metaFilter).toString(),
                 targetRelays = listOf(relay)
             )
+            // Mirror subscription on general relays so Mariagram-verified group messages, reactions,
+            // and deletions still arrive even when the dedicated NIP-29 group relay is blocked or slow.
+            val mirrorTargets = activeFallback.filter {
+                RelayPool.normalizeRelayUrl(it) != RelayPool.normalizeRelayUrl(relay)
+            }
+            if (mirrorTargets.isNotEmpty()) {
+                relayPool.subscribe(
+                    id = "groups-mirror:$relay",
+                    filtersJsonArray = JSONArray().put(messagesFilter).put(rxnAndDelFilter).toString(),
+                    targetRelays = mirrorTargets
+                )
+            }
         }
     }
 
@@ -4904,9 +5210,8 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
             } catch (_: Exception) {
             }
         }
-        if (tags.isNotEmpty()) {
-            meta.put("mariagram_tags", JSONArray(tags))
-        }
+        // Always emit mariagram_tags (including empty array []) so tag removals sync across relays & peers.
+        meta.put("mariagram_tags", JSONArray(tags))
         meta.put("mariagram_network", true)
         val evTags = mutableListOf(
             listOf("t", MARIAGRAM_NETWORK_TAG),
@@ -5016,11 +5321,18 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         }
         val safePicture = if (isExplicit) null else (meta.optString("picture", "").takeIf { it.startsWith("https://") } ?: existing?.picture)
         val avatarJson = meta.optJSONObject("mariagram_avatar")?.toString() ?: existing?.avatarJson
+        val hasExplicitTags = meta.has("mariagram_tags")
         val jsonTags = meta.optJSONArray("mariagram_tags")?.let { arr ->
             (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
         }.orEmpty()
         val parsedTags = (jsonTags + extractTagsFromEvent(about, event.tags)).distinct()
-        val finalTags = if (parsedTags.isNotEmpty()) serializeTags(parsedTags) else existing?.tags.orEmpty()
+        val finalTags = if (hasExplicitTags) {
+            serializeTags(parsedTags)
+        } else if (parsedTags.isNotEmpty()) {
+            serializeTags(parsedTags)
+        } else {
+            existing?.tags.orEmpty()
+        }
         db.profileDao().upsert(
             (existing ?: ProfileEntity(pubkey = event.pubkey)).copy(
                 name = name,
@@ -5162,8 +5474,10 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         if (MariagramEnvelope.verifyPublicProof(event) != EnvelopeVerification.VERIFIED && event.pubkey != _selfPubkey.value) return
         if (event.pubkey in _deletedPubkeys.value) return
         val groupId = event.firstTag("h") ?: return
-        val chatKey = groupChatKey(relay, groupId)
-        val existingGroup = db.groupDao().getByKey(chatKey)
+        val primaryChatKey = groupChatKey(relay, groupId)
+        val existingGroup = db.groupDao().getByKey(primaryChatKey)
+            ?: db.groupDao().getJoined().firstOrNull { it.groupId == groupId }
+        val chatKey = existingGroup?.chatKey ?: primaryChatKey
         if (existingGroup == null) {
             db.groupDao().upsert(GroupEntity(chatKey = chatKey, relay = relay, groupId = groupId, isMariagramGroup = true))
         }
@@ -5174,6 +5488,16 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
 
         val selfPub = _selfPubkey.value
         val isOutgoing = event.pubkey == selfPub
+        val editTargetId = event.tags.firstOrNull {
+            it.size >= 4 && it[0] == "e" && it[3] == "edit"
+        }?.get(1)
+        if (!editTargetId.isNullOrBlank()) {
+            val existingMsg = db.messageDao().getByEventId(editTargetId)
+            if (existingMsg != null && existingMsg.senderPubkey == event.pubkey && event.content.isNotBlank()) {
+                db.messageDao().updateText(editTargetId, event.content.trim())
+            }
+            return
+        }
         val date = event.createdAt.coerceAtMost(NostrEvent.unixNow() + 60)
         var content = event.content
         var mediaId: String? = null
@@ -5286,6 +5610,28 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
         )
         if (inserted > 0L) {
             requestProfiles(listOf(event.pubkey))
+            if (!isOutgoing && !isQuarantined) {
+                val st = db.dialogStateDao().getOne(dKey)
+                val senderProf = db.profileDao().getByPubkey(event.pubkey)
+                val selfHandle = selfPub?.let { db.profileDao().getByPubkey(it)?.username }?.takeIf { it.isNotBlank() }
+                val isMention = selfHandle != null && content.contains("@$selfHandle", ignoreCase = true)
+                val groupTitle = group?.name?.takeIf { it.isNotBlank() } ?: groupId
+                val senderTitle = senderProf?.name?.takeIf { it.isNotBlank() } ?: Bech32.shortNpub(event.pubkey)
+                val preview = when {
+                    msgType == "VOICE" -> "$senderTitle: Voice message"
+                    msgType == "MEDIA" -> "$senderTitle: ${content.ifBlank { "Attachment" }}"
+                    msgType == "POLL" -> "$senderTitle: ${content.ifBlank { "New poll" }}"
+                    else -> "$senderTitle: ${content.ifBlank { "New message" }}"
+                }
+                postIncomingChatNotification(
+                    category = if (isMention) com.example.notify.NotifyCategory.NEW_TAG else com.example.notify.NotifyCategory.GROUP_CHAT,
+                    dialogKey = dKey,
+                    isMuted = st?.isMuted == true,
+                    title = groupTitle,
+                    body = preview.take(160),
+                    eventTimestampSec = date
+                )
+            }
         }
     }
 
@@ -5306,30 +5652,242 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
 
     private suspend fun applyIncomingReaction(event: NostrEvent) {
         if (MariagramEnvelope.verifyPublicProof(event) != EnvelopeVerification.VERIFIED && event.pubkey != _selfPubkey.value) return
-        val emoji = event.content.ifBlank { "❤️" }.take(8)
+        val selfPub = _selfPubkey.value
+        val isFromSelf = event.pubkey == selfPub
+        val op = event.firstTag("mariagram_op")?.lowercase()
+        val isRemove = op == "remove" || (op == null && event.content.isBlank())
+        val emoji = normalizeReactionEmoji(event.content.ifBlank { "❤️" })
         val eTag = event.firstTag("e")
         if (!eTag.isNullOrBlank()) {
             val msg = db.messageDao().getByEventId(eTag)
-            if (msg != null && event.pubkey != _selfPubkey.value) {
-                val obj = runCatching {
-                    if (msg.reactionsJson.isNullOrBlank()) JSONObject() else JSONObject(msg.reactionsJson)
-                }.getOrDefault(JSONObject())
-                obj.put(emoji, obj.optInt(emoji, 0) + 1)
-                db.messageDao().updateReactions(eTag, obj.toString())
+            if (msg != null) {
+                val changed = applyReactionMutation(eTag, event.pubkey, emoji, add = !isRemove)
+                if (changed && !isRemove && !isFromSelf) {
+                    val st = db.dialogStateDao().getOne(msg.dialogKey)
+                    postIncomingReactionNotification(
+                        dialogKey = msg.dialogKey,
+                        isMuted = st?.isMuted == true,
+                        senderPubkey = event.pubkey,
+                        emoji = emoji,
+                        previewText = msg.text,
+                        eventTimestampSec = event.createdAt
+                    )
+                }
             }
             val story = db.storyDao().getById(eTag)
-            if (story != null && event.pubkey != _selfPubkey.value) {
-                db.storyDao().setLikeState(eTag, story.likeCount + 1, story.isLikedByMe)
+            if (story != null && !isFromSelf) {
+                val baseKey = "story:$eTag:${event.pubkey}"
+                val dedupeKey = "$baseKey:${if (isRemove) "rm" else "add"}"
+                val oppositeKey = "$baseKey:${if (isRemove) "add" else "rm"}"
+                if (appliedLikeEventIds.add(dedupeKey)) {
+                    appliedLikeEventIds.remove(oppositeKey)
+                    val nextCount = (story.likeCount + if (isRemove) -1 else 1).coerceAtLeast(0)
+                    db.storyDao().setLikeState(eTag, nextCount, story.isLikedByMe)
+                }
+            }
+            return
+        }
+        val hTag = event.firstTag("h")
+        if (!hTag.isNullOrBlank() && !isFromSelf) {
+            val grp = db.groupDao().getJoined().firstOrNull { it.groupId == hTag }
+            if (grp != null) {
+                val baseKey = "grp:${grp.chatKey}:${event.pubkey}"
+                val dedupeKey = "$baseKey:${if (isRemove) "rm" else "add"}"
+                val oppositeKey = "$baseKey:${if (isRemove) "add" else "rm"}"
+                if (appliedLikeEventIds.add(dedupeKey)) {
+                    appliedLikeEventIds.remove(oppositeKey)
+                    val nextCount = (grp.likeCount + if (isRemove) -1 else 1).coerceAtLeast(0)
+                    db.groupDao().setLikeState(grp.chatKey, nextCount, grp.isLikedByMe)
+                }
             }
             return
         }
         val pTag = event.firstTag("p")
-        if (!pTag.isNullOrBlank() && event.pubkey != _selfPubkey.value) {
+        if (!pTag.isNullOrBlank() && !isFromSelf) {
             val prof = db.profileDao().getByPubkey(pTag)
             if (prof != null) {
-                db.profileDao().setLikeState(pTag, prof.likeCount + 1, prof.isLikedByMe)
+                val baseKey = "prof:$pTag:${event.pubkey}"
+                val dedupeKey = "$baseKey:${if (isRemove) "rm" else "add"}"
+                val oppositeKey = "$baseKey:${if (isRemove) "add" else "rm"}"
+                if (appliedLikeEventIds.add(dedupeKey)) {
+                    appliedLikeEventIds.remove(oppositeKey)
+                    val nextCount = (prof.likeCount + if (isRemove) -1 else 1).coerceAtLeast(0)
+                    db.profileDao().setLikeState(pTag, nextCount, prof.isLikedByMe)
+                }
             }
         }
+    }
+
+    private fun normalizeReactionEmoji(raw: String): String {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.isEmpty() || trimmed == "+" -> "❤️"
+            trimmed == "-" -> "👎"
+            else -> trimmed.take(8)
+        }
+    }
+
+    private suspend fun sendDmControlSignal(
+        peerPubkey: String,
+        mariagramType: String,
+        payloadJson: String,
+        fallbackContent: String
+    ): Boolean {
+        val sec = secretBytes ?: return false
+        val selfPub = _selfPubkey.value ?: return false
+        if (!peerPubkey.matches(Regex("[0-9a-f]{64}"))) return false
+        val now = NostrEvent.unixNow()
+        val tags = listOf(
+            listOf("p", peerPubkey),
+            listOf("mariagram_type", mariagramType, payloadJson)
+        )
+        val signedTags = MariagramEnvelope.attachDmAuth(tags, sec, peerPubkey, 14, now, fallbackContent)
+        val rumor = Nip59.makeRumor(
+            senderPublicHex = selfPub,
+            kind = 14,
+            tags = signedTags,
+            content = fallbackContent,
+            createdAt = now
+        )
+        val targets = (recipientRelays(peerPubkey) + _relays.value).distinct()
+        if (relayPool.relayStatuses.value.none { it.state == RelayState.CONNECTED }) {
+            relayPool.reconnectDisconnected(resetBackoff = true, staleConnectingMs = 10_000L)
+        }
+        val wrap = Nip59.wrap(sec, rumor, peerPubkey, padToUniformBucket = false, powBits = 0) ?: return false
+        relayPool.publish(wrap, targets)
+        if (peerPubkey != selfPub) {
+            val selfWrap = Nip59.wrap(sec, rumor, selfPub, padToUniformBucket = false, powBits = 0)
+            if (selfWrap != null) relayPool.publish(selfWrap, _relays.value)
+        }
+        return true
+    }
+
+    private suspend fun ensureReactionLedgerLoaded() {
+        if (reactionLedgerLoaded) return
+        reactionLedgerLoaded = true
+        val raw = runCatching { db.kvDao().get("rxn_ledger_v1") }.getOrNull() ?: return
+        runCatching {
+            val root = JSONObject(raw)
+            root.keys().forEach { targetId ->
+                val emojiObj = root.optJSONObject(targetId) ?: return@forEach
+                val byEmoji = reactionLedger.getOrPut(targetId) { java.util.concurrent.ConcurrentHashMap() }
+                emojiObj.keys().forEach { emoji ->
+                    val arr = emojiObj.optJSONArray(emoji) ?: return@forEach
+                    val set = byEmoji.getOrPut(emoji) { java.util.Collections.synchronizedSet(mutableSetOf()) }
+                    for (i in 0 until arr.length()) {
+                        val pub = arr.optString(i)
+                        if (pub.isNotBlank()) set.add(pub)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun persistReactionLedger() {
+        runCatching {
+            val root = JSONObject()
+            reactionLedger.entries.take(600).forEach { (targetId, byEmoji) ->
+                val emojiObj = JSONObject()
+                byEmoji.forEach { (emoji, pubs) ->
+                    if (pubs.isNotEmpty()) {
+                        emojiObj.put(emoji, JSONArray(pubs.toList()))
+                    }
+                }
+                if (emojiObj.length() > 0) {
+                    root.put(targetId, emojiObj)
+                }
+            }
+            db.kvDao().put(KvEntity("rxn_ledger_v1", root.toString()))
+        }
+    }
+
+    /**
+     * Applies a deduplicated per-sender reaction change and updates messages.reactionsJson.
+     * Returns true if the effective reaction state changed.
+     */
+    internal suspend fun applyReactionMutation(
+        targetEventId: String,
+        senderPubkey: String,
+        emoji: String,
+        add: Boolean
+    ): Boolean {
+        ensureReactionLedgerLoaded()
+        val byEmoji = reactionLedger.getOrPut(targetEventId) { java.util.concurrent.ConcurrentHashMap() }
+        val set = byEmoji.getOrPut(emoji) { java.util.Collections.synchronizedSet(mutableSetOf()) }
+        val changed = if (add) set.add(senderPubkey) else set.remove(senderPubkey)
+        if (!changed) return false
+        if (set.isEmpty()) byEmoji.remove(emoji)
+        if (byEmoji.isEmpty()) reactionLedger.remove(targetEventId)
+        val out = JSONObject()
+        reactionLedger[targetEventId]?.forEach { (em, pubs) ->
+            if (pubs.isNotEmpty()) out.put(em, pubs.size)
+        }
+        val json = if (out.length() == 0) null else out.toString()
+        db.messageDao().updateReactions(targetEventId, json)
+        persistReactionLedger()
+        return true
+    }
+
+    private fun postIncomingChatNotification(
+        category: com.example.notify.NotifyCategory,
+        dialogKey: String,
+        isMuted: Boolean,
+        title: String,
+        body: String,
+        eventTimestampSec: Long
+    ) {
+        val should = com.example.notify.MariagramNotificationManager.shouldNotifyIncomingEvent(
+            isOutgoing = false,
+            isQuarantined = false,
+            isMuted = isMuted,
+            isForeground = isAppInForeground,
+            activeDialogKey = activeDialogKey,
+            dialogKey = dialogKey,
+            eventTimestampSec = eventTimestampSec,
+            nowSec = NostrEvent.unixNow()
+        )
+        if (!should) return
+        com.example.notify.MariagramNotificationManager.postNotification(
+            context = context,
+            category = category,
+            title = title,
+            body = body,
+            notificationId = com.example.notify.MariagramNotificationManager.dialogNotificationId(dialogKey),
+            dialogKey = dialogKey
+        )
+    }
+
+    private suspend fun postIncomingReactionNotification(
+        dialogKey: String,
+        isMuted: Boolean,
+        senderPubkey: String,
+        emoji: String,
+        previewText: String,
+        eventTimestampSec: Long
+    ) {
+        val should = com.example.notify.MariagramNotificationManager.shouldNotifyIncomingEvent(
+            isOutgoing = false,
+            isQuarantined = false,
+            isMuted = isMuted,
+            isForeground = isAppInForeground,
+            activeDialogKey = activeDialogKey,
+            dialogKey = dialogKey,
+            eventTimestampSec = eventTimestampSec,
+            nowSec = NostrEvent.unixNow()
+        )
+        if (!should) return
+        val senderName = db.profileDao().getByPubkey(senderPubkey)?.name?.takeIf { it.isNotBlank() }
+            ?: Bech32.shortNpub(senderPubkey)
+        val snippet = previewText.trim().take(60)
+        val body = if (snippet.isNotEmpty()) "$senderName reacted $emoji to \"$snippet\"" else "$senderName reacted $emoji"
+        com.example.notify.MariagramNotificationManager.postNotification(
+            context = context,
+            category = com.example.notify.NotifyCategory.NEW_TAG,
+            title = senderName,
+            body = body,
+            notificationId = com.example.notify.MariagramNotificationManager.dialogNotificationId("rxn:$dialogKey"),
+            dialogKey = dialogKey
+        )
     }
 
     private suspend fun applyCollectiveReport(event: NostrEvent) {
@@ -5447,8 +6005,24 @@ class NostrRepository(private val context: Context) : RelayPoolListener {
                 ).takeIf { isValidUsername(it) } ?: baseGroup.username
             }
             val isChannelTag = event.tags.any { it.size >= 2 && it[0] == "t" && it[1].equals("channel", ignoreCase = true) }
-            val parsedTags = extractTagsFromEvent(aboutText, event.tags).filter { it != "channel" }
-            val finalTags = if (parsedTags.isNotEmpty()) serializeTags(parsedTags) else baseGroup.tags
+            val explicitGroupTagsJson = event.firstTag("mariagram_tags")
+            val explicitGroupTags = explicitGroupTagsJson?.let { raw ->
+                runCatching {
+                    val arr = JSONArray(raw)
+                    (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+                }.getOrNull()
+            }
+            val parsedTags = if (explicitGroupTags != null) {
+                parseTagsInput(explicitGroupTags.joinToString(","))
+            } else {
+                extractTagsFromEvent(aboutText, event.tags).filter { it != "channel" }
+            }
+            val finalTags = when {
+                explicitGroupTags != null -> serializeTags(parsedTags)
+                permObj != null -> serializeTags(parsedTags)
+                parsedTags.isNotEmpty() -> serializeTags(parsedTags)
+                else -> baseGroup.tags
+            }
             db.groupDao().upsert(
                 baseGroup.copy(
                     name = groupName,
